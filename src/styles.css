@@ -451,3 +451,6 @@ body.transparent, body.transparent main, body.transparent .view-root { backgroun
 .donate-card > div { flex: 1; min-width: 220px; }
 .donate-card h2 { margin: 0 0 6px; }
 .donate-card p { margin: 0; color: var(--muted); }
+/* keep every menu item visible on laptop screens */
+@media (max-width: 1400px) and (min-width: 761px) { .nav { padding: 7px 8px; gap: 4px; } .proj-btn span:not(.ms) { max-width: 110px; overflow: hidden; text-overflow: ellipsis; } }
+@media (max-width: 1240px) and (min-width: 761px) { .nav span:not(.ms) { display: none; } .nav { padding: 7px 10px; } }
