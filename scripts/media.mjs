@@ -30,7 +30,9 @@ async function gif(name, sel, seconds, during, slow = 1) {
   if (shotsOnly) { await page.waitForTimeout(seconds * 1000); return shot(name, sel); }
   const b64 = await page.evaluate(async ({ sel, seconds }) => {
     const canvases = [...document.querySelectorAll((sel || 'body') + ' canvas')].filter(c => c.width > 200 && c.getBoundingClientRect().width > 100 && (!c.checkVisibility || c.checkVisibility()));
-    const c = canvases.sort((a, b) => b.width * b.height - a.width * a.height)[0];
+    const all = [...document.querySelectorAll((sel || 'body') + ' canvas')].filter(c => c.width > 200);
+    const big = (l) => l.sort((a, b) => b.width * b.height - a.width * a.height)[0];
+    const c = big(canvases) || big(all);
     if (!c) return null;
     const stream = c.captureStream(15);
     const rec = new MediaRecorder(stream, { mimeType: 'video/webm;codecs=vp8', videoBitsPerSecond: 6e6 });
@@ -73,11 +75,11 @@ await step('builder', async () => {
   await page.evaluate(() => { const v = window.__rfa.views.build; v.vp.controls.autoRotate = true; v.vp.controls.autoRotateSpeed = 6; });
   await shot('builder');
   await gif('builder', '.view.builder', 4);
-  await page.evaluate(() => { const v = window.__rfa.views.build; v.vp.controls.autoRotate = false; v.spinning = true; v.vp.camera.position.set(0.25, 0.12, 0.25); });
-  await gif('wheels', '.view.builder .stage', 3);
+  await page.evaluate(() => { const v = window.__rfa.views.build; v.vp.controls.autoRotateSpeed = 2; v.spinning = true; v.vp.camera.position.set(0.25, 0.12, 0.25); });
+  await gif('wheels', '.view.builder', 3);
   await page.evaluate(() => { const v = window.__rfa.views.build; v.spinning = false; v.addClaw(); v.vp.controls.autoRotate = true; v.vp.camera.position.set(0.35, 0.22, 0.35); });
   await page.waitForTimeout(800);
-  await gif('claw', '.view.builder .stage', 4);
+  await gif('claw', '.view.builder', 4);
   const parts = await page.evaluate(() => window.__rfa.project.design.parts.length);
   if (parts < 10) throw new Error('claw not added');
   await page.evaluate(() => window.__rfa.project.undo.undo());
