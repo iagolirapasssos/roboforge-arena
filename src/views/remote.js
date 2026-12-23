@@ -85,12 +85,15 @@ export class RemoteView {
     };
     this.timer = setInterval(() => { fromApp(); this.client.send({ x: st.x, y: st.y, b: st.b, v: st.v, name: inApp ? 'app' : 'phone' }); }, 50);
 
-    this.root.replaceChildren(el('div', { class: 'rm' },
+    // Inside an app that already passed the code in the link, the code box is not needed: more room
+    // for the joystick and the buttons in a short WebViewer.
+    const connectBar = el('div', { class: 'rm-connect', hidden: inApp && code0.length === 6 }, code, el('button', { class: 'btn primary', onclick: connect }, ic('link'), t('rm_connect')));
+    this.root.replaceChildren(el('div', { class: 'rm' + (inApp ? ' in-app' : '') },
       el('header', { class: 'rm-head' }, el('img', { src: './icons/icon.svg', alt: '' }), el('b', {}, t('rm_title')), status),
-      el('div', { class: 'rm-connect' }, code, el('button', { class: 'btn primary', onclick: connect }, ic('link'), t('rm_connect'))),
+      connectBar,
       el('div', { class: 'rm-main' }, pad, el('div', { class: 'rm-btns' }, btn('A'), btn('B'), btn('C'), btn('D'))),
       el('div', { class: 'rm-foot' }, el('label', {}, ic('speed'), t('rv_speed'), speed), tiltBtn),
-      el('p', { class: 'muted small' }, inApp ? t('rm_in_app') : t('rm_help'))));
+      el('p', { class: 'muted small rm-help' }, inApp ? t('rm_in_app') : t('rm_help'))));
     if (code0.length === 6) connect();
     else { try { const last = localStorage.getItem('rf:remote'); if (last) code.value = last; } catch { /* */ } }
   }

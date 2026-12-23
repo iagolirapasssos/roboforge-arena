@@ -821,6 +821,73 @@ Fields are **practice** fields inspired by the public rules of each event. Teach
 1. Open your team robot. 2. Open a tournament with **Registration open** and click **Register team**. 3. Wait for approval. 4. While registration is open, **Send new robot version** updates what you sent. 5. Watch live on match day.
 `),
 
+  P('arena-editor', 'school', 'stadium', { pt: 'Editor de arenas', en: 'Arena editor', es: 'Editor de arenas' }, `
+# Editor de arenas
+
+Em **Arenas** (no menu de cima) o professor monta arenas próprias: pistas de seguidor de linha, ringues de sumô, arenas de combate, salas de resgate, labirintos e ladrilhos da OBR e da RoboCup Jr.
+
+![Editor de arenas](./docs/arena-editor.gif)
+
+## Biblioteca de peças
+
+À esquerda fica a biblioteca, com mais de 80 peças separadas por competição:
+
+| Categoria | Exemplos |
+|---|---|
+| Piso e fitas | área colorida, círculo, anel, fita, seta, quadriculado, faixas de cores |
+| Paredes e estruturas | parede reta, em L, em U, redonda, rampa, ponte, lombada, degraus, portal, túnel, pilar |
+| Objetos | caixa móvel, caixote, lata, cone, bola, fileiras de cubos e latas |
+| Sumô | dohyo, mini sumô de 77 cm, linhas de largada |
+| Combate | buraco, faixa de perigo, cunha, bloco pesado, para-choque, chapa de aço |
+| Seguidor de linha | reta, curva, curva em S, zigue-zague, circuito oval, tracejada, cruzamento, T, falha, linha branca |
+| Ladrilhos OBR / RoboCup Jr | largada, reto, curva, zigue-zague, cruzamento e T com verdes, falha, obstáculo, lombada, rampa, entrada prateada, beco |
+| Resgate | área de resgate, cantos verde e vermelho, sala de evacuação, vítimas vivas e mortas, fita prateada |
+| Labirinto | paredes, células, ladrilhos preto, azul e prateado, placa de vítima, rampa |
+| Largada e pontuação | largada dos robôs 1 e 2, pontos de controle, chegada |
+
+Use a busca para achar uma peça pelo nome.
+
+## Como montar
+
+1. Toque em **Arenas > Nova arena a partir de um modelo**, ou comece do piso vazio.
+2. Escolha uma peça e clique no chão para colocar.
+3. Arraste as setas para mover. **R** gira 90°, **E** liga o giro livre, **Ctrl+D** duplica, **Delete** apaga, **Ctrl+Z / Ctrl+Y** desfazem e refazem.
+4. À direita, com a peça selecionada, mude tamanho, cor e outras opções. Sem peça selecionada, ficam as configurações da arena: **regras**, tamanho, cor do chão, parede em volta, tempo e número de robôs.
+5. O editor avisa o que falta para as regras escolhidas, por exemplo um ringue para o sumô ou pontos de controle para a corrida.
+
+## Salvar, testar e usar no torneio
+
+- **Salvar** guarda a arena neste aparelho. **Exportar** baixa um arquivo .json que pode ser aberto em outro computador.
+- **Testar arena** abre **Programar e testar** com a arena. Ela também aparece na lista de competições, em **Minhas arenas**.
+- No **torneio**, escolha a arena em **Arena** ao criar ou editar. Ela vai junto com o torneio, então todas as equipes jogam nela.
+- **Publicar** compartilha a arena com outros professores (é preciso estar na conta). Em **Arenas > Compartilhadas por professores**, qualquer um pode fazer uma cópia.
+`, `
+# Arena editor
+
+In **Arenas** (top menu) teachers build their own arenas: line follower tracks, sumo rings, combat arenas, rescue rooms, mazes and OBR / RoboCup Jr tiles.
+
+![Arena editor](./docs/arena-editor.gif)
+
+## Piece library
+
+The library on the left has more than 80 pieces grouped by competition: floor and tape, walls and structures (ramps, bridges, see-saws), objects, sumo, combat (pits, danger strips, wedges, heavy blocks), line following (loops, checkpoints), OBR / RoboCup Jr tiles (start, straight, curve, green crossings, gap, obstacle, speed bump, ramp, silver entrance), rescue (zone, green and red corners, live and dead victims), maze (walls, cells, black, blue and silver tiles, wall victims, ramp) and start and scoring markers. Search finds a piece by name.
+
+## Building
+
+1. **Arenas > New arena from a template**, or start from the empty floor.
+2. Pick a piece and click on the floor to place it.
+3. Drag the arrows to move. **R** turns 90°, **E** switches to free rotation, **Ctrl+D** duplicates, **Delete** removes, **Ctrl+Z / Ctrl+Y** undo and redo.
+4. On the right, change the selected piece's size, color and options. With nothing selected you see the arena settings: **rules**, size, floor color, border wall, time limit and robots.
+5. The editor tells you what the chosen rules still need, such as a ring for sumo or checkpoints for a race.
+
+## Save, test and use in tournaments
+
+- **Save** keeps the arena on this device. **Export** downloads a .json file you can open on another computer.
+- **Test arena** opens **Program & test** on it. It also shows in the competition list under **My arenas**.
+- In a **tournament**, pick it under **Arena** when you create or edit it. The arena travels with the tournament, so every team plays on it.
+- **Publish** shares the arena with other teachers (you need to be signed in). Anyone can copy it from **Arenas > Shared by teachers**.
+`),
+
   P('broadcast', 'school', 'live_tv', { pt: 'Transmissão ao vivo (OBS e Kastel)', en: 'Live broadcast (OBS and Kastel)', es: 'Transmisión en vivo (OBS y Kastel)' }, `
 # Transmissão ao vivo com chave e várias câmeras
 
@@ -885,7 +952,11 @@ No painel do controle, clique em **Carregar o exemplo pronto**, ou escolha **Con
 
 ![Robô controlado pelo celular](./docs/remote.gif)
 
-## No programa
+## No programa, em todas as linguagens
+
+O exemplo pronto vem nas quatro linguagens: ao carregar, as abas **Blocos**, **JavaScript**, **Python** e **Portugol** ficam com o mesmo programa. Nos blocos, os comandos ficam na categoria **Controle remoto**.
+
+JavaScript:
 
 \`\`\`javascript
 while (true) {
@@ -897,6 +968,43 @@ while (true) {
     parar();
   }
   esperar(20);
+}
+\`\`\`
+
+Python:
+
+\`\`\`python
+while True:
+    if remotoConectado():
+        v = remotoY()
+        g = remotoX()
+        motores(v + g / 2, v - g / 2)
+        if botaoRemoto("A"):
+            servo("S1", 90)
+        else:
+            servo("S1", 0)
+    else:
+        parar()
+    esperar(20)
+\`\`\`
+
+Portugol:
+
+\`\`\`portugol
+programa {
+  funcao inicio() {
+    enquanto (verdadeiro) {
+      se (remotoConectado()) {
+        real v = remotoY()
+        real g = remotoX()
+        motores(v + g / 2, v - g / 2)
+        se (botaoRemoto("A")) { servo("S1", 90) } senao { servo("S1", 0) }
+      } senao {
+        parar()
+      }
+      esperar(20)
+    }
+  }
 }
 \`\`\`
 
@@ -917,12 +1025,44 @@ In **Program & test**, click the controller button on the arena bar. A **6-digit
 - **Ready example**: in the controller panel click **Load the ready example**, or pick **Phone remote (CapForge app)** in the examples list. It loads the gripper robot with a distance sensor: joystick or tilt drives, **A** opens the claw, **B** closes it, **C** lifts the arm, **D** lowers it, and the distance sensor brakes 8 cm before obstacles.
 - **App made with CapForge Studio**: open **File > Examples > RoboForge Remote**, install it and type the code. The app reads the phone's accelerometer and orientation. Anything the app writes to the **WebViewer** as JSON reaches your program: \`{"x": 20, "y": 80, "A": true, "light": 35}\` becomes \`remoteX()\`, \`remoteY()\`, \`remoteButton("A")\` and \`remoteValue("light")\`.
 
+The ready example comes in all four languages: loading it fills the **Blocks**, **JavaScript**, **Python** and **Portugol** tabs with the same program. In blocks, the commands are in the **Remote** category.
+
+JavaScript:
+
 \`\`\`javascript
 while (true) {
   if (remoteConnected()) {
     motors(remoteY() + remoteX() / 2, remoteY() - remoteX() / 2);
   } else stop();
   wait(20);
+}
+\`\`\`
+
+Python:
+
+\`\`\`python
+while True:
+    if remoteConnected():
+        motors(remoteY() + remoteX() / 2, remoteY() - remoteX() / 2)
+    else:
+        stop()
+    wait(20)
+\`\`\`
+
+Portugol:
+
+\`\`\`portugol
+programa {
+  funcao inicio() {
+    enquanto (verdadeiro) {
+      se (remotoConectado()) {
+        motores(remotoY() + remotoX() / 2, remotoY() - remotoX() / 2)
+      } senao {
+        parar()
+      }
+      esperar(20)
+    }
+  }
 }
 \`\`\`
 

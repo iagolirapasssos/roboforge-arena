@@ -133,3 +133,44 @@ describe('phone remote example', () => {
     }, 30000);
   }
 });
+
+describe('custom arenas', () => {
+  it('every piece builds and simulates, in any rotation', async () => {
+    const { PIECES, compileArena, newArenaDoc } = await import('../src/core/arena-pieces.js');
+    const doc = newArenaDoc();
+    doc.size = [4, 4];
+    doc.pieces = PIECES.filter(d => !['dohyo', 'dohyo_mini'].includes(d.kind)).map((d, i) => ({ id: 'p' + i, kind: d.kind, x: (i % 9) * 0.42 - 1.7, z: Math.floor(i / 9) * 0.42 - 1.7, rot: (i * 45) % 360, p: {} }));
+    const arena = compileArena(doc);
+    const sim = new Simulation(arena, [{ design: PRESETS.line() }]);
+    steps(sim, 60);
+    expect(sim.chassisPos(0).y).toBeGreaterThan(-0.05);
+    sim.free();
+  });
+  it('templates satisfy their rules and run a match', async () => {
+    const { ARENA_TEMPLATES, arenaIssues, compileArena } = await import('../src/core/arena-pieces.js');
+    const mem = {};
+    globalThis.localStorage = globalThis.localStorage || { getItem: (k) => mem[k] ?? null, setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } };
+    const { customComp } = await import('../src/core/custom-arenas.js');
+    for (const t of ARENA_TEMPLATES) {
+      const doc = t.doc();
+      expect(arenaIssues(doc, compileArena(doc))).toEqual([]);
+      const comp = customComp(doc);
+      const robots = Array.from({ length: comp.robots }, () => ({ design: PRESETS.sumo(), program: null }));
+      const m = new Match({ comp, transport: makeInlineTransport, robots });
+      await m.init();
+      await m.runFor(1);
+      expect(m.sim.t).toBeGreaterThan(0.5);
+      m.dispose();
+    }
+  }, 60000);
+  it('a turned tile keeps its line under the turned piece', async () => {
+    const { compileArena, newArenaDoc } = await import('../src/core/arena-pieces.js');
+    const { floorColorAt } = await import('../src/core/arenas.js');
+    const doc = newArenaDoc();
+    doc.base = '#ffffff';
+    doc.pieces = [{ id: 'a', kind: 'line_straight', x: 0.5, z: 0, rot: 90, p: { len: 0.4 } }];
+    const a = compileArena(doc);
+    expect(floorColorAt(a, 0.6, 0)).toBe('#111111');   // the line now runs along X
+    expect(floorColorAt(a, 0.5, 0.15)).toBe('#ffffff');
+  });
+});

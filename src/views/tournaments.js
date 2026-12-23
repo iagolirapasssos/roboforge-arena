@@ -2,6 +2,7 @@
 // and follow the matches live.
 import * as cloud from '../cloud/store.js';
 import { COMPETITIONS, getCompetition, checkLimits } from '../core/competitions.js';
+import { listArenas, customComp } from '../core/custom-arenas.js';
 import { robotStats, normalizeDesign } from '../core/robot.js';
 import { ArenaRunner, fmtTime } from './arenarun.js';
 import { robotProgram } from './program.js';
@@ -60,6 +61,12 @@ export class TournamentsView {
     f.competitionId = comp;
     const desc = el('textarea', { class: 'input', rows: 3 });
     desc.value = existing?.description || '';
+    // Arena: the competition's own, or one of the teacher's custom arenas (saved inside the tournament).
+    const myArenas = listArenas();
+    const arenaSel = el('select', { class: 'select' }, el('option', { value: '' }, t('ae_default_arena')),
+      existing?.customArena && !myArenas.some(a => a.id === existing.customArena.id) ? el('option', { value: existing.customArena.id }, existing.customArena.name) : '',
+      ...myArenas.map(a => el('option', { value: a.id }, a.name + ' (' + t('rules_' + a.rules) + ')')));
+    arenaSel.value = existing?.customArena?.id || '';
     const applyDefaults = () => {
       const c = getCompetition(comp.value);
       f.duration.value = c.duration || '';
@@ -77,6 +84,7 @@ export class TournamentsView {
       field(t('title'), inp('title', 'text', existing?.title || '', { maxlength: 80, placeholder: t('tour_title_ph') })),
       field(t('description'), desc),
       field(t('competition'), comp), info,
+      field(t('ae_arena'), arenaSel), el('p', { class: 'muted small' }, t('ae_arena_tour_help'), ' ', el('a', { href: '#/arenas' }, ic('stadium'), t('ae_title'))),
       el('div', { class: 'grid4' },
         field(t('duration_s'), inp('duration', 'number', s.duration)),
         field(t('rounds'), inp('rounds', 'number', s.rounds, { min: 1, max: 9 })),
@@ -104,6 +112,7 @@ export class TournamentsView {
       competitionId: comp.value,
       maxTeams: Math.max(2, Math.min(128, Number(f.maxTeams.value) || 16)),
       until: f.until.value || null,
+      customArena: arenaSel.value ? (myArenas.find(a => a.id === arenaSel.value) || existing?.customArena || null) : null,
       settings: {
         duration: n(f.duration), rounds: Math.max(1, Math.min(9, Number(f.rounds.value) || 1)),
         limits: { width: n(f.width, 100), length: n(f.length, 100), height: n(f.height, 100), mass: n(f.mass, 1000) }
@@ -149,7 +158,7 @@ export class TournamentsView {
   }
 
   _comp(tour) {
-    const c = getCompetition(tour.competitionId);
+    const c = tour.customArena?.pieces ? customComp(tour.customArena) : getCompetition(tour.competitionId);
     const s = tour.settings || {};
     if (s.duration != null) c.duration = s.duration;
     if (s.rounds) c.rounds = s.rounds;

@@ -160,7 +160,7 @@ export class ArenaRunner {
   setPaused(p) { this.paused = p; }
   setCamera(mode) {
     this.scene.follow = mode === 'follow' ? 0 : -1;
-    const a = getArena(this.setup?.arena || 'free');
+    const a = typeof this.setup?.arena === 'object' ? this.setup.arena : getArena(this.setup?.arena || 'free');
     const [W, D] = a.size;
     if (mode === 'top') { this.vp.camera.position.set(0, Math.max(W, D) * 1.15, 0.001); this.vp.controls.target.set(0, 0, 0); }
     if (mode === 'free') { this.vp.camera.position.set(W * 0.45, Math.max(W, D) * 0.55, D * 0.75); this.vp.controls.target.set(0, 0, 0); }

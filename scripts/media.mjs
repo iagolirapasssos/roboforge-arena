@@ -61,7 +61,9 @@ async function gif(name, sel, seconds, during, slow = 1) {
 }
 
 const steps = [];
+const only = process.env.ONLY ? process.env.ONLY.split(',') : null;
 const step = async (name, fn) => {
+  if (only && !only.includes(name)) return;
   try { await fn(); steps.push(name + ': ok'); } catch (e) { steps.push(name + ': FAIL ' + e.message); errors.push(name + ': ' + e.message); }
 };
 
@@ -177,7 +179,59 @@ await step('builder-align', async () => {
   if (!ok) throw new Error('align failed');
 });
 
+await step('arena-editor', async () => {
+  await go('#/arenas/new', 3000);
+  await page.waitForSelector('.arena-editor .tile', { timeout: 20000 });
+  // build an arena from the OBR template, then add pieces the way a teacher would
+  await page.evaluate(() => { window.__rfa.views.arenas.openMenu(); });
+  await page.waitForSelector('.ae-templates .btn', { timeout: 10000 });
+  await shot('arena-menu', '.modal');
+  await page.locator('.ae-templates .btn').nth(4).click();
+  await page.waitForTimeout(800);
+  await page.locator('.ae-cats .chip-btn').nth(7).click();
+  await page.waitForTimeout(300);
+  await page.evaluate(() => {
+    const v = window.__rfa.views.arenas;
+    v._placeAt('victim_group', 0.45, 0.3);
+    v.change((d) => { d.rules = 'free'; d.size = [1.6, 1.2]; });
+  });
+  await page.waitForTimeout(1200);
+  const n = await page.evaluate(() => window.__rfa.views.arenas.doc.pieces.length);
+  if (n < 9) throw new Error('pieces not placed: ' + n);
+  await gif('arena-editor', '.arena-editor .stage', 4, async () => {
+    await page.evaluate(() => { const v = window.__rfa.views.arenas; v.select(v.doc.pieces[v.doc.pieces.length - 1].id); });
+  });
+  await shot('arena-editor');
+  await page.locator('.ae-top .btn.primary').click();
+  await page.waitForTimeout(3500);
+  const comp = await page.evaluate(() => window.__rfa.views.program.compId);
+  if (!String(comp).startsWith('custom:')) throw new Error('test did not open the custom arena: ' + comp);
+  await page.evaluate(() => window.__rfa.views.program.run());
+  await page.waitForTimeout(3000);
+  await shot('arena-test');
+  await page.evaluate(() => window.__rfa.views.program.stopRun());
+});
+
 await step('remote-page', async () => { await go('#/remote/123456', 2500); await shot('remote'); });
+// The CapForge app shows this page in a WebViewer below its own controls: every button must fit
+// on screen at phone-browser size, in a short WebViewer, and in landscape.
+await step('remote-fits', async () => {
+  for (const [w, h, inApp] of [[390, 844, false], [360, 430, true], [360, 330, true], [740, 360, false]]) {
+    const p2 = await browser.newPage({ viewport: { width: w, height: h } });
+    p2.on('pageerror', (e) => errors.push('remote pageerror: ' + e.message));
+    if (inApp) await p2.addInitScript(() => { window.AppInventor = { getWebViewString: () => '{"light":30}', setWebViewString() {} }; });
+    await p2.goto(base + '#/remote/123456');
+    await p2.waitForSelector('.rm-btn', { timeout: 15000 });
+    await p2.waitForTimeout(800);
+    const bad = await p2.evaluate(() => [...document.querySelectorAll('.rm-btn, .rm-pad, .rm-speed, .rm-foot .btn')].filter((e) => {
+      const r = e.getBoundingClientRect();
+      return r.left < -1 || r.top < -1 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1;
+    }).map(e => e.className));
+    await p2.screenshot({ path: join(out, `remote-${w}x${h}.png`) });
+    await p2.close();
+    if (bad.length) throw new Error(`${w}x${h}: off screen ${bad.join(', ')}`);
+  }
+});
 
 await step('broadcast-camera', async () => {
   await go('#/program', 3500);

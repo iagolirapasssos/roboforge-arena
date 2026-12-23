@@ -3,6 +3,7 @@ import { CodeEditor } from '../ui/codeeditor.js';
 import { BlocksEditor, blocksToCode } from '../ui/blocks.js';
 import { ArenaRunner } from './arenarun.js';
 import { COMPETITIONS, getCompetition } from '../core/competitions.js';
+import { listArenas, resolveComp } from '../core/custom-arenas.js';
 import { PRESETS } from '../core/robot.js';
 import { EXAMPLES } from '../examples.js';
 import { API } from '../runtime/api.js';
@@ -152,8 +153,13 @@ export class ProgramView {
       const ports = new Set(p.design.parts.filter(x => x.type === 'servo').map(x => x.port));
       if (!['S1', 'S2', 'S3'].every(x => ports.has(x))) { p.setDesign(PRESETS.gripper()); toast(t('example_robot_loaded'), 'ok'); }
     }
-    if (lang === 'blocks') { if (!exm.blocks) return; this.blocks.load(exm.blocks); p.setBlocks(exm.blocks, this.blocks.code('js-run')); }
-    else p.setCode(lang, exm.code[lang]);
+    // The example fills every language it has (blocks, JavaScript, Python, Portugol), so switching tabs
+    // shows the same program in the other language.
+    for (const l of CODE_LANGS) if (exm.code?.[l]) p.setCode(l, exm.code[l]);
+    if (exm.blocks) {
+      if (lang === 'blocks') { this.blocks.load(exm.blocks); p.setBlocks(exm.blocks, this.blocks.code('js-run')); }
+      else p.setBlocks(exm.blocks, '');
+    }
     this.refreshPreview();
   }
 
@@ -183,9 +189,8 @@ export class ProgramView {
 
   _buildControls() {
     const lang = getLang();
-    this.compSel = el('select', { class: 'select', onchange: () => { this.compId = this.compSel.value; localStorage.setItem('rf:comp', this.compId); this._opponentUi(); this.refreshPreview(); } },
-      ...COMPETITIONS.map(c => el('option', { value: c.id }, c.name[lang] || c.name.en)));
-    this.compSel.value = this.compId;
+    this.compSel = el('select', { class: 'select', onchange: () => { this.compId = this.compSel.value; localStorage.setItem('rf:comp', this.compId); this._opponentUi(); this.refreshPreview(); } });
+    this._compOptions();
     this.oppSel = el('select', { class: 'select', onchange: async () => {
       if (this.oppSel.value === 'file') {
         const txt = await readFileText('.json,.rfa');
@@ -214,7 +219,7 @@ export class ProgramView {
       rec = this.runner.record(); recBtn.classList.add('rec'); toast(t('recording'));
     } }, ic('radio_button_checked'));
     const info = el('button', { class: 'icon-btn', title: t('rules'), onclick: () => {
-      const c = getCompetition(this.compId);
+      const c = resolveComp(this.compId);
       modal(c.name[getLang()] || c.name.en, el('div', {}, el('p', {}, c.info[getLang()] || c.info.en), el('p', { class: 'muted' }, t('rules_editable_note'))), [{ label: t('close'), value: null, cls: 'primary' }]);
     } }, ic('info'));
     this.remoteBtn = el('button', { class: 'icon-btn' + (this.app.remote ? ' on' : ''), title: t('remote_title'), onclick: () => this.remotePanel() }, ic('stadia_controller'));
@@ -271,11 +276,11 @@ export class ProgramView {
     if (keep === 'stop') { app.remote.close(); app.remote = null; draw(); }
   }
 
-  _opponentUi() { this.oppWrap.hidden = getCompetition(this.compId).robots < 2; }
+  _opponentUi() { this.oppWrap.hidden = resolveComp(this.compId).robots < 2; }
 
   robots() {
     const p = this.app.project;
-    const comp = getCompetition(this.compId);
+    const comp = resolveComp(this.compId);
     const list = [{ name: p.name, color: p.color, design: p.design, program: robotProgram(p) }];
     if (comp.robots > 1 && this.opponent !== 'none') list.push(this.opponent === 'file' && this.opponentProject ? this.opponentProject : opponentFor(comp));
     return list;
@@ -286,7 +291,7 @@ export class ProgramView {
     clearTimeout(this._pv);
     this._pv = setTimeout(() => {
       if (this.runner.match?.running) return;
-      this.runner.preview(getCompetition(this.compId), this.robots()).catch(e => console.warn(e));
+      this.runner.preview(resolveComp(this.compId), this.robots()).catch(e => console.warn(e));
     }, 120);
   }
 
@@ -296,7 +301,7 @@ export class ProgramView {
     this.console.replaceChildren();
     this.paused = false;
     try {
-      await this.runner.start(getCompetition(this.compId), this.robots(), { remote: () => this.app.remote?.state || null });
+      await this.runner.start(resolveComp(this.compId), this.robots(), { remote: () => this.app.remote?.state || null });
       this.log(0, t('started'), 'muted');
     } catch (e) {
       console.error(e);
@@ -347,10 +352,22 @@ export class ProgramView {
     this.console.scrollTop = this.console.scrollHeight;
   }
 
-  show() { this.runner.show(); this.blocks.resize(); this.refreshPreview(); }
+  // Built-in competitions plus the custom arenas saved on this device.
+  _compOptions() {
+    const lang = getLang();
+    const mine = listArenas();
+    this.compSel.replaceChildren(...COMPETITIONS.map(c => el('option', { value: c.id }, c.name[lang] || c.name.en)),
+      mine.length ? el('optgroup', { label: t('ae_my_arenas') }, ...mine.map(a => el('option', { value: 'custom:' + a.id }, a.name))) : '');
+    const want = localStorage.getItem('rf:comp') || this.compId;
+    if ([...this.compSel.options].some(o => o.value === want)) this.compId = want;
+    else if (String(this.compId).startsWith('custom:')) this.compId = 'free';
+    this.compSel.value = this.compId;
+    this._opponentUi?.();
+  }
+
+  show() { this._compOptions(); this.runner.show(); this.blocks.resize(); this.refreshPreview(); }
   hide() { this.runner.hide(); }
 }
 
 const PT = { none: 'nenhuma', black: 'preto', white: 'branco', gray: 'cinza', red: 'vermelho', orange: 'laranja', yellow: 'amarelo', green: 'verde', blue: 'azul', purple: 'roxo' };
 function ptColor(n) { return PT[n] || n; }
-void CODE_LANGS;

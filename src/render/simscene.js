@@ -4,7 +4,7 @@ import { buildArena, buildObjectMesh, buildRobotBodies } from './meshes.js';
 import { getArena } from '../core/arenas.js';
 import { normalizeDesign } from '../core/robot.js';
 
-function label(text, color) {
+export function label(text, color) {
   const c = document.createElement('canvas');
   c.width = 256; c.height = 64;
   const g = c.getContext('2d');

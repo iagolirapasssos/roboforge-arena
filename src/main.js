@@ -20,7 +20,7 @@ const header = el('header', { class: 'top' });
 const main = el('main', { id: 'main' });
 document.getElementById('app').append(header, main);
 const viewRoots = {};
-for (const k of ['home', 'build', 'program', 'tournaments', 'team', 'watch', 'cam', 'remote', 'docs']) {
+for (const k of ['home', 'build', 'program', 'tournaments', 'team', 'watch', 'cam', 'remote', 'arenas', 'docs']) {
   viewRoots[k] = el('div', { class: 'view-root', hidden: true });
   main.append(viewRoots[k]);
 }
@@ -44,7 +44,7 @@ function renderHeader() {
   header.replaceChildren(
     el('a', { class: 'brand', href: '#/' }, el('img', { src: './icons/icon.svg', alt: '' }), el('span', {}, 'RoboForge', el('b', {}, ' Arena'))),
     el('nav', {}, navLink('#/build', 'precision_manufacturing', t('nav_build')), navLink('#/program', 'code_blocks', t('nav_program')),
-      navLink('#/tournaments', 'emoji_events', t('nav_tournaments')), navLink('#/team', 'groups', t('nav_team')), navLink('#/docs', 'menu_book', t('nav_docs'))),
+      navLink('#/tournaments', 'emoji_events', t('nav_tournaments')), navLink('#/arenas', 'stadium', t('nav_arenas')), navLink('#/team', 'groups', t('nav_team')), navLink('#/docs', 'menu_book', t('nav_docs'))),
     el('div', { class: 'right' }, presence, projBtn, deferredInstall ? el('button', { class: 'icon-btn', title: t('install_app'), onclick: async () => { deferredInstall.prompt(); deferredInstall = null; renderHeader(); } }, ic('install_desktop')) : '', langSel, acct));
 }
 
@@ -176,6 +176,7 @@ async function ensureView(name) {
   if (name === 'tournaments') { const { TournamentsView } = await import('./views/tournaments.js'); app.views.tournaments = new TournamentsView(root, app); }
   if (name === 'team') { const { TeamView } = await import('./views/team.js'); app.views.team = new TeamView(root, app); }
   if (name === 'watch') { const { WatchView } = await import('./views/watch.js'); app.views.watch = new WatchView(root); }
+  if (name === 'arenas') { const { ArenaEditorView } = await import('./views/arenaeditor.js'); app.views.arenas = new ArenaEditorView(root, app); }
   if (name === 'remote') { const { RemoteView } = await import('./views/remote.js'); app.views.remote = new RemoteView(root); }
   if (name === 'cam') { const { CamView } = await import('./views/cam.js'); app.views.cam = new CamView(root); }
   if (name === 'home') { const { HomeView } = await import('./views/home.js'); app.views.home = new HomeView(root, app); }
@@ -201,6 +202,7 @@ async function route() {
   else if (name === 'watch') v.open(decodeURIComponent(arg));
   else if (name === 'cam') v.open(arg);
   else if (name === 'remote') v.open(arg);
+  else if (name === 'arenas') { if (v._openedArg !== arg || !v.doc) { v._openedArg = arg; v.open(arg); } }
   else if (name === 'docs') v.render(arg);
   v.show?.();
   app.current = name;

@@ -459,3 +459,30 @@ export async function streamKey(tid, salt = '') {
   const h = new Uint8Array(await crypto.subtle.digest('SHA-256', te.encode(hex(me.sk) + '/stream/' + tid + '/' + salt)));
   return fmtCode([...h.slice(0, 20)].map(x => ABC[x % ABC.length]).join(''));
 }
+
+// ---------- shared arenas ----------
+// Teachers can publish custom arenas (public, signed) so other teachers can use them.
+const ARENA_TAG = 'roboforge-arena';
+export async function publishArena(doc) {
+  if (!me) throw new Error('permission');
+  const body = JSON.stringify({ doc, author: userObj().displayName, at: Date.now() });
+  if (body.length > 60000) throw new Error('too_big');
+  await N().publish(sign(me.sk, KIND, 'rfa:arena:' + doc.id, body, [['t', ARENA_TAG]]));
+}
+export async function unpublishArena(id) {
+  if (!me) throw new Error('permission');
+  await N().publish(sign(me.sk, KIND, 'rfa:arena:' + id, JSON.stringify({ deleted: true }), [['t', ARENA_TAG]]));
+}
+export function watchArenas(cb) {
+  const map = new Map();
+  let timer;
+  const emit = () => { clearTimeout(timer); timer = setTimeout(() => cb([...map.values()].filter(x => !x.deleted && x.doc).sort((a, b) => (b.at || 0) - (a.at || 0))), 150); };
+  return N().subscribe({ kinds: [KIND], '#t': [ARENA_TAG], limit: 300 }, (ev) => {
+    let x; try { x = JSON.parse(ev.content); } catch { return; }
+    const key = ev.pubkey + '.' + tagv(ev, 'd');
+    const prev = map.get(key);
+    if (prev && prev._at >= ev.created_at) return;
+    map.set(key, { ...x, owner: ev.pubkey, mine: ev.pubkey === me?.pub, _at: ev.created_at });
+    emit();
+  }, emit);
+}
