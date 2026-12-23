@@ -28,6 +28,7 @@ const shot = async (name, sel) => {
 async function gif(name, sel, seconds, during, slow = 1) {
   if (during) await during();
   if (shotsOnly) { await page.waitForTimeout(seconds * 1000); return shot(name, sel); }
+  await page.waitForFunction((s) => [...document.querySelectorAll((s || 'body') + ' canvas')].some(c => c.width > 200), sel, { timeout: 20000 }).catch(() => {});
   const b64 = await page.evaluate(async ({ sel, seconds }) => {
     const canvases = [...document.querySelectorAll((sel || 'body') + ' canvas')].filter(c => c.width > 200 && c.getBoundingClientRect().width > 100 && (!c.checkVisibility || c.checkVisibility()));
     const all = [...document.querySelectorAll((sel || 'body') + ' canvas')].filter(c => c.width > 200);
