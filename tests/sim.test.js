@@ -138,8 +138,9 @@ describe('custom arenas', () => {
   it('every piece builds and simulates, in any rotation', async () => {
     const { PIECES, compileArena, newArenaDoc } = await import('../src/core/arena-pieces.js');
     const doc = newArenaDoc();
-    doc.size = [4, 4];
-    doc.pieces = PIECES.filter(d => !['dohyo', 'dohyo_mini'].includes(d.kind)).map((d, i) => ({ id: 'p' + i, kind: d.kind, x: (i % 9) * 0.42 - 1.7, z: Math.floor(i / 9) * 0.42 - 1.7, rot: (i * 45) % 360, p: {} }));
+    doc.size = [6, 6];
+    doc.pieces = PIECES.filter(d => !['dohyo', 'dohyo_mini'].includes(d.kind)).map((d, i) => ({ id: 'p' + i, kind: d.kind, x: (i % 12) * 0.45 - 2.5, z: Math.floor(i / 12) * 0.45 - 2.5, rot: (i * 45) % 360, p: {} }));
+    doc.pieces.push({ id: 'start', kind: 'spawn', x: 2.7, z: 2.7, rot: 0, p: { robot: 1 } });
     const arena = compileArena(doc);
     const sim = new Simulation(arena, [{ design: PRESETS.line() }]);
     steps(sim, 60);
@@ -172,5 +173,48 @@ describe('custom arenas', () => {
     const a = compileArena(doc);
     expect(floorColorAt(a, 0.6, 0)).toBe('#111111');   // the line now runs along X
     expect(floorColorAt(a, 0.5, 0.15)).toBe('#ffffff');
+  });
+});
+
+describe('2026 rescue scoring and arena variants', () => {
+  beforeAll(async () => { await initPhysics(); });
+  it('every competition arena number builds and simulates', async () => {
+    const { ARENA_COUNT, arenaVariant } = await import('../src/core/arenas.js');
+    for (const [b, n] of Object.entries(ARENA_COUNT)) for (let i = 1; i <= n; i++) {
+      const sim = new Simulation(arenaVariant(b, i), [{ design: PRESETS.line() }, { design: PRESETS.line() }]);
+      for (let s = 0; s < 30; s++) sim.step();
+      sim.free();
+    }
+    expect(ARENA_COUNT.obr).toBeGreaterThanOrEqual(3);
+    expect(ARENA_COUNT.rcj_line).toBeGreaterThanOrEqual(3);
+    expect(ARENA_COUNT.rcj_maze).toBeGreaterThanOrEqual(3);
+  });
+  for (const id of ['obr', 'rcj_line']) it(`${id}: tiles, elements, lack of progress and exit bonus`, async () => {
+    const { withArena } = await import('../src/core/competitions.js');
+    for (let n = 1; n <= 6; n++) {
+      const comp = withArena(getCompetition(id), n);
+      const sim = new Simulation(comp.arena, [{ design: PRESETS.line() }], { comp });
+      const c = sim.arena.course;
+      expect(c.tiles.length).toBeGreaterThanOrEqual(8);
+      expect(c.checkpoints.length).toBeGreaterThanOrEqual(2);
+      // walk the robot over every tile in order
+      for (const tl of c.tiles) { sim.placeRobot(0, tl.x, tl.z, 0); for (let s = 0; s < 3; s++) sim.step(); }
+      const hazards = c.tiles.reduce((a, tl) => a + tl.hazards.reduce((b, h) => b + (h === 'obstacle' || h === 'seesaw' ? 20 : 10), 0), 0);
+      const last = c.tiles[c.tiles.length - 1];
+      // the last tile's elements score only when the next tile is reached; count those out
+      const lastPts = last.hazards.reduce((b, h) => b + (h === 'obstacle' ? 20 : 10), 0);
+      expect(sim.rules.status.scores[0]).toBe(c.tiles.length * 5 + hazards - lastPts);
+      // lack of progress: a new attempt from the last checkpoint
+      sim.rules.report(0, 'lop');
+      sim.step();
+      expect(sim.rules.status.notes.find(x => x.key === 'lop').value).toBe('1');
+      // goal tile, stopped for 5 s: exit bonus 60 - 5
+      const before = sim.rules.status.scores[0];
+      sim.placeRobot(0, c.goal.x, c.goal.z, 0);
+      for (let s = 0; s < 120 * 6 && sim.rules.status.state === 'running'; s++) sim.step();
+      expect(sim.rules.status.reason).toBe('goal');
+      expect(sim.rules.status.scores[0]).toBeCloseTo(before + 55, 0);
+      sim.free();
+    }
   });
 });

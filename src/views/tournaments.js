@@ -1,8 +1,9 @@
 // Tournaments: teachers create them and approve teams; students register their team
 // and follow the matches live.
 import * as cloud from '../cloud/store.js';
-import { COMPETITIONS, getCompetition, checkLimits } from '../core/competitions.js';
+import { COMPETITIONS, getCompetition, checkLimits, withArena } from '../core/competitions.js';
 import { listArenas, customComp } from '../core/custom-arenas.js';
+import { getArena } from '../core/arenas.js';
 import { robotStats, normalizeDesign } from '../core/robot.js';
 import { ArenaRunner, fmtTime } from './arenarun.js';
 import { robotProgram } from './program.js';
@@ -27,6 +28,7 @@ export class TournamentsView {
     this.unsub();
     this.root.replaceChildren();
     const { user, profile } = this.app;
+    if (!navigator.onLine) this.root.append(el('div', { class: 'notice warn' }, ic('wifi_off'), t('offline_need_net')));
     if (!user) return this.root.append(signInCard(this.app, t('tour_signin_why')));
     if (!profile?.role) return this.root.append(roleCard(this.app));
     if (id) return this.renderOne(id);
@@ -42,7 +44,7 @@ export class TournamentsView {
       const card = (x) => {
         const c = getCompetition(x.competitionId);
         return el('a', { class: 'card tour', href: '#/tournament/' + x.id },
-          el('div', { class: 'card-top' }, ic(c.robots > 1 ? 'swords' : 'route'), statusChip(x.status), x.live ? el('span', { class: 'chip live' }, ic('sensors'), t('live_now')) : ''),
+          el('div', { class: 'card-top' }, ic(c.robots > 1 ? 'swords' : 'route'), statusChip(x.status), x.private ? el('span', { class: 'chip' }, ic('lock'), t('private_chip')) : '', x.live ? el('span', { class: 'chip live' }, ic('sensors'), t('live_now')) : ''),
           el('h3', {}, x.title), el('p', { class: 'muted' }, L(c.name) + ' · ' + t('by') + ' ' + (x.ownerName || '')),
           x.description ? el('p', {}, x.description.slice(0, 160)) : '');
       };
@@ -61,12 +63,23 @@ export class TournamentsView {
     f.competitionId = comp;
     const desc = el('textarea', { class: 'input', rows: 3 });
     desc.value = existing?.description || '';
-    // Arena: the competition's own, or one of the teacher's custom arenas (saved inside the tournament).
+    // Arena: one of the competition's arenas, a different one each round, or a custom arena
+    // (a custom arena is saved inside the tournament, so every team plays on the same field).
     const myArenas = listArenas();
-    const arenaSel = el('select', { class: 'select' }, el('option', { value: '' }, t('ae_default_arena')),
-      existing?.customArena && !myArenas.some(a => a.id === existing.customArena.id) ? el('option', { value: existing.customArena.id }, existing.customArena.name) : '',
-      ...myArenas.map(a => el('option', { value: a.id }, a.name + ' (' + t('rules_' + a.rules) + ')')));
-    arenaSel.value = existing?.customArena?.id || '';
+    const arenaSel = el('select', { class: 'select' });
+    const fillArenas = (keep) => {
+      const c = getCompetition(comp.value), n = c.arenaCount || 1;
+      arenaSel.replaceChildren(
+        ...(n > 1 ? [el('option', { value: 'rotate' }, t('arena_rotate') + ` (${t('arenas_count', { n })})`)] : []),
+        ...Array.from({ length: n }, (_, i) => el('option', { value: 'a:' + (i + 1) }, n > 1 ? t('arena_n', { n: i + 1 }) : t('ae_default_arena'))),
+        existing?.customArena && !myArenas.some(a => a.id === existing.customArena.id) ? el('option', { value: existing.customArena.id }, existing.customArena.name) : '',
+        ...myArenas.map(a => el('option', { value: a.id }, a.name + ' (' + t('rules_' + a.rules) + ')')));
+      const want = keep || (n > 1 ? 'rotate' : 'a:1');
+      arenaSel.value = [...arenaSel.options].some(o => o.value === want) ? want : arenaSel.options[0].value;
+    };
+    const s0 = existing?.settings || {};
+    const privateBox = el('input', { type: 'checkbox' }); privateBox.checked = !!existing?.private;
+    const dropBox = el('input', { type: 'checkbox' });
     const applyDefaults = () => {
       const c = getCompetition(comp.value);
       f.duration.value = c.duration || '';
@@ -76,6 +89,8 @@ export class TournamentsView {
       f.height.value = c.limits?.height ? c.limits.height * 100 : '';
       f.mass.value = c.limits?.mass ? Math.round(c.limits.mass * 1000) : '';
       info.textContent = L(c.info);
+      dropBox.checked = !!c.dropWorst;
+      fillArenas();
     };
     const info = el('p', { class: 'muted' });
     comp.onchange = applyDefaults;
@@ -85,9 +100,11 @@ export class TournamentsView {
       field(t('description'), desc),
       field(t('competition'), comp), info,
       field(t('ae_arena'), arenaSel), el('p', { class: 'muted small' }, t('ae_arena_tour_help'), ' ', el('a', { href: '#/arenas' }, ic('stadium'), t('ae_title'))),
+      el('label', { class: 'check' }, dropBox, t('drop_worst')),
+      el('label', { class: 'check' }, privateBox, t('private_tour')), el('p', { class: 'muted small' }, t('private_tour_help')),
       el('div', { class: 'grid4' },
         field(t('duration_s'), inp('duration', 'number', s.duration)),
-        field(t('rounds'), inp('rounds', 'number', s.rounds, { min: 1, max: 9 })),
+        field(t('rounds_runs'), inp('rounds', 'number', s.rounds, { min: 1, max: 9 })),
         field(t('max_teams'), inp('maxTeams', 'number', existing?.maxTeams ?? 16, { min: 2, max: 128 })),
         field(t('registration_until'), inp('until', 'date', existing?.until || ''))),
       el('h4', {}, t('robot_limits')),
@@ -101,6 +118,8 @@ export class TournamentsView {
       f.duration.value = s.duration ?? ''; f.rounds.value = s.rounds ?? 1;
       f.width.value = s.limits?.width ? s.limits.width * 100 : ''; f.length.value = s.limits?.length ? s.limits.length * 100 : '';
       f.height.value = s.limits?.height ? s.limits.height * 100 : ''; f.mass.value = s.limits?.mass ? s.limits.mass * 1000 : '';
+      dropBox.checked = !!s.dropWorst;
+      fillArenas(existing.customArena ? existing.customArena.id : s.arena === 'rotate' ? 'rotate' : s.arena ? 'a:' + s.arena : null);
     }
     const ok = await modal(existing ? t('edit_tournament') : t('new_tournament'), body, [
       { label: t('cancel'), value: false }, { label: existing ? t('save') : t('create'), value: true, cls: 'primary', icon: 'check' }]);
@@ -112,9 +131,12 @@ export class TournamentsView {
       competitionId: comp.value,
       maxTeams: Math.max(2, Math.min(128, Number(f.maxTeams.value) || 16)),
       until: f.until.value || null,
-      customArena: arenaSel.value ? (myArenas.find(a => a.id === arenaSel.value) || existing?.customArena || null) : null,
+      customArena: /^(rotate|a:\d+)$/.test(arenaSel.value) ? null : (myArenas.find(a => a.id === arenaSel.value) || existing?.customArena || null),
+      private: privateBox.checked,
       settings: {
         duration: n(f.duration), rounds: Math.max(1, Math.min(9, Number(f.rounds.value) || 1)),
+        arena: arenaSel.value === 'rotate' ? 'rotate' : arenaSel.value.startsWith('a:') ? Number(arenaSel.value.slice(2)) : null,
+        dropWorst: dropBox.checked,
         limits: { width: n(f.width, 100), length: n(f.length, 100), height: n(f.height, 100), mass: n(f.mass, 1000) }
       }
     };
@@ -139,7 +161,8 @@ export class TournamentsView {
           el('div', {}, el('h1', {}, tour.title), el('p', { class: 'muted' }, `${L(comp.name)} · ${t('by')} ${tour.ownerName || ''}`), statusChip(tour.status)),
           el('div', { class: 'row-btns' },
             tour.live ? el('a', { class: 'btn live', href: '#/watch/' + encodeURIComponent(tour.live.peerId) }, ic('sensors'), t('watch_live')) : '',
-            isOwner ? el('button', { class: 'btn', onclick: () => this.createForm(tour) }, ic('edit'), t('edit')) : '')),
+            isOwner ? el('button', { class: 'btn', onclick: () => this.createForm(tour) }, ic('edit'), t('edit')) : '',
+            el('button', { class: 'btn', onclick: async () => { const url = location.href.split('#')[0] + '#/tournament/' + tour.id; try { await navigator.clipboard.writeText(url); toast(t('link_copied'), 'ok'); } catch { prompt(t('copy_tour_link'), url); } } }, ic(tour.private ? 'lock' : 'link'), t('copy_tour_link')))),
         tour.description ? el('p', { class: 'lead' }, tour.description) : '',
         rulesBox(comp),
         isOwner ? this.ownerPanel(tour, entries, matches, comp) : this.studentPanel(tour, entries, comp),
@@ -162,6 +185,8 @@ export class TournamentsView {
     const s = tour.settings || {};
     if (s.duration != null) c.duration = s.duration;
     if (s.rounds) c.rounds = s.rounds;
+    c.arenaPlan = tour.customArena?.pieces ? 1 : s.arena || 1;
+    if (s.dropWorst != null) c.dropWorst = s.dropWorst;
     if (s.limits) c.limits = s.limits;
     c.pointsToWin = Math.floor((c.rounds || 1) / 2) + 1;
     return c;
@@ -240,7 +265,7 @@ export class TournamentsView {
       el('span', { class: 'round' }, m.label || ''),
       comp.robots > 1
         ? el('span', { class: 'vs' }, el('b', { class: m.winner === m.a ? 'win' : '' }, name(m.a)), ` ${m.scoreA ?? ''} × ${m.scoreB ?? ''} `, el('b', { class: m.winner === m.b ? 'win' : '' }, name(m.b)))
-        : el('span', { class: 'vs' }, el('b', {}, name(m.a)), m.status === 'done' ? ` · ${m.score} ${t('points')} · ${fmtTime(m.time)}` : ''),
+        : el('span', { class: 'vs' }, el('b', {}, name(m.a)), m.status === 'done' ? ` · ${m.score} ${t('points')}${m.rounds?.length > 1 ? ' (' + m.rounds.join(' / ') + ')' : ''} · ${fmtTime(m.time)}` : ''),
       m.status === 'done' ? el('span', { class: 'chip ok' }, ic('check'), t('done')) : isOwner && m.a && (comp.robots === 1 || m.b) ? el('button', { class: 'btn small primary', onclick: () => this.playMatch(tour, comp, m, byId, matches) }, ic('play_arrow'), t('play')) : ''));
     const ranking = comp.robots === 1 ? el('div', {}, el('h3', {}, t('ranking')), el('ol', { class: 'ranking' },
       ...matches.filter(m => m.status === 'done').sort((a, b) => (b.score - a.score) || (a.time - b.time)).map(m => el('li', {}, el('b', {}, name(m.a)), ` ${m.score} ${t('points')} · ${fmtTime(m.time)}`)))) : '';
@@ -279,7 +304,7 @@ export class TournamentsView {
     if (B) robots.push({ name: B.teamName, color: '#e04f5f', design: B.robot, program: B.program });
     this.openArena(tour, comp, robots, {
       title: `${m.label}: ${A.teamName}${B ? ' × ' + B.teamName : ''}`,
-      rounds: B ? comp.rounds || 1 : 1,
+      rounds: comp.rounds || 1,
       onResult: async (res) => {
         if (B) {
           const winner = res.wins[0] > res.wins[1] ? m.a : res.wins[1] > res.wins[0] ? m.b : null;
@@ -292,7 +317,7 @@ export class TournamentsView {
             if (old && (old.a !== x.a || old.b !== x.b || old.status !== x.status)) await cloud.updateMatch(tour.id, x.id, { a: x.a, b: x.b, status: x.status, winner: x.winner ?? null });
           }
         } else {
-          await cloud.updateMatch(tour.id, m.id, { status: 'done', score: res.status.scores[0], time: Math.round(res.status.t * 100) / 100, progress: res.status.progress[0] });
+          await cloud.updateMatch(tour.id, m.id, { status: 'done', score: res.total, rounds: res.roundScores, time: Math.round(res.time * 100) / 100, progress: res.status.progress[0] });
         }
         return true;
       }
@@ -304,8 +329,22 @@ export class TournamentsView {
     const stage = el('div', { class: 'stage' });
     const wins = robots.map(() => 0);
     let round = 1, last = null;
+    const roundScores = [], roundTimes = [];
+    // each round can be on a different arena (OBR and RoboCup: 3 rounds on 3 arenas)
+    const compFor = (r) => withArena(comp, comp.arenaPlan === 'rotate' ? r : Number(comp.arenaPlan) || 1);
+    const total = () => {
+      const sc = roundScores.slice();
+      if (comp.dropWorst && sc.length > 2) sc.splice(sc.indexOf(Math.min(...sc)), 1);
+      return Math.round(sc.reduce((a, b) => a + b, 0) * 10) / 10;
+    };
     const winsEl = el('span', { class: 'chip' });
-    const updWins = () => { winsEl.textContent = robots.length > 1 ? `${t('round')} ${round}/${rounds} · ${wins.join(' × ')}` : ''; };
+    const updWins = () => {
+      const cr = compFor(round);
+      const arenaTxt = cr.arenaNo ? ' · ' + t('arena_n', { n: cr.arenaNo }) : '';
+      winsEl.textContent = robots.length > 1 ? `${t('round')} ${round}/${rounds} · ${wins.join(' × ')}${arenaTxt}`
+        : rounds > 1 ? `${t('round')} ${round}/${rounds}${arenaTxt}` + (roundScores.length ? ' · ' + t('round_scores', { list: roundScores.join(' / ') }) + ' = ' + total() : '') : arenaTxt.slice(3);
+    };
+    const lopBtn = el('button', { class: 'btn', title: t('lop_tip'), onclick: () => runner.match?.sim?.rules.report(0, 'lop') }, ic('replay'), t('lop_btn'));
     const viewers = el('span', { class: 'chip', hidden: true });
     const bcl = runnerListeners(this.app, tour);
     const liveState = () => {
@@ -322,9 +361,10 @@ export class TournamentsView {
     const liveTimer = setInterval(liveState, 1000);
     const startBtn = el('button', { class: 'btn primary', onclick: () => go() }, ic('play_arrow'), t('start'));
     const saveBtn = el('button', { class: 'btn', hidden: !onResult, disabled: true, onclick: async () => {
-      if (await onResult({ wins, status: last })) { toast(t('result_saved'), 'ok'); close(); }
+      if (await onResult({ wins, status: last, total: total(), roundScores: roundScores.slice(), time: roundTimes.reduce((a, b) => a + b, 0) })) { toast(t('result_saved'), 'ok'); close(); }
     } }, ic('save'), t('save_result'));
-    const bar = el('div', { class: 'run-bar' }, el('b', {}, title), winsEl, el('span', { class: 'grow' }), viewers, liveBtn, startBtn, saveBtn,
+    lopBtn.hidden = (typeof comp.arena === 'object' ? comp.arena.rules : getArena(compFor(1).arena).rules) !== 'rescue_line';
+    const bar = el('div', { class: 'run-bar' }, el('b', {}, title), winsEl, el('span', { class: 'grow' }), viewers, liveBtn, lopBtn, startBtn, saveBtn,
       el('button', { class: 'icon-btn', title: t('close'), onclick: () => close() }, ic('close')));
     const overlay = el('div', { class: 'fullscreen' }, bar, stage);
     document.body.append(overlay);
@@ -334,20 +374,21 @@ export class TournamentsView {
         onEnd: (st) => {
           last = st;
           if (st.winner != null && robots.length > 1) wins[st.winner]++;
+          if (robots.length < 2) { roundScores.push(st.scores[0]); roundTimes.push(st.t); }
           updWins();
           const pointsToWin = Math.floor(rounds / 2) + 1;
-          const decided = robots.length < 2 || wins.some(w => w >= pointsToWin) || round >= rounds;
+          const decided = robots.length < 2 ? round >= rounds : wins.some(w => w >= pointsToWin) || round >= rounds;
           if (decided) { saveBtn.disabled = false; startBtn.hidden = true; }
-          else { round++; startBtn.replaceChildren(ic('skip_next'), t('next_round')); updWins(); }
+          else { round++; startBtn.replaceChildren(ic('skip_next'), t('next_round')); updWins(); runner.preview(compFor(round), robots); }
           bcl.info({ wins: wins.slice(), round });
         }
       }
     });
-    const go = () => { runner.start(comp, robots).catch(e => toast(String(e.message || e), 'error')); };
+    const go = () => { runner.start(compFor(round), robots).catch(e => toast(String(e.message || e), 'error')); };
     const close = () => { clearInterval(liveTimer); runner.stop(); runner.vp.dispose(); overlay.remove(); bcl.idle({ last: title }); };
     updWins();
     liveState();
-    runner.preview(comp, robots);
+    runner.preview(compFor(1), robots);
   }
 }
 

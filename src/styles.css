@@ -454,3 +454,8 @@ body.transparent, body.transparent main, body.transparent .view-root { backgroun
 /* keep every menu item visible on laptop screens */
 @media (max-width: 1400px) and (min-width: 761px) { .nav { padding: 7px 8px; gap: 4px; } .proj-btn span:not(.ms) { max-width: 110px; overflow: hidden; text-overflow: ellipsis; } }
 @media (max-width: 1240px) and (min-width: 761px) { .nav span:not(.ms) { display: none; } .nav { padding: 7px 10px; } }
+
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.field.compact span { font-size: 11px; }
+.ae-scoring { border: 1px solid var(--line); border-radius: 10px; padding: 8px; margin: 8px 0; }
+.ae-scoring h4 { margin: 2px 0 8px; display: flex; gap: 6px; align-items: center; }

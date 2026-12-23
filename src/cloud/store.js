@@ -281,7 +281,8 @@ async function latestTour(id) {
 async function writeTour(data) {
   const { rid } = splitId(data.id);
   const { id, ownerUid, _at, ...body } = data;
-  const ev = sign(me.sk, KIND, tourD(rid), JSON.stringify({ ...body, updatedAt: Date.now() }), [['t', TOUR_TAG]]);
+  // a private tournament has no list tag: it does not show in the public list, only by its link
+  const ev = sign(me.sk, KIND, tourD(rid), JSON.stringify({ ...body, updatedAt: Date.now() }), body.private ? [] : [['t', TOUR_TAG]]);
   const parsed = parseTour(ev);
   tourCache.set(id, parsed);
   for (const cb of tourWatchers.get(id) || []) cb(parsed);
@@ -311,8 +312,10 @@ export async function deleteTournament(id) {
 export function watchTournaments(cb, err) {
   const map = new Map();
   let timer;
-  const emit = () => { clearTimeout(timer); timer = setTimeout(() => cb([...map.values()].filter(x => !x.deleted).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 60)), 120); };
+  const mine = (x) => me && x.ownerUid === me.pub;
+  const emit = () => { clearTimeout(timer); timer = setTimeout(() => cb([...map.values()].filter(x => !x.deleted && (!x.private || mine(x))).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 60)), 120); };
   const onev = (ev) => {
+    if (!String(tagv(ev, 'd') || '').startsWith('rfa:t:')) return;
     const x = parseTour(ev);
     if (!x) return;
     const prev = map.get(x.id);
@@ -320,7 +323,10 @@ export function watchTournaments(cb, err) {
   };
   for (const [id, x] of tourCache) if (!map.has(id)) map.set(id, x);
   let gotEose = false;
-  const close = N().subscribe({ kinds: [KIND], '#t': [TOUR_TAG], limit: 300 }, onev, () => { gotEose = true; emit(); });
+  const close1 = N().subscribe({ kinds: [KIND], '#t': [TOUR_TAG], limit: 300 }, onev, () => { gotEose = true; emit(); });
+  // the teacher's own tournaments, private ones included
+  const close2 = me ? N().subscribe({ kinds: [KIND], authors: [me.pub], limit: 300 }, onev, () => emit()) : () => {};
+  const close = () => { close1(); close2(); };
   const failTimer = setTimeout(() => { if (!gotEose && !map.size) err?.(new Error('unavailable')); }, 15000);
   return () => { close(); clearTimeout(timer); clearTimeout(failTimer); };
 }

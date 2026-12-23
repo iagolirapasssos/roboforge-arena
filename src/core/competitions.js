@@ -1,3 +1,4 @@
+import { ARENA_COUNT, arenaVariant, splitArenaId } from './arenas.js';
 // Competition presets. Values are starting points inspired by the public rules of each
 // event and can be changed in the competition settings before a match.
 export const COMPETITIONS = [
@@ -32,18 +33,17 @@ export const COMPETITIONS = [
     }
   },
   {
-    id: 'rcj_line', arena: 'rcj_line', robots: 1, duration: 480,
+    id: 'rcj_line', arena: 'rcj_line', robots: 1, duration: 480, profile: 'rcj', rounds: 3, dropWorst: true,
     limits: { width: 0.25, length: 0.25, height: 0.25, mass: null },
-    points: { tile: 5, intersection: 10, gap: 10, obstacle: 15, room: 20, alive: 30, dead: 20 },
     name: { en: 'RoboCup Junior Rescue Line', pt: 'RoboCup Junior Rescue Line', es: 'RoboCup Junior Rescue Line' },
     info: {
-      en: 'Line course on 30 cm tiles with intersections, a gap, an obstacle and an evacuation room. 8 minutes.',
-      pt: 'Percurso de linha em ladrilhos de 30 cm com interseções, gap, obstáculo e sala de evacuação. 8 minutos.',
-      es: 'Recorrido de línea en baldosas de 30 cm con intersecciones, hueco, obstáculo y sala de evacuación. 8 minutos.'
+      en: '2026 rules: 5/3/1 points per tile by attempt, 10 per gap, bump, intersection and ramp tile, 20 per obstacle and seesaw, x1.4 per rescued victim, exit bonus 60 - 5 per lack of progress. 8 minutes, 6 arenas, worst round dropped.',
+      pt: 'Regras 2026: 5/3/1 pontos por ladrilho conforme a tentativa, 10 por gap, lombada, interseção e rampa, 20 por obstáculo e gangorra, x1,4 por vítima resgatada, bônus de saída 60 - 5 por falha de progresso. 8 minutos, 6 arenas, pior rodada descartada.',
+      es: 'Reglas 2026: 5/3/1 puntos por baldosa según el intento, 10 por hueco, reductor, intersección y rampa, 20 por obstáculo y balancín, x1,4 por víctima rescatada, bono de salida 60 - 5 por falta de progreso. 8 minutos, 6 arenas, peor ronda descartada.'
     }
   },
   {
-    id: 'rcj_maze', arena: 'rcj_maze', robots: 1, duration: 480,
+    id: 'rcj_maze', arena: 'rcj_maze', robots: 1, duration: 480, rounds: 3, dropWorst: true,
     limits: { width: 0.25, length: 0.25, height: 0.25, mass: null },
     points: { tile: 5, victim: 15, wrongReport: -5, blackTile: -10, exitPerVictim: 10 },
     name: { en: 'RoboCup Junior Rescue Maze', pt: 'RoboCup Junior Rescue Maze', es: 'RoboCup Junior Rescue Maze' },
@@ -54,14 +54,13 @@ export const COMPETITIONS = [
     }
   },
   {
-    id: 'obr', arena: 'obr', robots: 1, duration: 300,
+    id: 'obr', arena: 'obr', robots: 1, duration: 300, profile: 'obr', rounds: 3, dropWorst: true,
     limits: { width: 0.25, length: 0.25, height: 0.25, mass: null },
-    points: { tile: 5, intersection: 15, gap: 10, obstacle: 20, room: 20, alive: 40, dead: 20 },
     name: { en: 'OBR (Brazilian Robotics Olympiad) rescue', pt: 'OBR (Olimpíada Brasileira de Robótica) resgate', es: 'OBR (Olimpiada Brasileña de Robótica) rescate' },
     info: {
-      en: 'Practical rescue: follow the line, solve markers, gap and obstacle, then rescue victims in the room. 5 minutes.',
-      pt: 'Modalidade prática: siga a linha, resolva marcadores, gap e obstáculo e resgate as vítimas da sala. 5 minutos.',
-      es: 'Rescate práctico: sigue la línea, resuelve marcadores, hueco y obstáculo, y rescata a las víctimas de la sala. 5 minutos.'
+      en: '2026 rules: 5/3/1 points per tile by attempt, 10 per gap, bump, intersection and ramp tile, 20 per obstacle and seesaw, x1.3 per victim in the right area (x1.1 in the wrong one), exit bonus 60 - 5 per lack of progress, 10 s stopped is a lack of progress. 5 minutes, 3 rounds on different arenas, worst dropped.',
+      pt: 'Regras 2026: 5/3/1 pontos por ladrilho conforme a tentativa, 10 por gap, lombada, interseção e rampa, 20 por obstáculo e gangorra, x1,3 por vítima na área certa (x1,1 na errada), bônus de chegada 60 - 5 por falha de progresso, 10 s parado é falha de progresso. 5 minutos, 3 rodadas em arenas diferentes, a pior é descartada.',
+      es: 'Reglas 2026: 5/3/1 puntos por baldosa según el intento, 10 por hueco, reductor, intersección y rampa, 20 por obstáculo y balancín, x1,3 por víctima en el área correcta (x1,1 en la otra), bono de llegada 60 - 5 por falta de progreso, 10 s detenido es falta de progreso. 5 minutos, 3 rondas en arenas distintas, la peor se descarta.'
     }
   },
   {
@@ -87,7 +86,17 @@ export const COMPETITIONS = [
 ];
 
 export function getCompetition(id) {
-  return structuredClone(COMPETITIONS.find(c => c.id === id) || COMPETITIONS[COMPETITIONS.length - 1]);
+  const c = structuredClone(COMPETITIONS.find(c => c.id === id) || COMPETITIONS[COMPETITIONS.length - 1]);
+  c.arenaCount = ARENA_COUNT[c.arena] || 1;
+  c.baseArena = c.arena;
+  return c;
+}
+
+/** The same competition on its n-th arena (1-based). */
+export function withArena(comp, n) {
+  if (!comp || typeof comp.arena !== 'string' || !comp.arenaCount || comp.arenaCount < 2) return comp;
+  const k = ((Math.max(1, n | 0) - 1) % comp.arenaCount) + 1;
+  return { ...comp, arena: arenaVariant(comp.baseArena || splitArenaId(comp.arena)[0], k), arenaNo: k };
 }
 
 // Checks a robot against the limits of a competition. Returns a list of problems.

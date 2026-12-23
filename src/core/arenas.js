@@ -132,18 +132,22 @@ function sumoArena(R = 0.77, id = 'sumo') {
   };
 }
 
-function lineArena() {
-  const ctrl = [
-    [-1.1, -0.6], [-0.4, -0.75], [0.3, -0.5], [1.0, -0.7], [1.25, 0.0], [1.0, 0.65],
-    [0.35, 0.45], [-0.15, 0.75], [-0.75, 0.55], [-1.25, 0.1]
-  ];
+const LINE_TRACKS = [
+  [[-1.1, -0.6], [-0.4, -0.75], [0.3, -0.5], [1.0, -0.7], [1.25, 0.0], [1.0, 0.65], [0.35, 0.45], [-0.15, 0.75], [-0.75, 0.55], [-1.25, 0.1]],
+  [[-1.2, -0.7], [0.0, -0.75], [1.2, -0.7], [1.25, 0.0], [0.6, 0.1], [0.3, 0.7], [-0.3, 0.7], [-0.6, 0.1], [-1.25, 0.0]],
+  [[-1.2, 0.0], [-0.9, -0.7], [-0.3, -0.2], [0.3, -0.75], [0.9, -0.2], [1.25, -0.6], [1.25, 0.6], [0.6, 0.75], [0.0, 0.3], [-0.6, 0.75]],
+  [[-1.25, -0.75], [1.25, -0.75], [1.25, -0.2], [-0.6, -0.2], [-0.6, 0.2], [1.25, 0.2], [1.25, 0.75], [-1.25, 0.75]]
+];
+function lineArena(n = 1) {
+  const k = Math.max(1, Math.min(LINE_TRACKS.length, n)) - 1;
+  const ctrl = LINE_TRACKS[k];
   const path = sampleCatmull(ctrl, 16);
   const cps = checkpointsAlong(path, 0.35);
   const a = path[0], b = path[1];
   const heading = Math.atan2(b[0] - a[0], b[1] - a[1]) * 180 / Math.PI;
   return {
-    id: 'line', rules: 'line', maxRobots: 1, duration: 180,
-    name: { en: 'Line follower', pt: 'Seguidor de linha', es: 'Seguidor de línea' },
+    id: 'line' + (k ? '@' + (k + 1) : ''), rules: 'line', maxRobots: 1, duration: 180,
+    name: { en: 'Line track ' + (k + 1), pt: 'Pista de linha ' + (k + 1), es: 'Pista de línea ' + (k + 1) },
     goal: {
       en: 'Follow the black line for a full lap. Each checkpoint you pass counts.',
       pt: 'Siga a linha preta e complete uma volta. Cada ponto de controle conta.',
@@ -170,18 +174,20 @@ export function borderWalls(w, d, h, color) {
   ];
 }
 
-function rescueArena() {
-  const W = 2.0, D = 1.6, r = rng(7);
+function rescueArena(n = 1) {
+  const k = Math.max(1, Math.min(4, n)) - 1;
+  const W = 2.0, D = 1.6, r = rng(7 + k * 19);
+  const cx = [1, -1, 1, -1][k], cz = [1, 1, -1, -1][k];
   const objects = [];
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 5 + k; i++) {
     objects.push({
       type: 'ball', r: 0.024, mass: 0.03, color: i % 3 === 2 ? COLORS.black : COLORS.silver,
       pos: [-0.6 + r() * 1.2, 0.025, -0.45 + r() * 0.9]
     });
   }
   return {
-    id: 'rescue', rules: 'rescue', maxRobots: 1, duration: 240,
-    name: { en: 'Rescue room', pt: 'Sala de resgate', es: 'Sala de rescate' },
+    id: 'rescue' + (k ? '@' + (k + 1) : ''), rules: 'rescue', maxRobots: 1, duration: 240,
+    name: { en: 'Rescue room ' + (k + 1), pt: 'Sala de resgate ' + (k + 1), es: 'Sala de rescate ' + (k + 1) },
     goal: {
       en: 'Use a gripper to carry the victims (balls) into the green rescue area. 10 points each.',
       pt: 'Use uma garra para levar as vítimas (bolinhas) até a área verde. 10 pontos por vítima.',
@@ -189,21 +195,23 @@ function rescueArena() {
     },
     size: [W, D], base: '#e9ecef',
     floor: [
-      { type: 'rect', x: W / 2 - 0.2, z: D / 2 - 0.2, w: 0.4, d: 0.4, color: COLORS.green },
-      { type: 'rect', x: -W / 2 + 0.15, z: -D / 2 + 0.15, w: 0.3, d: 0.3, color: COLORS.silver }
+      { type: 'rect', x: cx * (W / 2 - 0.2), z: cz * (D / 2 - 0.2), w: 0.4, d: 0.4, color: COLORS.green },
+      { type: 'rect', x: -cx * (W / 2 - 0.15), z: -cz * (D / 2 - 0.15), w: 0.3, d: 0.3, color: COLORS.silver }
     ],
     walls: [
       ...borderWalls(W, D, 0.1, '#7d8590'),
-      { pos: [W / 2 - 0.2, 0.006, D / 2 - 0.4], size: [0.4, 0.012, 0.012], color: COLORS.green }
+      { pos: [cx * (W / 2 - 0.2), 0.006, cz * (D / 2 - 0.4)], size: [0.4, 0.012, 0.012], color: COLORS.green },
+      ...(k >= 2 ? [{ pos: [0, 0.05, 0], size: [0.5, 0.1, 0.02], color: '#7d8590' }] : [])
     ],
     objects,
-    zone: { x: W / 2 - 0.2, z: D / 2 - 0.2, w: 0.4, d: 0.4 },
-    spawns: [{ pos: [-W / 2 + 0.15, -D / 2 + 0.15], heading: 0 }]
+    zone: { x: cx * (W / 2 - 0.2), z: cz * (D / 2 - 0.2), w: 0.4, d: 0.4 },
+    spawns: [{ pos: [-cx * (W / 2 - 0.15), -cz * (D / 2 - 0.15)], heading: cz > 0 ? 0 : 180 }]
   };
 }
 
-function mazeArena() {
-  const N = 5, C = 0.42, W = N * C, rnd = rng(1234), h = 0.12, t = 0.014, wc = '#3a4150';
+function mazeArena(n = 1) {
+  const k = Math.max(1, Math.min(4, n)) - 1;
+  const N = [5, 5, 6, 6][k], C = [0.42, 0.42, 0.36, 0.36][k], W = N * C, rnd = rng(1234 + k * 77), h = 0.12, t = 0.014, wc = '#3a4150';
   // walls[i][j] = { e: east wall, s: south wall } using recursive backtracker
   const cell = [...Array(N)].map(() => [...Array(N)].map(() => ({ e: true, s: true, v: false })));
   const stack = [[0, 0]]; cell[0][0].v = true;
@@ -230,8 +238,8 @@ function mazeArena() {
   const gx = x0 + (N - 0.5) * C, gz = z0 + (N - 0.5) * C;
   // spawn faces +Z (heading 0) inside cell (0,0)
   return {
-    id: 'maze', rules: 'maze', maxRobots: 1, duration: 300,
-    name: { en: 'Maze', pt: 'Labirinto', es: 'Laberinto' },
+    id: 'maze' + (k ? '@' + (k + 1) : ''), rules: 'maze', maxRobots: 1, duration: 300,
+    name: { en: 'Maze ' + (k + 1), pt: 'Labirinto ' + (k + 1), es: 'Laberinto ' + (k + 1) },
     goal: {
       en: 'Find the red square at the far corner. Distance sensors help you follow the walls.',
       pt: 'Encontre o quadrado vermelho no canto oposto. Sensores de distância ajudam a seguir as paredes.',
@@ -245,16 +253,22 @@ function mazeArena() {
   };
 }
 
-function combatArena() {
+const COMBAT_PITS = [
+  [{ x: 0, z: 0.75, w: 0.5, d: 0.35 }, { x: 0, z: -0.75, w: 0.5, d: 0.35 }],
+  [{ x: 0.75, z: 0.75, w: 0.4, d: 0.4 }, { x: -0.75, z: -0.75, w: 0.4, d: 0.4 }, { x: 0.75, z: -0.75, w: 0.4, d: 0.4 }, { x: -0.75, z: 0.75, w: 0.4, d: 0.4 }],
+  [{ x: 0, z: 0, w: 0.45, d: 0.45 }]
+];
+function combatArena(n = 1) {
+  const k = Math.max(1, Math.min(COMBAT_PITS.length, n)) - 1;
   const W = 2.4;
-  const pits = [{ x: 0, z: 0.75, w: 0.5, d: 0.35 }, { x: 0, z: -0.75, w: 0.5, d: 0.35 }];
+  const pits = COMBAT_PITS[k];
   const objects = [
     { type: 'box', size: [0.12, 0.12, 0.12], mass: 0.15, color: COLORS.orange, pos: [0.6, 0.06, 0.6] },
     { type: 'box', size: [0.12, 0.12, 0.12], mass: 0.15, color: COLORS.orange, pos: [-0.6, 0.06, -0.6] }
   ];
   return {
-    id: 'combat', rules: 'combat', maxRobots: 2, duration: 120,
-    name: { en: 'Battle arena', pt: 'Arena de combate', es: 'Arena de combate' },
+    id: 'combat' + (k ? '@' + (k + 1) : ''), rules: 'combat', maxRobots: 2, duration: 120,
+    name: { en: 'Battle arena ' + (k + 1), pt: 'Arena de combate ' + (k + 1), es: 'Arena de combate ' + (k + 1) },
     goal: {
       en: 'Push the other robot into one of the pits. Yellow stripes mark the danger zones.',
       pt: 'Empurre o outro robô para dentro de um dos buracos. As faixas amarelas marcam o perigo.',
@@ -265,7 +279,7 @@ function combatArena() {
     floor: [
       ...pits.map(p => ({ type: 'rect', x: p.x, z: p.z, w: p.w + 0.1, d: p.d + 0.1, color: COLORS.yellow })),
       ...pits.map(p => ({ type: 'rect', x: p.x, z: p.z, w: p.w, d: p.d, color: null })),
-      { type: 'circle', x: 0, z: 0, r: 0.3, color: '#4c5360' }
+      ...(k === 2 ? [] : [{ type: 'circle', x: 0, z: 0, r: 0.3, color: '#4c5360' }])
     ],
     walls: borderWalls(W, W, 0.12, '#9aa4b2'), objects,
     spawns: [{ pos: [0.8, 0], heading: -90 }, { pos: [-0.8, 0], heading: 90 }]
@@ -306,11 +320,19 @@ function freeArena() {
 
 const BUILDERS = {
   sumo: () => sumoArena(0.77, 'sumo'), sumo_mini: () => sumoArena(0.385, 'sumo_mini'),
-  rcj_line: () => tileLine('rcj'), obr: () => tileLine('obr'), rcj_maze: rcjMaze, line: lineArena, rescue: rescueArena, maze: mazeArena, combat: combatArena, free: freeArena };
+  rcj_line: (n) => tileLine('rcj', n), obr: (n) => tileLine('obr', n), rcj_maze: rcjMaze, line: lineArena, rescue: rescueArena, maze: mazeArena, combat: combatArena, free: freeArena };
 export const ARENA_IDS = Object.keys(BUILDERS);
+// How many different arenas each field type has ("obr@2" is the second OBR arena).
+// Sumo has one ring because the rules fix its size; free practice has one open field.
+export const ARENA_COUNT = { sumo: 1, sumo_mini: 1, rcj_line: 6, obr: 6, rcj_maze: 5, line: LINE_TRACKS.length, rescue: 4, maze: 4, combat: COMBAT_PITS.length, free: 1 };
+export function arenaVariant(base, n) { return n > 1 ? `${base}@${n}` : base; }
+export function splitArenaId(id) { const [b, n] = String(id).split('@'); return [b, Math.max(1, Number(n) || 1)]; }
 const cache = new Map();
 export function getArena(id) {
-  if (!BUILDERS[id]) id = 'free';
-  if (!cache.has(id)) cache.set(id, BUILDERS[id]());
-  return cache.get(id);
+  let [base, n] = splitArenaId(id);
+  if (!BUILDERS[base]) { base = 'free'; n = 1; }
+  n = Math.min(n, ARENA_COUNT[base] || 1);
+  const key = arenaVariant(base, n);
+  if (!cache.has(key)) cache.set(key, BUILDERS[base](n));
+  return cache.get(key);
 }

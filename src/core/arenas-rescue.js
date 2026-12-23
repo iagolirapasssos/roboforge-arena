@@ -32,23 +32,50 @@ function densify(pts, step = 0.02) {
   return out;
 }
 
-export function tileLine(variant = 'rcj') {
+// Routes over the 6 x 4 tile field (column, row of each corner). Every route ends in column 5
+// and leaves to the evacuation room on the right. One route per arena number.
+const ROUTES = [
+  [[0, 3], [0, 1], [2, 1], [2, 3], [4, 3], [4, 0], [5, 0]],
+  [[0, 0], [0, 3], [2, 3], [2, 0], [4, 0], [4, 2], [5, 2]],
+  [[0, 3], [3, 3], [3, 1], [1, 1], [1, 0], [5, 0]],
+  [[0, 1], [0, 3], [1, 3], [1, 0], [3, 0], [3, 3], [5, 3]],
+  [[0, 0], [2, 0], [2, 2], [0, 2], [0, 3], [4, 3], [4, 1], [5, 1]],
+  [[0, 2], [1, 2], [1, 0], [3, 0], [3, 3], [5, 3]]
+];
+export const TILE_LINE_ARENAS = ROUTES.length;
+
+export function tileLine(variant = 'rcj', n = 1) {
+  const k = Math.max(1, Math.min(ROUTES.length, n | 0)) - 1;
   const cols = 6, rows = 4, roomW = 0.9;
   const W = cols * T + roomW, D = rows * T;
   const x0 = -W / 2, z0 = -D / 2, roomX = x0 + cols * T;
   const tc = (c, r) => [x0 + (c + 0.5) * T, z0 + (r + 0.5) * T];
-  const route = [[0, 3], [0, 1], [2, 1], [2, 3], [4, 3], [4, 0], [5, 0]].map(([c, r]) => tc(c, r));
+  const corners = ROUTES[k];
+  const route = corners.map(([c, r]) => tc(c, r));
   route.push([roomX - 0.01, route[route.length - 1][1]]);
   const path = densify(roundCorners(route, 0.07), 0.015);
+  const unit = (a, b) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [(b[0] - a[0]) / l, (b[1] - a[1]) / l]; };
+  // straight segments between corners, in tiles
+  const segs = [];
+  for (let i = 0; i < corners.length - 1; i++) {
+    const [c1, r1] = corners[i], [c2, r2] = corners[i + 1];
+    segs.push({ i, a: route[i], dir: unit(route[i], route[i + 1]), len: Math.abs(c2 - c1) + Math.abs(r2 - r1) });
+  }
 
   const floor = [];
   // faint tile borders (decoration only, read as white by colour sensors)
   for (let c = 0; c <= cols; c++) floor.push({ type: 'rect', x: x0 + c * T, z: 0, w: 0.003, d: D, color: '#e4e4e0' });
   for (let r = 0; r <= rows; r++) floor.push({ type: 'rect', x: x0 + cols * T / 2, z: z0 + r * T, w: cols * T, d: 0.003, color: '#e4e4e0' });
 
-  // line with a gap on the segment (2,3) -> (4,3)
-  const gapC = tc(3, 3), gapLen = 0.12;
-  const inGap = ([x, z]) => Math.abs(z - gapC[1]) < 0.02 && Math.abs(x - gapC[0]) < gapLen / 2;
+  // gap: one tile after the start of the first long segment (not the first one, where the robot starts)
+  const long = segs.filter(sg => sg.len >= 2);
+  const gapSeg = long.find(sg => sg.i > 0) || long[0];
+  const gapC = [gapSeg.a[0] + gapSeg.dir[0] * T, gapSeg.a[1] + gapSeg.dir[1] * T], gapLen = 0.12;
+  const inGap = ([x, z]) => {
+    const dx = x - gapC[0], dz = z - gapC[1];
+    const along = dx * gapSeg.dir[0] + dz * gapSeg.dir[1], across = -dx * gapSeg.dir[1] + dz * gapSeg.dir[0];
+    return Math.abs(along) < gapLen / 2 && Math.abs(across) < 0.02;
+  };
   let cur = [];
   const pieces = [];
   for (const p of path) {
@@ -57,29 +84,28 @@ export function tileLine(variant = 'rcj') {
   if (cur.length > 1) pieces.push(cur);
   for (const pc of pieces) floor.push({ type: 'path', points: pc, width: 0.02, closed: false, color: COLORS.black });
 
-  // intersections: a straight stub continues past the corner; a green marker shows the turn
-  const inter = [
-    { at: tc(0, 1), stub: [0, -1], dirIn: [0, -1], turn: [1, 0] },   // going up, turn right (+x)
-    { at: tc(4, 3), stub: [1, 0], dirIn: [1, 0], turn: [0, -1] }     // going +x, turn left (-z)
-  ];
+  // intersections at two corners: a straight stub continues past the corner; a green marker shows the turn
+  const turnAt = [1, 3, 5].filter(i => i < corners.length - 1).slice(0, 2 + (k % 2));
+  const inter = turnAt.map(i => ({ at: route[i], dirIn: unit(route[i - 1], route[i]), turn: unit(route[i], route[i + 1]) }));
   for (const it of inter) {
     const [x, z] = it.at;
-    floor.push({ type: 'path', points: [[x, z], [x + it.stub[0] * 0.13, z + it.stub[1] * 0.13]], width: 0.02, closed: false, color: COLORS.black });
+    floor.push({ type: 'path', points: [[x, z], [x + it.dirIn[0] * 0.13, z + it.dirIn[1] * 0.13]], width: 0.02, closed: false, color: COLORS.black });
     floor.push({ type: 'path', points: [[x - it.turn[0] * 0.13, z - it.turn[1] * 0.13], [x, z]], width: 0.02, closed: false, color: COLORS.black });
     const gx = x - it.dirIn[0] * 0.04 + it.turn[0] * 0.03, gz = z - it.dirIn[1] * 0.04 + it.turn[1] * 0.03;
     floor.push({ type: 'rect', x: gx, z: gz, w: 0.025, d: 0.025, color: COLORS.green });
   }
 
-  // start tile marker and silver entrance strip
-  const s0 = route[0];
-  floor.push({ type: 'rect', x: s0[0], z: s0[1] + 0.12, w: 0.2, d: 0.02, color: COLORS.silver });
+  // start strip behind the robot and silver entrance strip at the room
+  const s0 = route[0], d0 = unit(route[0], route[1]);
+  floor.push({ type: 'rect', x: s0[0] - d0[0] * 0.12, z: s0[1] - d0[1] * 0.12, w: d0[0] ? 0.02 : 0.2, d: d0[0] ? 0.2 : 0.02, color: COLORS.silver });
   const entZ = route[route.length - 1][1];
   floor.push({ type: 'rect', x: roomX + 0.0125, z: entZ, w: 0.025, d: T, color: COLORS.silver });
 
-  // evacuation room with rescue corners
+  // inner wall pieces are added after the exit row is known
+  // evacuation room with rescue corners (the green corner swaps sides on even arenas)
   const rx1 = x0 + W, rz0 = z0, rz1 = z0 + D, leg = 0.3;
-  const green = [[rx1, rz1], [rx1 - leg, rz1], [rx1, rz1 - leg]];
-  const red = [[rx1, rz0], [rx1 - leg, rz0], [rx1, rz0 + leg]];
+  const top = [[rx1, rz1], [rx1 - leg, rz1], [rx1, rz1 - leg]], bottom = [[rx1, rz0], [rx1 - leg, rz0], [rx1, rz0 + leg]];
+  const green = k % 2 ? bottom : top, red = k % 2 ? top : bottom;
   floor.push({ type: 'rect', x: roomX + roomW / 2, z: 0, w: roomW, d: D, color: '#f3f3ef' });
   floor.push({ type: 'poly', points: green, color: COLORS.green });
   floor.push({ type: 'poly', points: red, color: COLORS.red });
@@ -87,21 +113,61 @@ export function tileLine(variant = 'rcj') {
   const wallH = 0.1, wc = '#7d8590';
   const walls = borderWalls(W, D, wallH, wc);
   // inner wall between line field and room, open at the entrance
-  const openZ0 = entZ - T / 2, openZ1 = entZ + T / 2;
-  const segs = [[z0, openZ0], [openZ1, z0 + D]].filter(([a, b]) => b - a > 0.01);
-  for (const [a, b] of segs) walls.push({ pos: [roomX, wallH / 2, (a + b) / 2], size: [0.012, wallH, b - a], color: wc });
+  const openings = [entZ];
+  const segsW = [];
 
-  // obstacle in the middle of the vertical segment at column 4
-  const ob = tc(4, 1.5);
-  walls.push({ pos: [ob[0], 0.06, ob[1]], size: [0.08, 0.12, 0.08], color: '#5c6370', obstacle: true });
+  // obstacle on another long segment, away from the gap
+  const obSeg = long.filter(sg => sg !== gapSeg && sg.i > 0).sort((p, q) => q.len - p.len)[0] || long.find(sg => sg !== gapSeg) || gapSeg;
+  const obAt = obSeg === gapSeg ? 2 : obSeg.len >= 3 ? 2 : 1;
+  const ob = [obSeg.a[0] + obSeg.dir[0] * T * obAt, obSeg.a[1] + obSeg.dir[1] * T * obAt];
+  // 2026 rules: obstacles are at least 15 cm high
+  walls.push({ pos: [ob[0], 0.08, ob[1]], size: [0.08, 0.16, 0.08], color: '#5c6370', obstacle: true });
 
-  const r = rng(variant === 'obr' ? 2024 : 2025);
+  // ----- course for the 2026 scoring: tiles in order, scoring elements, checkpoints, exit and goal -----
+  const key = (x, z) => Math.round((x - x0) / T - 0.5) + ',' + Math.round((z - z0) / T - 0.5);
+  const tiles = [], seen = new Map();
+  for (let i = 0; i < corners.length - 1; i++) {
+    const [c1, r1] = corners[i], [c2, r2] = corners[i + 1], steps = Math.abs(c2 - c1) + Math.abs(r2 - r1);
+    for (let q = i ? 1 : 0; q <= steps; q++) {
+      const c = c1 + Math.sign(c2 - c1) * q, r = r1 + Math.sign(r2 - r1) * q, [x, z] = tc(c, r);
+      if (seen.has(c + ',' + r)) continue;
+      const tile = { x, z, hazards: [] };
+      seen.set(c + ',' + r, tile); tiles.push(tile);
+    }
+  }
+  const hz = (pt, type) => { const tl = seen.get(key(pt[0], pt[1])); if (tl && !tl.hazards.includes(type)) tl.hazards.push(type); };
+  for (const it of inter) hz(it.at, 'intersection');
+  hz(gapC, 'gap'); hz(ob, 'obstacle');
+  const plain = tiles.map((tl, i) => [tl, i]).filter(([tl, i]) => i > 0 && !tl.hazards.length);
+  const pickCp = (f) => plain.length ? plain[Math.min(plain.length - 1, Math.floor(plain.length * f))] : null;
+  const headingAt = (i) => { const a2 = tiles[Math.max(0, i - 1)], b2 = tiles[Math.min(tiles.length - 1, i + 1)]; return Math.atan2(b2.x - a2.x, b2.z - a2.z) * 180 / Math.PI; };
+  const cpTiles = [[tiles[0], 0], pickCp(0.35), pickCp(0.7)].filter(Boolean).filter((v, i, arr) => arr.findIndex(w => w[1] === v[1]) === i);
+  const checkpoints = cpTiles.map(([tl, i]) => ({ x: tl.x, z: tl.z, heading: i ? headingAt(i) : null }));
+  // orange checkpoint discs (decoration: thin, off the line so colour sensors are not fooled)
+  for (const cp of checkpoints.slice(1)) floor.push({ type: 'circle', x: cp.x + 0.1, z: cp.z + 0.1, r: 0.015, color: '#f08c00' });
+  // exit door from the room back to a free tile in column 5, with the red goal strip there
+  const endRow = corners[corners.length - 1][1];
+  const freeRows = [0, 1, 2, 3].filter(r2 => r2 !== endRow && !seen.has('5,' + r2)).sort((p, q) => Math.abs(q - endRow) - Math.abs(p - endRow));
+  const exitRow = freeRows[0] ?? (endRow ? 0 : 3);
+  const [gx, gz] = tc(5, exitRow);
+  floor.push({ type: 'rect', x: roomX + 0.0125, z: gz, w: 0.025, d: 0.25, color: COLORS.black });
+  floor.push({ type: 'path', points: [[roomX - 0.005, gz], [gx, gz]], width: 0.02, closed: false, color: COLORS.black });
+  floor.push({ type: 'rect', x: gx, z: gz, w: 0.025, d: T, color: COLORS.red });
+  const goal = { x: gx, z: gz, w: T, d: T };
+  openings.push(gz);
+  const doors = openings.map(c => [c - 0.14, c + 0.14]).sort((p, q) => p[0] - q[0]);
+  let zc = z0;
+  for (const [a2, b2] of doors) { if (a2 - zc > 0.01) segsW.push([zc, a2]); zc = b2; }
+  if (z0 + D - zc > 0.01) segsW.push([zc, z0 + D]);
+  for (const [a2, b2] of segsW) walls.push({ pos: [roomX, wallH / 2, (a2 + b2) / 2], size: [0.012, wallH, b2 - a2], color: wc });
+
+  const r = rng((variant === 'obr' ? 2024 : 2025) + k * 31);
   const objects = [];
-  const victims = variant === 'obr' ? [1, 1, 0, 1] : [1, 1, 1, 0];   // 1 = alive (silver), 0 = dead (black)
-  victims.forEach((alive, i) => objects.push({
+  const sets = variant === 'obr' ? [[1, 1, 0, 1], [1, 0, 1], [1, 1, 1, 0, 0], [1, 1, 0], [1, 0, 1, 1], [1, 1, 1, 0]] : [[1, 1, 1, 0], [1, 1, 0], [1, 0, 1, 1, 0], [1, 1, 1], [1, 1, 0, 0], [1, 0, 1]];
+  sets[k].forEach((alive, i) => objects.push({
     type: 'ball', r: 0.025, mass: 0.04, alive: !!alive,
     color: alive ? COLORS.silver : COLORS.black,
-    pos: [roomX + 0.25 + r() * 0.4, 0.026, z0 + 0.25 + r() * (D - 0.5)]
+    pos: [roomX + 0.25 + r() * 0.4, 0.026, z0 + 0.3 + r() * (D - 0.6)]
   }));
 
   const a = route[0], b = route[1];
@@ -112,26 +178,30 @@ export function tileLine(variant = 'rcj') {
     { type: 'obstacle', at: ob }
   ];
   const obr = variant === 'obr';
+  const no = k ? ' ' + (k + 1) : '';
   return {
-    id: obr ? 'obr' : 'rcj_line', rules: 'rescue_line', maxRobots: 1, duration: obr ? 300 : 480,
-    name: obr ? { en: 'OBR rescue (practice)', pt: 'OBR resgate (treino)', es: 'OBR rescate (práctica)' }
-      : { en: 'RoboCup Junior Rescue Line (practice)', pt: 'RoboCup Junior Rescue Line (treino)', es: 'RoboCup Junior Rescue Line (práctica)' },
+    id: (obr ? 'obr' : 'rcj_line') + (k ? '@' + (k + 1) : ''), rules: 'rescue_line', maxRobots: 1, duration: obr ? 300 : 480,
+    name: obr ? { en: 'OBR rescue arena' + (no || ' 1'), pt: 'Arena OBR resgate' + (no || ' 1'), es: 'Arena OBR rescate' + (no || ' 1') }
+      : { en: 'Rescue Line arena' + (no || ' 1'), pt: 'Arena Rescue Line' + (no || ' 1'), es: 'Arena Rescue Line' + (no || ' 1') },
     goal: {
       en: 'Follow the line over 30 cm tiles: green markers show the turn, cross the gap, go around the obstacle, then enter the room and take live victims (silver) to the green corner and dead ones (black) to the red corner.',
       pt: 'Siga a linha pelos ladrilhos de 30 cm: os marcadores verdes mostram a curva, atravesse o gap, desvie do obstáculo, entre na sala e leve as vítimas vivas (prateadas) ao canto verde e as mortas (pretas) ao canto vermelho.',
       es: 'Sigue la línea por baldosas de 30 cm: los marcadores verdes indican el giro, cruza el hueco, esquiva el obstáculo y en la sala lleva las víctimas vivas (plateadas) a la esquina verde y las muertas (negras) a la roja.'
     },
     size: [W, D], base: COLORS.white, floor, walls, objects,
-    spawns: [{ pos: [a[0], a[1] + 0.02], heading }],
-    track: { points: path, checkpoints: densify(route, T).filter((_, i) => i % 1 === 0), challenges, length: 0 },
+    spawns: [{ pos: [a[0] - d0[0] * 0.02, a[1] - d0[1] * 0.02], heading }],
+    track: { points: path, checkpoints: densify(route, T), challenges, length: 0 },
     room: { x0: roomX, x1: rx1, z0: rz0, z1: rz1 },
-    zones: { alive: green, dead: red }
+    zones: { alive: green, dead: red },
+    course: { tiles, checkpoints, goal, room: { x: (roomX + rx1) / 2, z: (rz0 + rz1) / 2, w: rx1 - roomX, d: rz1 - rz0 }, zones: { alive: green, dead: red } }
   };
 }
 
-export function rcjMaze() {
-  const N = 6, M = 5, h = 0.15, t = 0.012, wc = '#d9c7a3';
-  const W = N * T, D = M * T, x0 = -W / 2, z0 = -D / 2, rnd = rng(99);
+export const RCJ_MAZE_ARENAS = 5;
+export function rcjMaze(n = 1) {
+  const k = Math.max(1, Math.min(RCJ_MAZE_ARENAS, n | 0)) - 1;
+  const N = [6, 6, 7, 5, 7][k], M = [5, 4, 5, 5, 4][k], h = 0.15, t = 0.012, wc = '#d9c7a3';
+  const W = N * T, D = M * T, x0 = -W / 2, z0 = -D / 2, rnd = rng(99 + k * 53);
   const cell = [...Array(N)].map(() => [...Array(M)].map(() => ({ e: true, s: true, v: false })));
   const stack = [[0, 0]]; cell[0][0].v = true;
   while (stack.length) {
@@ -186,8 +256,8 @@ export function rcjMaze() {
     victims.push({ name, x: pos[0], z: pos[2] });
   }
   return {
-    id: 'rcj_maze', rules: 'maze_rcj', maxRobots: 1, duration: 480,
-    name: { en: 'RoboCup Junior Rescue Maze (practice)', pt: 'RoboCup Junior Rescue Maze (treino)', es: 'RoboCup Junior Rescue Maze (práctica)' },
+    id: 'rcj_maze' + (k ? '@' + (k + 1) : ''), rules: 'maze_rcj', maxRobots: 1, duration: 480,
+    name: { en: 'Rescue Maze arena ' + (k + 1), pt: 'Arena Rescue Maze ' + (k + 1), es: 'Arena Rescue Maze ' + (k + 1) },
     goal: {
       en: 'Explore the 30 cm tiles, avoid black tiles, find colour victims on the walls (stop next to them and call reportVictim) and come back to the start tile.',
       pt: 'Explore os ladrilhos de 30 cm, evite os ladrilhos pretos, encontre as vítimas coloridas nas paredes (pare ao lado e chame sinalizarVitima) e volte ao ladrilho inicial.',

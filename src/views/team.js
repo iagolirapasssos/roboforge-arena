@@ -10,6 +10,7 @@ export class TeamView {
   async render() {
     const app = this.app;
     this.root.replaceChildren();
+    if (!navigator.onLine) this.root.append(el('div', { class: 'notice warn' }, ic('wifi_off'), t('offline_need_net')));
     if (!app.user) return this.root.append(signInCard(app, t('team_signin_why')));
     if (!app.profile?.role) return this.root.append(roleCard(app));
     const list = el('div', { class: 'cards' }, el('p', { class: 'muted' }, t('loading')));

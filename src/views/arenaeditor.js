@@ -5,7 +5,10 @@ import { TransformControls } from 'three/examples/jsm/controls/TransformControls
 import { Viewport } from '../render/viewport.js';
 import { buildArena, buildObjectMesh } from '../render/meshes.js';
 import { label } from '../render/simscene.js';
-import { PIECES, PIECE, CATEGORIES, RULE_TYPES, ARENA_TEMPLATES, ARENA_COLORS, compileArena, placePiece, pieceParams, arenaIssues, newArenaDoc } from '../core/arena-pieces.js';
+import { PIECES, PIECE, CATEGORIES, RULE_TYPES, ARENA_TEMPLATES, ARENA_COLORS, HAZARDS, MAX_SIZE, compileArena, placePiece, pieceParams, arenaIssues, newArenaDoc, arenaToDoc } from '../core/arena-pieces.js';
+import { COMPETITIONS, getCompetition } from '../core/competitions.js';
+import { getArena, arenaVariant, borderWalls } from '../core/arenas.js';
+import { RESCUE_2026 } from '../core/rules.js';
 import { listArenas, getArenaDoc, saveArenaDoc, deleteArenaDoc } from '../core/custom-arenas.js';
 import { t, getLang } from '../i18n.js';
 import { el, ic, toast, confirmDialog, modal, pick, downloadJson, readFileText } from '../ui/dom.js';
@@ -141,6 +144,9 @@ export class ArenaEditorView {
 
   _fit(top = false) {
     const [W, D] = this.doc.size, R = Math.max(W, D);
+    this.vp.controls.maxDistance = Math.max(14, R * 3);
+    this.vp.camera.far = Math.max(60, R * 8); this.vp.camera.updateProjectionMatrix();
+    if (this.vp.scene.fog) { this.vp.scene.fog.near = Math.max(6, R * 2); this.vp.scene.fog.far = Math.max(18, R * 5); }
     if (top) this.vp.camera.position.set(0, R * 1.3, 0.001);
     else this.vp.camera.position.set(W * 0.45, R * 0.75, D * 0.9);
     this.vp.controls.target.set(0, 0, 0);
@@ -189,6 +195,20 @@ export class ArenaEditorView {
         const arrow = new THREE.ArrowHelper(new THREE.Vector3(Math.sin(p.rot * DEG), 0, Math.cos(p.rot * DEG)), new THREE.Vector3(p.x, 0.02, p.z), 0.14, color, 0.05, 0.04);
         const s = label(t('robot') + ' ' + n, color); s.position.set(p.x, 0.12, p.z);
         this.marks.add(arrow, s);
+      } else if (['course_tile', 'course_goal', 'course_room'].includes(p.kind) || (o.courseTile && doc.rules === 'rescue_line' && o.courseTile.hazards.length)) {
+        const pr = pieceParams(p);
+        const w = p.kind === 'course_tile' || o.courseTile ? 0.3 : pr.w, dd = p.kind === 'course_tile' || o.courseTile ? 0.3 : pr.d;
+        const q = Math.round((p.rot || 0) / 90) % 2 !== 0;
+        const col = p.kind === 'course_goal' ? '#ff6b6b' : p.kind === 'course_room' ? '#4dabf7' : '#ffd166';
+        const box = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(q ? dd : w, 0.002, q ? w : dd)), new THREE.LineBasicMaterial({ color: col }));
+        box.position.set(p.x, 0.004, p.z);
+        this.marks.add(box);
+        const hz = o.courseTile?.hazards || [];
+        const txt = p.kind === 'course_goal' ? t('ae_mark_goal') : p.kind === 'course_room' ? t('ae_mark_room') : hz.map(h => t('ch_' + h)).join(' + ');
+        const lb = label(txt || t('ae_mark_tile'), col); lb.position.set(p.x, 0.07, p.z); this.marks.add(lb);
+      } else if (p.kind === 'course_checkpoint') {
+        const s2 = label('CP ' + (pieceParams(p).order | 0), '#f08c00'); s2.position.set(p.x, 0.1, p.z);
+        this.marks.add(s2);
       } else if (p.kind === 'checkpoint') {
         const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.004, 0.12, 8), new THREE.MeshBasicMaterial({ color: '#ffd166' }));
         pole.position.set(p.x, 0.06, p.z);
@@ -312,6 +332,19 @@ export class ArenaEditorView {
     const body = el('div', { class: 'ae-menu' },
       el('h4', {}, ic('add'), t('ae_new_from')),
       el('div', { class: 'ae-templates' }, ...ARENA_TEMPLATES.map(tp => el('button', { class: 'btn', onclick: () => { close(); this.doc = tp.doc(); this.doc.name = L(tp.name); this.hist = []; this.fut = []; this.sel = null; this.dirty = true; this.renderAll(); this._fit(); history.replaceState(null, '', '#/arenas/new'); } }, ic('stadium'), L(tp.name)))),
+      el('h4', {}, ic('content_copy'), t('ae_copy_comp')),
+      el('p', { class: 'muted small' }, t('ae_copy_comp_help')),
+      el('div', { class: 'ae-templates' }, ...COMPETITIONS.filter(c => c.id !== 'free').flatMap((c) => {
+        const comp = getCompetition(c.id);
+        return Array.from({ length: comp.arenaCount }, (_, i) => el('button', { class: 'btn small', onclick: () => {
+          close();
+          const a = getArena(arenaVariant(comp.arena, i + 1));
+          this.doc = arenaToDoc(a, `${L(c.name)} ${i + 1}`);
+          this.hist = []; this.fut = []; this.sel = null; this.dirty = true; this.renderAll(); this._fit();
+          history.replaceState(null, '', '#/arenas/new');
+          toast(t('ae_copied'), 'ok');
+        } }, ic('stadium'), `${L(c.name)} ${comp.arenaCount > 1 ? i + 1 : ''}`.trim()));
+      })),
       el('h4', {}, ic('folder'), t('ae_my_arenas')),
       el('div', { class: 'ae-list' }, ...(mine.length ? mine.map(a => el('div', { class: 'ae-row' + (a.id === this.doc.id ? ' sel' : '') },
         ic('stadium'), el('div', {}, el('b', {}, a.name), el('p', { class: 'muted small' }, `${t('rules_' + a.rules)} · ${a.pieces.length} ${t('ae_pieces')}`)),
@@ -324,6 +357,42 @@ export class ArenaEditorView {
     close = () => { unsub(); document.querySelector('.modal-back')?.remove(); };
     await p;
     unsub();
+  }
+
+  // The border becomes four wall pieces that can be moved, resized or deleted one by one.
+  splitBorder() {
+    this.change((d) => {
+      const [W, D] = d.size, h = Number(d.border?.h) || 0.1, color = d.border?.color || '#9aa4b2';
+      for (const w of borderWalls(W, D, h, color)) {
+        d.pieces.push({ id: uid(), kind: 'raw_wall', x: w.pos[0], z: w.pos[2], rot: 0, p: { w: w.size[0], h: w.size[1], d: w.size[2], y: w.pos[1], color } });
+      }
+      d.border = { ...(d.border || {}), on: false };
+    });
+    toast(t('ae_border_split'), 'ok');
+  }
+
+  // Rescue Line / OBR: which 2026 rules, and the points the teacher can change.
+  _scoringUi() {
+    const doc = this.doc;
+    const prof = el('select', { class: 'select', onchange: (e) => this.change((d) => { d.profile = e.target.value; d.scoring = null; }, { rebuild: false }) },
+      el('option', { value: 'obr' }, 'OBR 2026'), el('option', { value: 'rcj' }, 'RoboCup Junior 2026'));
+    prof.value = doc.profile === 'rcj' ? 'rcj' : 'obr';
+    const base = RESCUE_2026[prof.value];
+    const cur = { ...base, ...(doc.scoring || {}), hazards: { ...base.hazards, ...(doc.scoring?.hazards || {}) } };
+    const save = (fn) => this.change((d) => { const sc = structuredClone(d.scoring || { hazards: {} }); sc.hazards = sc.hazards || {}; fn(sc); d.scoring = sc; }, { rebuild: false });
+    const num = (v, fn, step = 1) => { const i = el('input', { class: 'input', type: 'number', step, value: v }); i.onchange = () => { const n = Number(i.value); if (Number.isFinite(n)) save((sc) => fn(sc, n)); }; return i; };
+    const rows = HAZARDS.map(h => el('label', { class: 'field compact' }, el('span', {}, t('ch_' + h)), num(cur.hazards[h], (sc, n) => { sc.hazards[h] = n; })));
+    return el('div', { class: 'ae-scoring' },
+      el('h4', {}, ic('scoreboard'), t('ae_scoring')),
+      el('label', { class: 'field' }, el('span', {}, t('ae_profile')), prof),
+      el('div', { class: 'grid2' },
+        el('label', { class: 'field compact' }, el('span', {}, t('ae_tile_points')), (() => { const i = el('input', { class: 'input', value: cur.tile.join(' / ') }); i.onchange = () => { const v = i.value.split(/[^0-9.]+/).filter(Boolean).map(Number).slice(0, 6); if (v.length) save((sc) => { sc.tile = v; }); }; return i; })()),
+        el('label', { class: 'field compact' }, el('span', {}, t('ae_exit_bonus')), num(cur.exit, (sc, n) => { sc.exit = n; })),
+        ...rows,
+        el('label', { class: 'field compact' }, el('span', {}, t('ae_mult_alive')), num(cur.alive, (sc, n) => { sc.alive = n; }, 0.05)),
+        el('label', { class: 'field compact' }, el('span', {}, t('ae_mult_dead')), num(cur.dead, (sc, n) => { sc.dead = n; }, 0.05))),
+      el('button', { class: 'btn small', onclick: () => this.change((d) => { d.scoring = null; }) }, ic('restart_alt'), t('ae_points_reset')),
+      el('p', { class: 'muted small' }, t('ae_scoring_help')));
   }
 
   // ---------- panels ----------
@@ -392,7 +461,7 @@ export class ArenaEditorView {
     const rules = el('select', { class: 'select', onchange: (e) => this.change((d) => { d.rules = e.target.value; if (['sumo', 'combat'].includes(d.rules)) d.robots = 2; }) },
       ...RULE_TYPES.map(r => el('option', { value: r }, t('rules_' + r))));
     rules.value = doc.rules;
-    const size = (i) => { const n = el('input', { class: 'input', type: 'number', step: 5, min: 30, max: 800, value: Math.round(doc.size[i] * 100) }); n.onchange = () => this.change((d) => { d.size[i] = Math.max(0.3, Math.min(8, Number(n.value) / 100)); }); return n; };
+    const size = (i) => { const n = el('input', { class: 'input', type: 'number', step: 10, min: 30, max: MAX_SIZE * 100, value: Math.round(doc.size[i] * 100) }); n.onchange = () => { this.change((d) => { d.size[i] = Math.max(0.3, Math.min(MAX_SIZE, Number(n.value) / 100)); }); this._fit(); }; return n; };
     const border = el('input', { type: 'checkbox' }); border.checked = !!doc.border?.on;
     border.onchange = () => this.change((d) => { d.border = { h: 0.1, color: '#9aa4b2', ...(d.border || {}), on: border.checked }; });
     const dur = el('input', { class: 'input', type: 'number', step: 10, min: 0, value: doc.duration || 0, onchange: (e) => this.change((d) => { d.duration = Math.max(0, Number(e.target.value) || 0); }, { rebuild: false }) });
@@ -406,7 +475,9 @@ export class ArenaEditorView {
       el('p', { class: 'muted small' }, t('ae_rules_' + doc.rules)),
       field(t('ae_size'), el('div', { class: 'vec two' }, size(0), size(1))),
       field(t('ae_floor_color'), colorPick(doc.base || '#e6e9ee', (v) => this.change((d) => { d.base = v; }))),
-      el('label', { class: 'check' }, border, t('ae_border')),
+      el('div', { class: 'row-btns' }, el('label', { class: 'check' }, border, t('ae_border')),
+        doc.border?.on ? el('button', { class: 'btn small', title: t('ae_split_border_tip'), onclick: () => this.splitBorder() }, ic('call_split'), t('ae_split_border')) : ''),
+      doc.rules === 'rescue_line' ? this._scoringUi() : '',
       field(t('ae_duration'), dur),
       field(t('ae_robots'), robots),
       field(t('ae_description'), desc),

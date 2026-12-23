@@ -23,12 +23,14 @@ export const CATEGORIES = [
   { id: 'combat', icon: 'swords', name: L('Robot combat', 'Combate', 'Combate') },
   { id: 'line', icon: 'route', name: L('Line following', 'Seguidor de linha', 'Seguidor de línea') },
   { id: 'tiles', icon: 'grid_on', name: L('RoboCup Jr / OBR tiles', 'Ladrilhos RoboCup Jr / OBR', 'Baldosas RoboCup Jr / OBR') },
+  { id: 'course', icon: 'flag_circle', name: L('Course scoring (OBR / RoboCup 2026)', 'Pontuação do percurso (OBR / RoboCup 2026)', 'Puntuación del recorrido (OBR / RoboCup 2026)') },
   { id: 'rescue', icon: 'emergency', name: L('Rescue (victims)', 'Resgate (vítimas)', 'Rescate (víctimas)') },
   { id: 'maze', icon: 'grid_4x4', name: L('Maze', 'Labirinto', 'Laberinto') },
   { id: 'markers', icon: 'flag', name: L('Start and scoring', 'Largada e pontuação', 'Salida y puntuación') }
 ];
 
-export const RULE_TYPES = ['free', 'sumo', 'combat', 'line', 'rescue', 'maze'];
+export const RULE_TYPES = ['free', 'sumo', 'combat', 'line', 'rescue_line', 'rescue', 'maze'];
+export const HAZARDS = ['intersection', 'deadend', 'gap', 'speedbump', 'debris', 'ramp', 'obstacle', 'seesaw'];
 
 // ---------- helpers that produce parts in local coordinates ----------
 const rect = (x, z, w, d, color) => ({ floor: [{ shape: 'rect', x, z, w, d, color }] });
@@ -252,23 +254,74 @@ def('tile_start', 'tiles', 'sports_score', L('Tile: start', 'Ladrilho: largada',
 def('tile_dead_end', 'tiles', 'block', L('Tile: dead end (U turn)', 'Ladrilho: beco (meia-volta)', 'Baldosa: callejón'), { tile: COLORS.white },
   [['tile', 'color']], (p) => merge(tileBase(p), tileEdges(), lineTape([[0, -T / 2], [0, 0.04]], 0.02), greenMark(0.03, -0.03), greenMark(-0.03, -0.03)));
 
+def('tile_sharp', 'tiles', 'turn_sharp_right', L('Tile: sharp 90° corner', 'Ladrilho: curva fechada 90°', 'Baldosa: esquina 90°'), { tile: COLORS.white },
+  [['tile', 'color']], (p) => merge(tileBase(p), tileEdges(), lineTape([[0, -T / 2], [0, 0], [T / 2, 0]], 0.02)));
+def('tile_cross_plain', 'tiles', 'add', L('Tile: crossing without marker (go straight)', 'Ladrilho: cruzamento sem marcador (siga reto)', 'Baldosa: cruce sin marcador'), { tile: COLORS.white },
+  [['tile', 'color']], (p) => merge(tileBase(p), tileEdges(), lineTape([[0, -T / 2], [0, T / 2]], 0.02), lineTape([[-T / 2, 0], [T / 2, 0]], 0.02)));
+def('tile_double_green', 'tiles', 'u_turn_left', L('Tile: crossing with two greens (turn around)', 'Ladrilho: cruzamento com dois verdes (meia-volta)', 'Baldosa: cruce con dos verdes'), { tile: COLORS.white },
+  [['tile', 'color']], (p) => merge(tileBase(p), tileEdges(), lineTape([[0, -T / 2], [0, T / 2]], 0.02), lineTape([[-T / 2, 0], [T / 2, 0]], 0.02), greenMark(0.03, -0.03), greenMark(-0.03, -0.03)));
+def('tile_gap_curve', 'tiles', 'line_curve', L('Tile: curve with gap', 'Ladrilho: curva com falha', 'Baldosa: curva con hueco'), { gap: 0.1, tile: COLORS.white },
+  [['gap', 'cm'], ['tile', 'color']], (p) => merge(tileBase(p), tileEdges(), lineTape([[0, -T / 2], [0, -T / 2 + 0.05]], 0.02), lineTape([[0, -T / 2 + 0.05 + p.gap], [0, 0.02], [T / 2, 0.02]], 0.02)));
+def('tile_obstacle_round', 'tiles', 'circle', L('Tile: round obstacle (15 cm)', 'Ladrilho: obstáculo redondo (15 cm)', 'Baldosa: obstáculo redondo'), { tile: COLORS.white, h: 0.15 },
+  [['h', 'cm'], ['tile', 'color']], (p) => merge(tileBase(p), tileEdges(), lineTape([[0, -T / 2], [0, T / 2]], 0.02), { objects: [{ type: 'can', r: 0.04, h: p.h, mass: 2, color: '#8a5a2b', pos: [0, p.h / 2, 0] }] }));
+def('tile_debris', 'tiles', 'grain', L('Tile: debris (toothpicks)', 'Ladrilho: detritos (palitos)', 'Baldosa: escombros'), { n: 6, tile: COLORS.white },
+  [['n', 'int'], ['tile', 'color']], (p) => {
+    const objs = [], n = Math.max(1, Math.min(14, p.n | 0));
+    for (let i = 0; i < n; i++) { const z = -T / 2 + 0.03 + i * (T - 0.06) / Math.max(1, n - 1); objs.push({ type: 'box', size: [0.07, 0.003, 0.003], mass: 0.002, color: '#d9b77a', pos: [((i * 37) % 5 - 2) * 0.01, 0.002, z] }); }
+    return merge(tileBase(p), tileEdges(), lineTape([[0, -T / 2], [0, T / 2]], 0.02), { objects: objs });
+  });
+def('tile_seesaw', 'tiles', 'balance', L('Tile: seesaw', 'Ladrilho: gangorra', 'Baldosa: balancín'), { len: 0.6, angle: 18, tile: COLORS.white },
+  [['len', 'cm'], ['angle', 'deg'], ['tile', 'color']], (p) => merge(tileBase(p), tileEdges(), lineTape([[0, -T / 2], [0, T / 2]], 0.02), {
+    walls: [wall(0, 0.03, 0, 0.12, 0.06, 0.03, '#6b5b45')],
+    objects: [{ type: 'box', size: [0.25, 0.012, p.len], mass: 0.4, color: '#f2efe6', pos: [0, 0.066, 0], hinge: { at: [0, 0.066, 0], axis: [1, 0, 0], limit: p.angle } }]
+  }));
+def('tile_bridge', 'tiles', 'architecture', L('Tile: bridge / passage (25 cm under)', 'Ladrilho: ponte / passagem (25 cm por baixo)', 'Baldosa: puente / paso'), { tile: COLORS.white },
+  [['tile', 'color']], (p) => merge(tileBase(p), tileEdges(), lineTape([[0, -T / 2], [0, T / 2]], 0.02), { walls: [
+    wall(-T / 2 + 0.0125, 0.13, -T / 2 + 0.0125, 0.025, 0.26, 0.025, '#e07b39'), wall(T / 2 - 0.0125, 0.13, -T / 2 + 0.0125, 0.025, 0.26, 0.025, '#e07b39'),
+    wall(-T / 2 + 0.0125, 0.13, T / 2 - 0.0125, 0.025, 0.26, 0.025, '#e07b39'), wall(T / 2 - 0.0125, 0.13, T / 2 - 0.0125, 0.025, 0.26, 0.025, '#e07b39'),
+    wall(0, 0.265, 0, T, 0.012, T, '#e07b39')] }));
+def('tile_exit', 'tiles', 'logout', L('Tile: room exit (black strip)', 'Ladrilho: saída da sala (fita preta)', 'Baldosa: salida de la sala'), { tile: COLORS.white },
+  [['tile', 'color']], (p) => merge(tileBase(p), tileEdges(), rect(0, -T / 2 + 0.0125, 0.25, 0.025, COLORS.black), lineTape([[0, -T / 2 + 0.03], [0, T / 2]], 0.02)));
+def('tile_goal', 'tiles', 'sports_score', L('Tile: goal (red strip)', 'Ladrilho: chegada (faixa vermelha)', 'Baldosa: meta (franja roja)'), { tile: COLORS.white },
+  [['tile', 'color']], (p) => merge(tileBase(p), tileEdges(), lineTape([[0, -T / 2], [0, 0]], 0.02), rect(0, 0, T, 0.025, COLORS.red), { goalTile: { x: 0, z: 0, w: T, d: T } }));
+
+// Course scoring markers (2026 rules). They mark the course for the score and are not painted
+// on the floor (except the checkpoint disc), so sensors see the field as it is.
+def('course_tile', 'course', 'select_all', L('Course tile (scores 5/3/1)', 'Ladrilho do percurso (vale 5/3/1)', 'Baldosa del recorrido (5/3/1)'), { hazard: 'none', hazard2: 'none' },
+  [['hazard', 'select:none,' + 'intersection,deadend,gap,speedbump,debris,ramp,obstacle,seesaw'], ['hazard2', 'select:none,intersection,deadend,gap,speedbump,debris,ramp,obstacle,seesaw']],
+  (p) => ({ courseTile: { hazards: [p.hazard, p.hazard2].filter(h => h && h !== 'none') }, marker: 'course' }));
+def('course_checkpoint', 'course', 'adjust', L('Checkpoint (orange disc)', 'Checkpoint (disco laranja)', 'Checkpoint (disco naranja)'), { order: 1 },
+  [['order', 'int']], (p) => ({ floor: [{ shape: 'circle', x: 0.1, z: 0.1, r: 0.015, color: '#f08c00' }], courseCp: { order: p.order | 0 }, marker: 'cp' }));
+def('course_goal', 'course', 'sports_score', L('Goal area (exit bonus)', 'Área de chegada (bônus)', 'Área de meta (bono)'), { w: T, d: T },
+  [['w', 'cm'], ['d', 'cm']], (p) => ({ goalTile: { x: 0, z: 0, w: p.w, d: p.d }, marker: 'goal' }));
+def('course_room', 'course', 'meeting_room', L('Evacuation zone area', 'Área da sala de resgate', 'Área de la zona de evacuación'), { w: 1.2, d: 0.9 },
+  [['w', 'cm'], ['d', 'cm']], (p) => ({ room: { x: 0, z: 0, w: p.w, d: p.d }, marker: 'room' }));
+
 // Rescue
 def('rescue_zone', 'rescue', 'check_box', L('Rescue zone (scores)', 'Área de resgate (pontua)', 'Zona de rescate (puntúa)'), { w: 0.4, d: 0.4, color: COLORS.green },
   [['w', 'cm'], ['d', 'cm'], ['color', 'color']], (p) => merge(rect(0, 0, p.w, p.d, p.color), { zone: { x: 0, z: 0, w: p.w, d: p.d } }));
 def('evac_triangle_green', 'rescue', 'change_history', L('Green corner (alive)', 'Canto verde (vivas)', 'Esquina verde (vivas)'), { s: 0.3 },
-  [['s', 'cm']], (p) => ({ floor: [{ shape: 'poly', points: [[-p.s / 2, -p.s / 2], [p.s / 2, -p.s / 2], [-p.s / 2, p.s / 2]], color: COLORS.green }],
+  [['s', 'cm']], (p) => ({ zoneAlive: [[-p.s / 2, -p.s / 2], [p.s / 2, -p.s / 2], [-p.s / 2, p.s / 2]], floor: [{ shape: 'poly', points: [[-p.s / 2, -p.s / 2], [p.s / 2, -p.s / 2], [-p.s / 2, p.s / 2]], color: COLORS.green }],
     walls: [wall(-p.s / 2 + 0.004, 0.003, 0, 0.008, 0.006, p.s, '#16803a'), wall(0, 0.003, -p.s / 2 + 0.004, p.s, 0.006, 0.008, '#16803a')] }));
 def('evac_triangle_red', 'rescue', 'change_history', L('Red corner (dead)', 'Canto vermelho (mortas)', 'Esquina roja (muertas)'), { s: 0.3 },
-  [['s', 'cm']], (p) => ({ floor: [{ shape: 'poly', points: [[-p.s / 2, -p.s / 2], [p.s / 2, -p.s / 2], [-p.s / 2, p.s / 2]], color: COLORS.red }],
+  [['s', 'cm']], (p) => ({ zoneDead: [[-p.s / 2, -p.s / 2], [p.s / 2, -p.s / 2], [-p.s / 2, p.s / 2]], floor: [{ shape: 'poly', points: [[-p.s / 2, -p.s / 2], [p.s / 2, -p.s / 2], [-p.s / 2, p.s / 2]], color: COLORS.red }],
     walls: [wall(-p.s / 2 + 0.004, 0.003, 0, 0.008, 0.006, p.s, '#9b1c1c'), wall(0, 0.003, -p.s / 2 + 0.004, p.s, 0.006, 0.008, '#9b1c1c')] }));
-def('evac_room', 'rescue', 'meeting_room', L('Evacuation room', 'Sala de evacuação', 'Sala de evacuación'), { w: 0.9, d: 1.2, h: 0.1 },
-  [['w', 'cm'], ['d', 'cm'], ['h', 'cm']], (p) => ({
-    floor: [{ shape: 'rect', x: 0, z: 0, w: p.w, d: p.d, color: COLORS.white }, { shape: 'rect', x: 0, z: -p.d / 2 + 0.0125, w: 0.25, d: 0.025, color: COLORS.silver },
-      { shape: 'poly', points: [[p.w / 2, p.d / 2], [p.w / 2 - 0.3, p.d / 2], [p.w / 2, p.d / 2 - 0.3]], color: COLORS.green },
-      { shape: 'poly', points: [[-p.w / 2, p.d / 2], [-p.w / 2 + 0.3, p.d / 2], [-p.w / 2, p.d / 2 - 0.3]], color: COLORS.red }],
-    walls: [wall(-p.w / 2, p.h / 2, 0, 0.015, p.h, p.d, '#7d8590'), wall(p.w / 2, p.h / 2, 0, 0.015, p.h, p.d, '#7d8590'), wall(0, p.h / 2, p.d / 2, p.w, p.h, 0.015, '#7d8590'),
-      wall(-p.w / 4 - 0.0625, p.h / 2, -p.d / 2, p.w / 2 - 0.125, p.h, 0.015, '#7d8590'), wall(p.w / 4 + 0.0625, p.h / 2, -p.d / 2, p.w / 2 - 0.125, p.h, 0.015, '#7d8590')]
-  }));
+def('evac_room', 'rescue', 'meeting_room', L('Evacuation room (2026: 120 x 90)', 'Sala de evacuação (2026: 120 x 90)', 'Sala de evacuación (2026)'), { w: 0.9, d: 1.2, h: 0.1, exit: true },
+  [['w', 'cm'], ['d', 'cm'], ['h', 'cm'], ['exit', 'bool']], (p) => {
+    const c = '#7d8590', hw = p.w / 2, hd = p.d / 2, door = 0.28;
+    const green = [[hw, hd], [hw - 0.3, hd], [hw, hd - 0.3]], red = [[-hw, hd], [-hw + 0.3, hd], [-hw, hd - 0.3]];
+    const walls = [wall(-hw, p.h / 2, 0, 0.015, p.h, p.d, c), wall(0, p.h / 2, hd, p.w, p.h, 0.015, c),
+      wall(-hw / 2 - door / 4, p.h / 2, -hd, hw - door / 2, p.h, 0.015, c), wall(hw / 2 + door / 4, p.h / 2, -hd, hw - door / 2, p.h, 0.015, c)];
+    const floor = [{ shape: 'rect', x: 0, z: 0, w: p.w, d: p.d, color: COLORS.white }, { shape: 'rect', x: 0, z: -hd + 0.0125, w: 0.25, d: 0.025, color: COLORS.silver },
+      { shape: 'poly', points: green, color: COLORS.green }, { shape: 'poly', points: red, color: COLORS.red }];
+    if (p.exit) {
+      // exit door on the right wall, near the entrance side, with the black strip
+      const ez = -hd + 0.15 + door / 2, a = -hd, b = ez - door / 2, c2 = ez + door / 2;
+      walls.push(wall(hw, p.h / 2, (a + b) / 2, 0.015, p.h, b - a, c), wall(hw, p.h / 2, (c2 + hd) / 2, 0.015, p.h, hd - c2, c));
+      floor.push({ shape: 'rect', x: hw - 0.0125, z: ez, w: 0.025, d: 0.25, color: COLORS.black });
+    } else walls.push(wall(hw, p.h / 2, 0, 0.015, p.h, p.d, c));
+    return { floor, walls, room: { x: 0, z: 0, w: p.w, d: p.d }, zoneAlive: green, zoneDead: red };
+  });
 def('victim_alive', 'rescue', 'radio_button_checked', L('Victim alive (silver ball)', 'Vítima viva (bola prateada)', 'Víctima viva (plateada)'), { r: 0.024 },
   [['r', 'cm']], (p) => ({ objects: [{ type: 'ball', r: p.r, mass: 0.03, color: COLORS.silver, alive: true, pos: [0, p.r + 0.001, 0] }] }));
 def('victim_dead', 'rescue', 'radio_button_unchecked', L('Victim dead (black ball)', 'Vítima morta (bola preta)', 'Víctima muerta (negra)'), { r: 0.024 },
@@ -327,6 +380,30 @@ function arcLocal(r, angle) {
   return pts.map(([x, z]) => [x - cx, z - cz]);
 }
 
+// Scoring elements each tile carries in the Rescue Line / OBR course (2026 rules).
+const TILE_HAZARDS = {
+  tile_blank: [], tile_straight: [], tile_curve: [], tile_zigzag: [], tile_start: [], tile_silver: [], tile_sharp: [], tile_goal: [], tile_exit: [], tile_bridge: [],
+  tile_cross_green: ['intersection'], tile_t_green: ['intersection'], tile_cross_plain: ['intersection'], tile_dead_end: ['deadend'], tile_double_green: ['deadend'],
+  tile_gap: ['gap'], tile_gap_curve: ['gap'], tile_obstacle: ['obstacle'], tile_obstacle_round: ['obstacle'], tile_speedbump: ['speedbump'], tile_debris: ['debris'], tile_ramp: ['ramp'], tile_seesaw: ['seesaw']
+};
+
+// Raw parts, used when a competition arena is copied into the editor: every wall, painted shape
+// and object becomes its own piece, so it can be moved, recoloured or deleted.
+def('raw_wall', 'walls', 'view_agenda', L('Wall block', 'Bloco de parede', 'Bloque de pared'), { w: 0.3, h: 0.1, d: 0.015, y: 0.05, tilt: 0, color: '#7d8590' },
+  [['w', 'cm'], ['h', 'cm'], ['d', 'cm'], ['y', 'cm'], ['tilt', 'deg'], ['color', 'color']], (p) => ({ walls: [wall(0, p.y, 0, p.w, p.h, p.d, p.color, p.tilt ? { rotX: p.tilt } : {})] }));
+def('raw_floor', 'floor', 'format_shapes', L('Painted shape', 'Forma pintada', 'Forma pintada'), { shape: null, color: COLORS.black, zone: 'none' },
+  [['color', 'color'], ['zone', 'select:none,alive,dead']], (p) => {
+    const sh = p.shape;
+    if (!sh) return {};
+    const f = { ...sh, color: sh.color === null ? null : p.color };
+    const out = { floor: [f] };
+    if (p.zone === 'alive' && sh.shape === 'poly') out.zoneAlive = sh.points;
+    if (p.zone === 'dead' && sh.shape === 'poly') out.zoneDead = sh.points;
+    return out;
+  });
+def('raw_object', 'props', 'category', L('Loose object', 'Objeto solto', 'Objeto suelto'), { obj: null, color: '#c08a4a' },
+  [['color', 'color']], (p) => (p.obj ? { objects: [{ ...p.obj, color: p.color, pos: [0, p.obj.pos?.[1] ?? 0.03, 0] }] } : {}));
+
 export const PIECES = P;
 export const PIECE = Object.fromEntries(P.map(d => [d.kind, d]));
 
@@ -374,7 +451,13 @@ export function placePiece(piece) {
     if (w.victim) o.victim = true;
     return o;
   });
-  out.objects = (parts.objects || []).map((o) => { const [x, z] = tp(o.pos[0], o.pos[2]); return { ...o, pos: [x, o.pos[1], z] }; });
+  out.objects = (parts.objects || []).map((o) => {
+    const [x, z] = tp(o.pos[0], o.pos[2]);
+    const r = { ...o, pos: [x, o.pos[1], z] };
+    if (rot) r.rot = [0, rot, 0];
+    if (o.hinge) { const [hx, hz] = tp(o.hinge.at[0], o.hinge.at[2]); const [ax, az] = rotPt(o.hinge.axis[0], o.hinge.axis[2], rot); r.hinge = { ...o.hinge, at: [hx, o.hinge.at[1], hz], axis: [ax, o.hinge.axis[1], az] }; }
+    return r;
+  });
   out.holes = (parts.holes || []).map((h) => { const [x, z] = tp(h.x, h.z); const q = Math.round(rot / 90) % 2 !== 0; return { x, z, w: q ? h.d : h.w, d: q ? h.w : h.d }; });
   out.platforms = (parts.platforms || []).map((p) => { const [x, z] = tp(p.x, p.z); return { ...p, x, z }; });
   out.spawns = (parts.spawns || []).map((s) => { const [x, z] = tp(s.pos[0], s.pos[1]); return { pos: [x, z], heading: (s.heading || 0) + rot, robot: s.robot }; });
@@ -383,9 +466,22 @@ export function placePiece(piece) {
   if (parts.zone) { const [x, z] = tp(parts.zone.x, parts.zone.z); const q = Math.round(rot / 90) % 2 !== 0; out.zone = { x, z, w: q ? parts.zone.d : parts.zone.w, d: q ? parts.zone.w : parts.zone.d }; }
   if (parts.goalRect) { const [x, z] = tp(parts.goalRect.x, parts.goalRect.z); const q = Math.round(rot / 90) % 2 !== 0; out.goalRect = { x, z, w: q ? parts.goalRect.d : parts.goalRect.w, d: q ? parts.goalRect.w : parts.goalRect.d }; }
   if (parts.loop) out.loop = parts.loop.map(([a, b]) => tp(a, b));
+  const q90 = Math.round(rot / 90) % 2 !== 0;
+  const rectT = (r) => { const [x, z] = tp(r.x, r.z); return { x, z, w: q90 ? r.d : r.w, d: q90 ? r.w : r.d }; };
+  const kindHaz = TILE_HAZARDS[piece.kind];
+  if (kindHaz) out.courseTile = { x: X, z: Z, hazards: kindHaz.slice() };
+  if (parts.courseTile) out.courseTile = { x: X, z: Z, hazards: parts.courseTile.hazards };
+  if (parts.courseCp) out.courseCp = { x: X, z: Z, heading: rot, order: parts.courseCp.order };
+  if (parts.goalTile) out.goalTile = rectT(parts.goalTile);
+  if (parts.room) out.room = rectT(parts.room);
+  if (parts.zoneAlive) out.zoneAlive = parts.zoneAlive.map(([a, b]) => tp(a, b));
+  if (parts.zoneDead) out.zoneDead = parts.zoneDead.map(([a, b]) => tp(a, b));
+  if (piece.kind === 'tile_start') out.courseStart = { x: X, z: Z, heading: rot };
   if (parts.ground) out.ground = parts.ground;
   return out;
 }
+
+export const MAX_SIZE = 30; // metres
 
 /** A new, empty arena document. */
 export function newArenaDoc(name = 'My arena') {
@@ -401,13 +497,20 @@ export function arenaIssues(doc, arena = compileArena(doc)) {
   if (doc.rules === 'rescue' && !(arena.objects || []).length) out.push('need_victims');
   if (doc.rules === 'maze' && !arena.goalRect) out.push('need_goal');
   if (doc.rules === 'combat' && !(arena.holes || []).length && !arena.ring) out.push('need_pit');
-  if ((doc.pieces || []).length > 600) out.push('too_many');
+  if (doc.rules === 'rescue_line') {
+    const c = arena.course || {};
+    if ((c.tiles || []).length < 2) out.push('need_tiles');
+    if (!c.goal) out.push('need_goal_tile');
+    if ((c.tiles || []).length && !(c.checkpoints || []).length) out.push('need_start');
+    if (c.zones && (!c.zones.alive || !c.zones.dead)) out.push('need_corners');
+  }
+  if ((doc.pieces || []).length > 1500) out.push('too_many');
   return out;
 }
 
 /** Turns an arena document into arena data for the simulator, renderer and rules. */
 export function compileArena(doc) {
-  const W = Math.max(0.3, Math.min(8, Number(doc.size?.[0]) || 2)), D = Math.max(0.3, Math.min(8, Number(doc.size?.[1]) || 2));
+  const W = Math.max(0.3, Math.min(MAX_SIZE, Number(doc.size?.[0]) || 2)), D = Math.max(0.3, Math.min(MAX_SIZE, Number(doc.size?.[1]) || 2));
   const a = {
     id: 'custom:' + (doc.id || 'x'), custom: true, rules: RULE_TYPES.includes(doc.rules) ? doc.rules : 'free',
     name: { en: doc.name || 'Arena', pt: doc.name || 'Arena', es: doc.name || 'Arena' },
@@ -418,7 +521,8 @@ export function compileArena(doc) {
   };
   if (doc.border?.on) a.walls.push(...borderWalls(W, D, Number(doc.border.h) || 0.1, doc.border.color || '#9aa4b2'));
   const spawns = [], cps = [], holes = [], platforms = [];
-  let loop = null;
+  const cTiles = [], cCps = [], cStarts = [];
+  let loop = null, goalTile = null, room = null, zAlive = null, zDead = null;
   for (const piece of doc.pieces || []) {
     const o = placePiece(piece);
     a.floor.push(...(o.floor || []));
@@ -432,6 +536,13 @@ export function compileArena(doc) {
     if (o.zone && !a.zone) a.zone = o.zone;
     if (o.goalRect && !a.goalRect) a.goalRect = o.goalRect;
     if (o.loop && !loop) loop = o.loop;
+    if (o.courseTile) cTiles.push(o.courseTile);
+    if (o.courseCp) cCps.push(o.courseCp);
+    if (o.courseStart) cStarts.push(o.courseStart);
+    if (o.goalTile && !goalTile) goalTile = o.goalTile;
+    if (o.room && !room) room = o.room;
+    if (o.zoneAlive && !zAlive) zAlive = o.zoneAlive;
+    if (o.zoneDead && !zDead) zDead = o.zoneDead;
     if (o.ground && (!a.ground || o.ground.y < a.ground.y)) a.ground = o.ground;
   }
   if (holes.length) a.holes = holes;
@@ -443,6 +554,22 @@ export function compileArena(doc) {
   if (!ordered.length) ordered.push({ pos: [0, 0], heading: 0 });
   if (ordered.length < 2) ordered.push({ pos: [ordered[0].pos[0] + 0.3, ordered[0].pos[1]], heading: ordered[0].heading });
   a.spawns = ordered.map(s => ({ pos: s.pos, heading: s.heading }));
+  // Rescue Line / OBR course: tiles (several pieces on one tile merge), checkpoints, goal and room
+  if (a.rules === 'rescue_line') {
+    const tiles = [];
+    for (const tl of cTiles) {
+      const same = tiles.find(q => Math.abs(q.x - tl.x) < T / 2 && Math.abs(q.z - tl.z) < T / 2);
+      if (same) { for (const h of tl.hazards) if (!same.hazards.includes(h)) same.hazards.push(h); } else tiles.push({ x: tl.x, z: tl.z, hazards: tl.hazards.slice() });
+    }
+    const onTile = (x, z) => tiles.find(q => Math.abs(q.x - x) <= T / 2 && Math.abs(q.z - z) <= T / 2);
+    const start = cStarts[0] || (a.spawns[0] && { x: a.spawns[0].pos[0], z: a.spawns[0].pos[1], heading: a.spawns[0].heading });
+    const checkpoints = [];
+    if (start) { const t0 = onTile(start.x, start.z); checkpoints.push({ x: t0 ? t0.x : start.x, z: t0 ? t0.z : start.z, heading: start.heading }); }
+    for (const cp of cCps.sort((p, q) => p.order - q.order)) { const tl = onTile(cp.x, cp.z); if (tl) checkpoints.push({ x: tl.x, z: tl.z, heading: cp.heading }); }
+    a.course = { tiles, checkpoints, goal: goalTile, room, zones: zAlive || zDead ? { alive: zAlive, dead: zDead } : null };
+    a.scoring = doc.scoring || null;
+    a.profile = doc.profile === 'rcj' ? 'rcj' : 'obr';
+  }
   // line race: checkpoints in order, or points along a closed loop
   if (cps.length > 1) {
     const pts = cps.slice().sort((p, q) => p.order - q.order).map(c => c.at);
@@ -474,3 +601,55 @@ export const ARENA_TEMPLATES = [
     pieces: [pc('maze_grid', 0, 0, 0, { cols: 4, rows: 4 }), pc('maze_wall', -0.3, -0.15, 0, { tiles: 2 }), pc('maze_wall', 0, 0.15, 0, { tiles: 2 }), pc('maze_wall', 0.3, -0.15, 0, { tiles: 2 }), pc('maze_black', 0.15, -0.15), pc('maze_victim', -0.296, 0.45, 0),
       pc('goal', 0.45, 0.45, 0, { w: 0.24, d: 0.24 }), pc('spawn', -0.45, -0.45, 0, { robot: 1 })] }) }
 ];
+
+
+// ---------- competition arena -> editable document ----------
+const RULES_TO_EDITOR = { rescue_line: 'rescue_line', maze_rcj: 'free', sumo: 'sumo', combat: 'combat', line: 'line', rescue: 'rescue', maze: 'maze', free: 'free' };
+/** Turns a built-in arena into an editor document made of pieces (each wall its own piece). */
+export function arenaToDoc(arena, name) {
+  const doc = newArenaDoc(name || arena.name?.en || 'Arena');
+  doc.rules = RULES_TO_EDITOR[arena.rules] || 'free';
+  doc.size = [arena.size[0] + (arena.ring ? 0 : 0), arena.size[1]];
+  doc.base = arena.base || '#e6e9ee';
+  doc.border = { on: false, h: 0.1, color: '#9aa4b2' };
+  doc.duration = arena.duration || 0;
+  doc.robots = arena.maxRobots || 1;
+  doc.goal = arena.goal || null;
+  if (arena.rules === 'rescue_line') doc.profile = String(arena.id).startsWith('rcj') ? 'rcj' : 'obr';
+  const uid = () => Math.random().toString(36).slice(2, 9);
+  const add = (kind, x, z, rot, p) => doc.pieces.push({ id: uid(), kind, x: Math.round(x * 10000) / 10000, z: Math.round(z * 10000) / 10000, rot: rot || 0, p });
+  const same = (a, b) => a && b && a.length === b.length && a.every((q, i) => Math.abs(q[0] - b[i][0]) < 1e-6 && Math.abs(q[1] - b[i][1]) < 1e-6);
+  const holeRect = (f) => (arena.holes || []).some(h => f.type === 'rect' && f.color == null && Math.abs(f.x - h.x) < 1e-6 && Math.abs(f.z - h.z) < 1e-6);
+  if (arena.ring) add('dohyo', arena.ring.x, arena.ring.z, 0, { r: arena.ring.r, edge: arena.ring.r < 0.5 ? 0.025 : 0.05, h: arena.ring.r < 0.5 ? 0.025 : 0.05 });
+  for (const h of arena.holes || []) add('pit', h.x, h.z, 0, { w: h.w, d: h.d, stripe: 0.05 });
+  if (!arena.ring) for (const f of arena.floor || []) {
+    if (holeRect(f)) continue;
+    if ((arena.holes || []).some(h => f.type === 'rect' && Math.abs(f.x - h.x) < 1e-6 && Math.abs(f.z - h.z) < 1e-6)) continue;
+    let cx, cz, shape;
+    if (f.type === 'rect' || f.type === 'circle' || f.type === 'ring') { cx = f.x; cz = f.z; shape = f.type === 'rect' ? { shape: 'rect', x: 0, z: 0, w: f.w, d: f.d } : f.type === 'circle' ? { shape: 'circle', x: 0, z: 0, r: f.r } : { shape: 'ring', x: 0, z: 0, r1: f.r1, r2: f.r2 }; }
+    else {
+      const pts = f.points; cx = pts.reduce((a, q) => a + q[0], 0) / pts.length; cz = pts.reduce((a, q) => a + q[1], 0) / pts.length;
+      shape = { shape: f.type, points: pts.map(([x, z]) => [x - cx, z - cz]), width: f.width, closed: f.closed };
+    }
+    const zone = arena.zones && f.type === 'poly' ? (same(f.points, arena.zones.alive) ? 'alive' : same(f.points, arena.zones.dead) ? 'dead' : 'none') : 'none';
+    add('raw_floor', cx, cz, 0, { shape: { ...shape, color: f.color === null ? null : undefined }, color: f.color || '#000000', zone });
+  }
+  for (const w of arena.walls || []) {
+    if (w.victim) { add('raw_wall', w.pos[0], w.pos[2], 0, { w: w.size[0], h: w.size[1], d: w.size[2], y: w.pos[1], color: w.color }); continue; }
+    const yaw = w.rot ? w.rot[1] : 0, tilt = w.rot ? w.rot[0] : 0;
+    add('raw_wall', w.pos[0], w.pos[2], yaw, { w: w.size[0], h: w.size[1], d: w.size[2], y: w.pos[1], tilt, color: w.color });
+  }
+  for (const o of arena.objects || []) { const { pos, color, ...rest } = o; add('raw_object', pos[0], pos[2], 0, { obj: { ...rest, pos: [0, pos[1], 0] }, color }); }
+  arena.spawns.slice(0, arena.maxRobots || 1).forEach((sp, i) => add('spawn', sp.pos[0], sp.pos[1], sp.heading || 0, { robot: i + 1 }));
+  if (arena.rules === 'line' && arena.track?.checkpoints) arena.track.checkpoints.forEach((q, i) => add('checkpoint', q[0], q[1], 0, { order: i + 1 }));
+  if (arena.zone) add('rescue_zone', arena.zone.x, arena.zone.z, 0, { w: arena.zone.w, d: arena.zone.d, color: COLORS.green });
+  if (arena.goalRect) add('goal', arena.goalRect.x, arena.goalRect.z, 0, { w: arena.goalRect.w, d: arena.goalRect.d, color: COLORS.red });
+  const c = arena.course;
+  if (c) {
+    for (const tl of c.tiles) add('course_tile', tl.x, tl.z, 0, { hazard: tl.hazards[0] || 'none', hazard2: tl.hazards[1] || 'none' });
+    c.checkpoints.slice(1).forEach((q, i) => add('course_checkpoint', q.x, q.z, q.heading || 0, { order: i + 1 }));
+    if (c.goal) add('course_goal', c.goal.x, c.goal.z, 0, { w: c.goal.w, d: c.goal.d });
+    if (c.room) add('course_room', c.room.x, c.room.z, 0, { w: c.room.w, d: c.room.d });
+  }
+  return doc;
+}

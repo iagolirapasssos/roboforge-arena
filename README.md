@@ -56,6 +56,10 @@ Building, programming and testing robots work offline, without an account.
 | `src/net/` | live match broadcast |
 | `scripts/media.mjs` | browser test + documentation GIFs |
 
+## Apps (work offline)
+
+Windows, macOS, Linux, Android and iOS builds are on the [Releases](https://github.com/iagolirapasssos/roboforge-arena/releases/latest) page. They run without internet for building, programming and testing; accounts, teams and tournaments need a connection. A new version (`npm version minor` + push to `main`) builds all of them with `.github/workflows/apps.yml` and creates the release.
+
 ## Support the project
 
 RoboForge Arena is free for schools and students. If it helps you, you can donate any amount: [donate with Stripe](https://buy.stripe.com/14A8wO2Efb9teHd2JK04802).

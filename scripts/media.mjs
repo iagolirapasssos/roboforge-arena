@@ -212,6 +212,46 @@ await step('arena-editor', async () => {
   await page.evaluate(() => window.__rfa.views.program.stopRun());
 });
 
+await step('arena-copy-obr', async () => {
+  await go('#/arenas/new', 2500);
+  await page.evaluate(() => window.__rfa.views.arenas.openMenu());
+  await page.waitForSelector('.ae-templates .btn', { timeout: 10000 });
+  const btn = page.locator('.modal .ae-templates').nth(1).locator('.btn', { hasText: 'OBR' }).nth(2);
+  await btn.click();
+  await page.waitForTimeout(1500);
+  const info = await page.evaluate(() => { const v = window.__rfa.views.arenas; return { n: v.doc.pieces.length, rules: v.doc.rules, tiles: v.arena?.course?.tiles?.length || 0 }; });
+  if (info.rules !== 'rescue_line' || info.tiles < 8 || info.n < 30) throw new Error('copy failed ' + JSON.stringify(info));
+  // remove one wall like a teacher would
+  await page.evaluate(() => { const v = window.__rfa.views.arenas; const w = v.doc.pieces.find(p => p.kind === 'raw_wall'); v.select(w.id); v.remove(); });
+  await page.waitForTimeout(800);
+  await shot('arena-copy');
+});
+
+await step('program-obr-2026', async () => {
+  await go('#/program', 3000);
+  await page.evaluate(() => {
+    const v = window.__rfa.views.program;
+    v.compSel.value = 'obr'; v.compSel.dispatchEvent(new Event('change'));
+    v.arenaSel.value = '3'; v.arenaSel.dispatchEvent(new Event('change'));
+    v.setLang('javascript');
+    const ex = (window.__rfa.examples || []).find?.(e => e.id === 'line');
+    void ex;
+  });
+  await page.waitForTimeout(1500);
+  const n = await page.evaluate(() => window.__rfa.views.program.arenaSel.options.length);
+  if (n < 3) throw new Error('OBR has only ' + n + ' arenas');
+  await page.evaluate(() => window.__rfa.views.program.run());
+  await page.waitForTimeout(3000);
+  const lopVisible = await page.evaluate(() => !window.__rfa.views.program.lopBtn.hidden);
+  if (!lopVisible) throw new Error('lack of progress button hidden');
+  await page.evaluate(() => window.__rfa.views.program.lopBtn.click());
+  await page.waitForTimeout(1500);
+  const notes = await page.evaluate(() => window.__rfa.views.program.runner.match?.sim?.rules.status.notes || []);
+  if (!notes.some(x => x.key === 'lop' && x.value === '1')) throw new Error('lack of progress not counted ' + JSON.stringify(notes));
+  await shot('obr-2026');
+  await page.evaluate(() => window.__rfa.views.program.stopRun());
+});
+
 await step('remote-page', async () => { await go('#/remote/123456', 2500); await shot('remote'); });
 // The CapForge app shows this page in a WebViewer below its own controls: every button must fit
 // on screen at phone-browser size, in a short WebViewer, and in landscape.

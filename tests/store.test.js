@@ -104,4 +104,22 @@ describe('teams, projects and tournaments', () => {
     await until(() => seen[0]?.status === 'approved');
     c3(); c4();
   }, 40000);
+
+  it('keeps a private tournament out of the public list but open by its link', async () => {
+    const me = store.currentUser();
+    const pid = await store.createTournament(me, { title: 'Turma 8A', competitionId: 'obr', private: true });
+    await store.logOut();
+    await store.createAccount('Caio', 'student');
+    let list = null;
+    const c1 = store.watchTournaments((x) => { list = x; });
+    await until(() => list);
+    await new Promise(r => setTimeout(r, 200));
+    expect(list.some(x => x.title === 'Turma 8A')).toBe(false);
+    c1();
+    let one = null;
+    const c2 = store.watchTournament(pid, (x) => { one = x; });
+    await until(() => one);
+    expect(one.title).toBe('Turma 8A');
+    c2();
+  }, 30000);
 });

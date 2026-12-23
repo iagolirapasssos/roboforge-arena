@@ -2,8 +2,9 @@
 import { CodeEditor } from '../ui/codeeditor.js';
 import { BlocksEditor, blocksToCode } from '../ui/blocks.js';
 import { ArenaRunner } from './arenarun.js';
-import { COMPETITIONS, getCompetition } from '../core/competitions.js';
+import { COMPETITIONS, getCompetition, withArena } from '../core/competitions.js';
 import { listArenas, resolveComp } from '../core/custom-arenas.js';
+import { getArena } from '../core/arenas.js';
 import { PRESETS } from '../core/robot.js';
 import { EXAMPLES } from '../examples.js';
 import { API } from '../runtime/api.js';
@@ -72,7 +73,7 @@ export class ProgramView {
         },
         onDone: (i) => this.log(i, t('program_finished'), 'muted'),
         onLine: (i, line, block) => { if (i === 0) { this._line = line; this._block = block; } },
-        onRuleEvent: (e) => { if (['challenge', 'victim', 'room', 'wrong_victim', 'black_tile'].includes(e.type)) this.log(e.robot, t('ev_' + e.type) + (e.what ? ` (${t('ch_' + e.what)})` : ''), e.type === 'wrong_victim' || e.type === 'black_tile' ? 'error' : 'ok'); },
+        onRuleEvent: (e) => { if (['challenge', 'victim', 'room', 'wrong_victim', 'black_tile', 'lop', 'goal', 'cp'].includes(e.type)) this.log(e.robot, t('ev_' + e.type) + (e.what ? ` (${t('ch_' + e.what)})` : ''), e.type === 'wrong_victim' || e.type === 'black_tile' || e.type === 'lop' ? 'error' : 'ok'); },
         onTick: (m) => this._tick(m),
         onEnd: () => this._setRunning(false),
         onStart: () => this._setRunning(true)
@@ -189,7 +190,10 @@ export class ProgramView {
 
   _buildControls() {
     const lang = getLang();
-    this.compSel = el('select', { class: 'select', onchange: () => { this.compId = this.compSel.value; localStorage.setItem('rf:comp', this.compId); this._opponentUi(); this.refreshPreview(); } });
+    this.compSel = el('select', { class: 'select', onchange: () => { this.compId = this.compSel.value; localStorage.setItem('rf:comp', this.compId); this.arenaNo = 1; localStorage.setItem('rf:arenaNo', '1'); this._arenaUi(); this._opponentUi(); this.refreshPreview(); } });
+    this.arenaNo = Number(localStorage.getItem('rf:arenaNo')) || 1;
+    this.arenaSel = el('select', { class: 'select small', title: t('arena_pick'), onchange: () => { this.arenaNo = Number(this.arenaSel.value) || 1; localStorage.setItem('rf:arenaNo', String(this.arenaNo)); this.refreshPreview(); } });
+    this.lopBtn = el('button', { class: 'btn small', title: t('lop_tip'), hidden: true, onclick: () => this.runner.match?.sim?.rules.report(0, 'lop') }, ic('replay'), t('lop_btn'));
     this._compOptions();
     this.oppSel = el('select', { class: 'select', onchange: async () => {
       if (this.oppSel.value === 'file') {
@@ -219,11 +223,11 @@ export class ProgramView {
       rec = this.runner.record(); recBtn.classList.add('rec'); toast(t('recording'));
     } }, ic('radio_button_checked'));
     const info = el('button', { class: 'icon-btn', title: t('rules'), onclick: () => {
-      const c = resolveComp(this.compId);
+      const c = this.comp();
       modal(c.name[getLang()] || c.name.en, el('div', {}, el('p', {}, c.info[getLang()] || c.info.en), el('p', { class: 'muted' }, t('rules_editable_note'))), [{ label: t('close'), value: null, cls: 'primary' }]);
     } }, ic('info'));
     this.remoteBtn = el('button', { class: 'icon-btn' + (this.app.remote ? ' on' : ''), title: t('remote_title'), onclick: () => this.remotePanel() }, ic('stadia_controller'));
-    this.controls.replaceChildren(ic('emoji_events'), this.compSel, info, this.oppWrap, el('span', { class: 'grow' }), this.runBtn, this.pauseBtn, this.stopBtn, speed, cam, rays, recBtn, this.remoteBtn);
+    this.controls.replaceChildren(ic('emoji_events'), this.compSel, this.arenaSel, info, this.oppWrap, el('span', { class: 'grow' }), this.runBtn, this.pauseBtn, this.stopBtn, this.lopBtn, speed, cam, rays, recBtn, this.remoteBtn);
     this._opponentUi();
   }
 
@@ -276,11 +280,11 @@ export class ProgramView {
     if (keep === 'stop') { app.remote.close(); app.remote = null; draw(); }
   }
 
-  _opponentUi() { if (this.oppWrap) this.oppWrap.hidden = resolveComp(this.compId).robots < 2; }
+  _opponentUi() { if (this.oppWrap) this.oppWrap.hidden = this.comp().robots < 2; }
 
   robots() {
     const p = this.app.project;
-    const comp = resolveComp(this.compId);
+    const comp = this.comp();
     const list = [{ name: p.name, color: p.color, design: p.design, program: robotProgram(p) }];
     if (comp.robots > 1 && this.opponent !== 'none') list.push(this.opponent === 'file' && this.opponentProject ? this.opponentProject : opponentFor(comp));
     return list;
@@ -291,7 +295,7 @@ export class ProgramView {
     clearTimeout(this._pv);
     this._pv = setTimeout(() => {
       if (this.runner.match?.running) return;
-      this.runner.preview(resolveComp(this.compId), this.robots()).catch(e => console.warn(e));
+      this.runner.preview(this.comp(), this.robots()).catch(e => console.warn(e));
     }, 120);
   }
 
@@ -301,7 +305,7 @@ export class ProgramView {
     this.console.replaceChildren();
     this.paused = false;
     try {
-      await this.runner.start(resolveComp(this.compId), this.robots(), { remote: () => this.app.remote?.state || null });
+      await this.runner.start(this.comp(), this.robots(), { remote: () => this.app.remote?.state || null });
       this.log(0, t('started'), 'muted');
     } catch (e) {
       console.error(e);
@@ -352,6 +356,20 @@ export class ProgramView {
     this.console.scrollTop = this.console.scrollHeight;
   }
 
+  // The selected competition on the selected arena number.
+  comp() { return withArena(resolveComp(this.compId), this.arenaNo || 1); }
+
+  _arenaUi() {
+    if (!this.arenaSel) return;
+    const c = resolveComp(this.compId), n = c.arenaCount || 1;
+    this.arenaSel.hidden = n < 2;
+    if (this.arenaNo > n) this.arenaNo = 1;
+    this.arenaSel.replaceChildren(...Array.from({ length: n }, (_, i) => el('option', { value: i + 1 }, t('arena_n', { n: i + 1 }))));
+    this.arenaSel.value = String(this.arenaNo || 1);
+    const rules = typeof c.arena === 'object' ? c.arena.rules : getArena(c.arena).rules;
+    if (this.lopBtn) this.lopBtn.hidden = rules !== 'rescue_line';
+  }
+
   // Built-in competitions plus the custom arenas saved on this device.
   _compOptions() {
     const lang = getLang();
@@ -363,6 +381,7 @@ export class ProgramView {
     else if (String(this.compId).startsWith('custom:')) this.compId = 'free';
     this.compSel.value = this.compId;
     this._opponentUi?.();
+    this._arenaUi?.();
   }
 
   show() { this._compOptions(); this.runner.show(); this.blocks.resize(); this.refreshPreview(); }

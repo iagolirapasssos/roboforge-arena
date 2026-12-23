@@ -705,21 +705,36 @@ Os campos são de **treino**, inspirados nas regras públicas de cada evento. O 
 | Mini Sumô | 2 | Tirar o adversário do ringue de 77 cm. Melhor de 3 | 10 × 10 cm, 500 g |
 | Sumô 3 kg | 2 | Tirar o adversário do ringue de 154 cm. Melhor de 3 | 20 × 20 cm, 3 kg |
 | Combate | 2 | Derrubar o adversário num buraco ou deixá-lo parado 10 s | 30 × 30 × 25 cm, 1,36 kg |
-| RoboCup Jr Rescue Line | 1 | Pontos por ladrilhos, interseções, gap, obstáculo e vítimas | 25 × 25 × 25 cm |
-| RoboCup Jr Rescue Maze | 1 | Pontos por ladrilhos visitados, vítimas sinalizadas e saída | 25 × 25 × 25 cm |
-| OBR resgate | 1 | Pontos por percurso, desafios e vítimas resgatadas | 25 × 25 × 25 cm |
-| Corrida de seguidor | 1 | Completar uma volta no menor tempo | livre |
-| Fuga do labirinto | 1 | Chegar ao quadrado vermelho | livre |
-| Sala de resgate | 1 | Levar as bolinhas para a área verde | livre |
+| RoboCup Jr Rescue Line | 1 | Regras 2026: ladrilhos, elementos, sala e chegada. 6 arenas | 25 × 25 × 25 cm |
+| RoboCup Jr Rescue Maze | 1 | Pontos por ladrilhos visitados, vítimas sinalizadas e saída. 5 arenas | 25 × 25 × 25 cm |
+| OBR resgate | 1 | Regras 2026: percurso, desafios, vítimas e chegada. 6 arenas | 25 × 25 × 25 cm |
+| Corrida de seguidor | 1 | Completar uma volta no menor tempo. 4 pistas | livre |
+| Fuga do labirinto | 1 | Chegar ao quadrado vermelho. 4 labirintos | livre |
+| Sala de resgate | 1 | Levar as bolinhas para a área verde. 4 salas | livre |
 
-## Resgate de linha (RoboCup Jr e OBR)
+Cada competição tem várias arenas: escolha o número ao lado da competição em **Programar e testar**. O Combate tem 3 arenas. O Sumô tem um ringue só, porque a regra fixa o tamanho dele.
+
+## Resgate de linha (RoboCup Jr e OBR), regras 2026
 
 ![Resgate](./docs/rescue.gif)
 
-- Ladrilhos de 30 cm com linha preta de 2 cm.
-- **Marcadores verdes** antes das interseções mostram para que lado virar.
-- Um **gap** (linha interrompida) e um **obstáculo** sobre a linha.
-- A faixa **prateada** marca a entrada da sala. Lá dentro: vítimas **vivas (prateadas)** vão para o canto **verde** e **mortas (pretas)** para o canto **vermelho**. As mortas só contam depois das vivas.
+- Ladrilhos de 30 cm com linha preta de 2 cm. **Marcadores verdes** antes das interseções mostram para que lado virar; **dois verdes** são beco sem saída (meia-volta); sem verde, siga reto.
+- Cada arena tem **gap**, **obstáculo de 15 cm**, interseções, **checkpoints** (discos laranja), sala de resgate de 120 × 90 cm com entrada **prateada** e saída **preta**, e o ladrilho de **chegada** com faixa **vermelha**.
+
+| Pontuação 2026 | RoboCup Junior | OBR |
+|---|---|---|
+| Ladrilho desde o último checkpoint | 5 / 3 / 1 / 0 pela tentativa | 5 / 3 / 1 / 0 pela tentativa |
+| Gap, lombada, detritos, interseção, beco, ladrilho de rampa | 10 | 10 |
+| Obstáculo, gangorra | 20 | 20 |
+| Vítima viva no canto verde | ×1,4 (menos 0,05 por falha na sala, mínimo 1,25) | ×1,3 |
+| Vítima morta no canto vermelho | ×1,4, só depois das duas vivas | ×1,3 |
+| Vítima no canto errado | não conta | ×1,1 |
+| Chegada (parado 5 s no ladrilho vermelho) | 60 − 5 por falha de progresso | 60 − 5 por falha de progresso |
+| Tempo | 8 min | 5 min; 10 s parado é falha de progresso |
+
+**Pontuação = (percurso + chegada) × multiplicadores.** Um elemento conta quando o robô chega ao ladrilho seguinte.
+
+**Falha de progresso**: o botão **Falha de progresso** (em Programar e testar e no torneio) devolve o robô ao último checkpoint e começa uma nova tentativa. Ela também acontece sozinha quando o robô cai ou sai do campo e, na OBR, quando fica 10 s parado.
 
 ## Rescue Maze
 
@@ -741,16 +756,17 @@ Fields are **practice** fields inspired by the public rules of each event. Teach
 | Mini Sumo | 2 | Push the opponent out of the 77 cm ring. Best of 3 | 10 × 10 cm, 500 g |
 | Sumo 3 kg | 2 | Push the opponent out of the 154 cm ring. Best of 3 | 20 × 20 cm, 3 kg |
 | Robot combat | 2 | Knock the opponent into a pit or leave it still for 10 s | 30 × 30 × 25 cm, 1.36 kg |
-| RoboCup Jr Rescue Line | 1 | Points for tiles, intersections, gap, obstacle and victims | 25 × 25 × 25 cm |
+| RoboCup Jr Rescue Line | 1 | 2026 rules: tiles, elements, room and exit. 6 arenas | 25 × 25 × 25 cm |
 | RoboCup Jr Rescue Maze | 1 | Points for visited tiles, reported victims and exit | 25 × 25 × 25 cm |
-| OBR rescue | 1 | Points for the course, challenges and rescued victims | 25 × 25 × 25 cm |
+| OBR rescue | 1 | 2026 rules: course, elements, victims and exit. 6 arenas | 25 × 25 × 25 cm |
 
 ## Line rescue (RoboCup Jr and OBR)
 
 ![Rescue](./docs/rescue.gif)
 
-- 30 cm tiles with a 2 cm black line. **Green markers** before intersections show which way to turn. There is a **gap** and an **obstacle**.
-- The **silver** strip marks the room entrance. **Live (silver)** victims go to the **green** corner and **dead (black)** ones to the **red** corner.
+- Every competition has several arenas: pick the number next to the competition in **Program & test**. Sumo has one ring because its rules fix the size.
+- 2026 scoring: 5/3/1/0 points per tile by attempt since the last checkpoint; 10 per gap, speed bump, debris, intersection, dead end and ramp tile; 20 per obstacle and seesaw; victims multiply the score (RoboCup ×1.4, OBR ×1.3, OBR wrong corner ×1.1); exit bonus 60 − 5 per lack of progress after stopping 5 s on the red goal tile.
+- **Lack of progress** puts the robot back on the last checkpoint (button in Program & test and in tournaments; automatic when it falls, and after 10 s stopped in OBR).
 
 ## Rescue Maze
 
@@ -789,7 +805,10 @@ Fields are **practice** fields inspired by the public rules of each event. Teach
 ## Para o professor
 
 1. Crie uma conta escolhendo **Professor(a)** (ou troque o papel no menu da conta).
-2. Em **Torneios**, clique em **Novo torneio**: escolha a competição, o tempo, os rounds e os limites do robô.
+2. Em **Torneios**, clique em **Novo torneio**: escolha a competição, o tempo, as rodadas e os limites do robô.
+   - **Arena**: uma das arenas da competição, **uma arena diferente a cada rodada** (como na OBR: 3 rodadas em 3 arenas) ou uma arena que você montou no editor.
+   - **Pior rodada descartada**: soma as rodadas sem a pior, como na OBR e na RoboCup.
+   - **Torneio privado**: não aparece na lista pública. Use **Copiar link do torneio** e envie o link para os seus alunos.
 3. Os pedidos de inscrição aparecem no **Painel do professor**. Para cada equipe você vê tamanho e massa do robô e se está dentro dos limites. Clique em **Testar** para ver o robô rodando antes de aprovar.
 4. **Aprovar** ou **Recusar**. Só equipes aprovadas jogam.
 5. Mude a situação para **Inscrições encerradas** e clique em **Montar as chaves** (competições de 2 robôs) ou **Montar a ordem das rodadas** (1 robô).
@@ -810,7 +829,7 @@ Fields are **practice** fields inspired by the public rules of each event. Teach
 ## For teachers
 
 1. Create an account choosing **Teacher** (or switch role in the account menu).
-2. In **Tournaments**, click **New tournament**: pick the competition, time, rounds and robot limits.
+2. In **Tournaments**, click **New tournament**: pick the competition, time, rounds and robot limits. Choose the **arena** (one of the competition's, a **different arena each round**, or one of yours), whether the **worst round is dropped**, and whether it is **private** (hidden from the public list; share it with **Copy tournament link**).
 3. Requests appear in the **Teacher panel** with robot size, mass and limit check. **Test** runs the robot before you decide.
 4. **Approve** or **Reject**. Only approved teams play.
 5. Close registration and click **Make the bracket** (2-robot competitions) or **Make the run order** (1 robot).
@@ -855,6 +874,20 @@ Use a busca para achar uma peça pelo nome.
 4. À direita, com a peça selecionada, mude tamanho, cor e outras opções. Sem peça selecionada, ficam as configurações da arena: **regras**, tamanho, cor do chão, parede em volta, tempo e número de robôs.
 5. O editor avisa o que falta para as regras escolhidas, por exemplo um ringue para o sumô ou pontos de controle para a corrida.
 
+## Arenas maiores e paredes
+
+- O tamanho vai até **30 × 30 m**.
+- **Separar paredes** transforma a borda em 4 paredes que dá para mover, encurtar ou apagar. Use **Bloco de parede** para criar outras.
+- **Arenas > Copiar uma arena das competições** abre qualquer arena oficial como cópia: cada parede, faixa e objeto vira uma peça.
+
+## Percurso da OBR e da RoboCup (regras 2026)
+
+Escolha as regras **Resgate na linha / OBR** e, logo abaixo, **OBR 2026** ou **RoboCup Junior 2026**.
+
+- Cada **ladrilho** da biblioteca conta como ladrilho do percurso. Os de interseção, beco, gap, lombada, detritos, rampa, obstáculo e gangorra já levam o elemento que pontua.
+- Em **Pontuação do percurso** ficam os marcadores: **Ladrilho do percurso** (marca um ladrilho e até dois elementos), **Checkpoint**, **Área de chegada** e **Área da sala de resgate**. Os marcadores não aparecem para os sensores.
+- Os pontos de cada elemento, os pontos por tentativa, o bônus de chegada e os multiplicadores podem ser mudados no painel. Os torneios usam esses pontos.
+
 ## Salvar, testar e usar no torneio
 
 - **Salvar** guarda a arena neste aparelho. **Exportar** baixa um arquivo .json que pode ser aberto em outro computador.
@@ -880,6 +913,14 @@ The library on the left has more than 80 pieces grouped by competition: floor an
 3. Drag the arrows to move. **R** turns 90°, **E** switches to free rotation, **Ctrl+D** duplicates, **Delete** removes, **Ctrl+Z / Ctrl+Y** undo and redo.
 4. On the right, change the selected piece's size, color and options. With nothing selected you see the arena settings: **rules**, size, floor color, border wall, time limit and robots.
 5. The editor tells you what the chosen rules still need, such as a ring for sumo or checkpoints for a race.
+
+## Bigger arenas and walls
+
+Size goes up to **30 × 30 m**. **Separate walls** turns the border into 4 wall pieces you can move or delete; **Wall block** adds new ones. **Arenas > Copy a competition arena** opens any official arena as a copy where each wall, stripe and object is a piece.
+
+## OBR and RoboCup course (2026 rules)
+
+Pick the **Rescue Line / OBR** rules and then **OBR 2026** or **RoboCup Junior 2026**. Every library tile is a course tile, and the tiles with intersections, dead ends, gaps, bumps, debris, ramps, obstacles and seesaws carry their scoring element. The **Course scoring** markers (course tile, checkpoint, goal area, evacuation zone) are invisible to sensors. Points can be changed in the panel and tournaments use them.
 
 ## Save, test and use in tournaments
 
@@ -1074,7 +1115,7 @@ programa {
   P('faq', 'school', 'help', { pt: 'Perguntas frequentes', en: 'FAQ', es: 'Preguntas frecuentes' }, `
 # Perguntas frequentes
 
-**Preciso de internet?** Para montar, programar e testar, só na primeira vez que abrir o site (ou depois de instalar o app). Contas, equipes e torneios usam internet.
+**Preciso de internet?** Para montar, programar e testar, só na primeira vez que abrir o site. Os apps para **Windows, Mac, Linux, Android e iOS** (na página inicial, em **Baixar o app**, ou em [Releases](https://github.com/iagolirapasssos/roboforge-arena/releases/latest)) funcionam sem internet. Contas, equipes e torneios usam internet.
 
 **O robô não anda.** Confira se as rodas tocam o chão, se há rodas dos dois lados (+X e −X) e se o programa manda velocidade diferente de zero.
 
@@ -1090,7 +1131,7 @@ programa {
 `, `
 # FAQ
 
-**Do I need internet?** Only the first time you open the site (or after installing the app). Accounts, teams and tournaments need internet.
+**Do I need internet?** Only the first time you open the site. The **Windows, Mac, Linux, Android and iOS** apps (home page, **Download the app**, or [Releases](https://github.com/iagolirapasssos/roboforge-arena/releases/latest)) work offline. Accounts, teams and tournaments need internet.
 
 **The robot does not move.** Check that the wheels touch the floor, that there are wheels on both sides (+X and −X) and that the program sets a speed.
 

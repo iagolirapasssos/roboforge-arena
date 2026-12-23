@@ -134,7 +134,16 @@ export class Simulation {
       else d = RAPIER.ColliderDesc.cuboid(o.size[0] / 2, o.size[1] / 2, o.size[2] / 2);
       d.setMass(o.mass || 0.05).setFriction(0.6).setRestitution(0.1).setCollisionGroups(groups(G_OBJ, 0xffff));
       const c = this.world.createCollider(d, body);
-      this.info.set(c.handle, { kind: 'solid', color: o.color });
+      this.info.set(c.handle, { kind: o.floorColor ? 'floor' : 'solid', color: o.floorColor || o.color });
+      if (o.rot) body.setRotation(toR(qFromDeg(o.rot)), true);
+      // seesaw plank: turns around a fixed hinge (axis in world coordinates)
+      if (o.hinge) {
+        const anchor = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(...o.hinge.at));
+        const local = new Vector3(o.hinge.at[0] - o.pos[0], o.hinge.at[1] - o.pos[1], o.hinge.at[2] - o.pos[2]);
+        const j = RAPIER.JointData.revolute({ x: 0, y: 0, z: 0 }, toV(local), toV(v3(o.hinge.axis)));
+        j.limitsEnabled = true; j.limits = [-(o.hinge.limit || 20) * DEG, (o.hinge.limit || 20) * DEG];
+        this.world.createImpulseJoint(j, anchor, body, true);
+      }
       const rec = { key: 'obj:' + i, body, kind: 'object', robot: -1, def: o };
       this.objects.push(rec);
       this.dynamics.push(rec);
@@ -457,6 +466,34 @@ export class Simulation {
       out.set([t.x, t.y, t.z, q.x, q.y, q.z, q.w], i * 7);
     });
     return out;
+  }
+
+  // Puts a robot back on the field (lack of progress): position on the floor, heading in degrees.
+  placeRobot(index, x, z, heading = 0) {
+    const robot = this.robots[index];
+    if (!robot) return;
+    const q = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), heading * DEG);
+    const base = new Vector3(x, robot.spawn.pos.y, z);
+    for (const rec of robot.bodies.values()) {
+      const p = rec.origin.clone().applyQuaternion(q).add(base);
+      rec.body.setTranslation(toV(p), true);
+      rec.body.setRotation(toR(q), true);
+      rec.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      rec.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    }
+    robot.out = false;
+  }
+
+  chassisSpeed(index) {
+    const v = this.robots[index]?.bodies.get('chassis').body.linvel();
+    return v ? Math.hypot(v.x, v.z) : 0;
+  }
+
+  chassisHeading(index) {
+    const r = this.robots[index]?.bodies.get('chassis').body.rotation();
+    if (!r) return 0;
+    const f = new Vector3(0, 0, 1).applyQuaternion(quat(r));
+    return Math.atan2(f.x, f.z) / DEG;
   }
 
   chassisPos(index) {

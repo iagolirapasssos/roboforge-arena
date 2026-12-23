@@ -1,0 +1,83 @@
+{
+  "name": "roboforge-desktop",
+  "productName": "RoboForge Arena",
+  "version": "1.1.0",
+  "description": "RoboForge Arena: build, program and compete with 3D robots",
+  "main": "main.cjs",
+  "author": {
+    "name": "Francisco Iago Lira Passos",
+    "email": "iagolirapassos@gmail.com"
+  },
+  "license": "SEE LICENSE IN LICENSE",
+  "private": true,
+  "scripts": {
+    "prepare-app": "node ../scripts/copy-web.mjs",
+    "start": "npm run prepare-app && electron .",
+    "dist": "npm run prepare-app && electron-builder --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "io.github.iagolirapasssos.roboforge",
+    "productName": "RoboForge Arena",
+    "artifactName": "RoboForge-Arena-${version}-${os}-${arch}.${ext}",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.cjs",
+      "app/**/*",
+      "build/icon.png"
+    ],
+    "extraMetadata": {
+      "main": "main.cjs"
+    },
+    "mac": {
+      "category": "public.app-category.education",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "universal"
+          ]
+        }
+      ],
+      "hardenedRuntime": true,
+      "entitlementsInherit": "build/entitlements.mac.plist",
+      "entitlements": "build/entitlements.mac.plist"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false
+    },
+    "linux": {
+      "category": "Education;Science",
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "maintainer": "Francisco Iago Lira Passos"
+    },
+    "publish": null
+  },
+  "homepage": "https://github.com/iagolirapasssos/roboforge-arena",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/iagolirapasssos/roboforge-arena.git"
+  }
+}

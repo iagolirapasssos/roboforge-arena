@@ -34,6 +34,29 @@ export function createRules(sim) {
   };
 }
 
+const TILE = 0.3;
+// 2026 point tables. hazards: points per scoring element; tile: points per tile by attempt.
+export const RESCUE_2026 = {
+  rcj: { profile: 'rcj', tile: [5, 3, 1, 0], hazards: { gap: 10, speedbump: 10, debris: 10, intersection: 10, deadend: 10, ramp: 10, obstacle: 20, seesaw: 20 },
+    exit: 60, exitLop: 5, alive: 1.4, dead: 1.4, minMult: 1.25, lopPenalty: 0.05, stuckLop: 0 },
+  obr: { profile: 'obr', tile: [5, 3, 1, 0], hazards: { gap: 10, speedbump: 10, debris: 10, intersection: 10, deadend: 10, ramp: 10, obstacle: 20, seesaw: 20 },
+    exit: 60, exitLop: 5, alive: 1.3, dead: 1.3, wrong: 1.1, minMult: 1, lopPenalty: 0, stuckLop: 10 }
+};
+
+// Lack of progress: the robot goes back to the last checkpoint and starts a new attempt there.
+function lackOfProgress(ctx, why) {
+  const { sim, st, course: c } = ctx;
+  if (st.state !== 'running') return;
+  ctx.lop++; ctx.attempt++;
+  if (ctx.inRoom) ctx.roomLop++;
+  ctx.inRoom = false; ctx.idle = 0; ctx.goalStill = 0; ctx.cur = -1; ctx.prev = -1;
+  const cp = c.checkpoints[ctx.cp] || c.checkpoints[0];
+  const sp = sim.arena.spawns[0];
+  sim.placeRobot(0, cp.x, cp.z, cp.heading ?? sp.heading ?? 0);
+  if (ctx.cp === 0) sim.placeRobot(0, sp.pos[0], sp.pos[1], sp.heading || 0);
+  event(st, 'lop', 0, { why });
+}
+
 const near = (p, q, d) => Math.hypot(p.x - q[0], p.z - q[1]) <= d;
 const event = (st, type, robot, extra = {}) => st.events.push({ type, robot, ...extra });
 
@@ -110,56 +133,102 @@ const RULES = {
     }
   },
 
+  // Rescue Line / OBR rescue, scored as in the 2026 rules (RoboCup Junior Rescue Line 2026 and
+  // OBR 2026 regional manual): points per tile since the last checkpoint (5/3/1/0 by attempt),
+  // points for each scoring element, lack of progress back to the last checkpoint, rescue
+  // multipliers in the evacuation zone and the exit bonus on the goal tile.
   rescue_line: {
     init(ctx) {
       const { sim } = ctx;
-      const tr = sim.arena.track;
-      ctx.next = 1;
-      ctx.done = new Set();
+      const c = sim.arena.course;
+      const P = { ...RESCUE_2026[ctx.comp.profile || 'rcj'], ...(ctx.comp.scoring || {}) };
+      ctx.P = P;
+      ctx.course = c;
+      ctx.visited = new Set();          // tiles that already earned tile points
+      ctx.hazDone = new Set();          // scoring elements already scored
+      ctx.cur = -1;                     // tile under the robot
+      ctx.prev = -1;
+      ctx.cp = 0;                       // last checkpoint reached
+      ctx.attempt = 1;                  // attempt at the current checkpoint section
+      ctx.lop = 0; ctx.roomLop = 0;
+      ctx.line = 0;
       ctx.inRoom = false;
-      ctx.chal = tr.challenges.map(c => {
-        let best = 0, bd = Infinity;
-        tr.checkpoints.forEach((q, k) => { const d = Math.hypot(q[0] - c.at[0], q[1] - c.at[1]); if (d < bd) { bd = d; best = k; } });
-        return { ...c, after: best + 1 };
-      });
-      ctx.rescued = new Map();
+      ctx.still = 0; ctx.goalStill = 0; ctx.lastPos = null; ctx.idle = 0;
+      ctx.exit = 0;
     },
     update(ctx) {
-      const { sim, st, points } = ctx;
-      const tr = sim.arena.track, p = sim.chassisPos(0);
+      const { sim, st, P, course: c } = ctx;
+      const p = sim.chassisPos(0);
       if (!p) return;
-      if (p.y < -0.05) { st.state = 'finished'; st.reason = 'fell'; return; }
-      let line = 0;
-      const cps = tr.checkpoints;
-      if (ctx.next < cps.length && near(p, cps[ctx.next], 0.12)) { ctx.next++; event(st, 'checkpoint', 0); }
-      line += (ctx.next - 1) * (points.tile || 0);
-      for (const c of ctx.chal) {
-        if (ctx.next > c.after) {
-          if (!ctx.done.has(c)) { ctx.done.add(c); event(st, 'challenge', 0, { what: c.type }); }
-          line += points[c.type] || 0;
+      const D = 1 / 120;
+      // fell off a ramp or out of the field: lack of progress
+      const [W, Dp] = sim.arena.size;
+      if (p.y < -0.05 || Math.abs(p.x) > W / 2 + 0.05 || Math.abs(p.z) > Dp / 2 + 0.05) { lackOfProgress(ctx, 'fell'); return; }
+      const inRect = (r) => Math.abs(p.x - r.x) <= r.w / 2 && Math.abs(p.z - r.z) <= r.d / 2;
+      const ti = c.tiles.findIndex(t => Math.abs(p.x - t.x) <= TILE / 2 && Math.abs(p.z - t.z) <= TILE / 2);
+      if (ti !== ctx.cur) {
+        ctx.prev = ctx.cur; ctx.cur = ti;
+        if (ti >= 0) {
+          // a scoring element counts when the robot reaches the next tile
+          const prevTile = c.tiles[ctx.prev];
+          if (prevTile) for (const h of prevTile.hazards || []) {
+            const k = ctx.prev + ':' + h;
+            if (!ctx.hazDone.has(k)) { ctx.hazDone.add(k); ctx.line += P.hazards[h] ?? 10; event(st, 'challenge', 0, { what: h }); }
+          }
+          if (!ctx.visited.has(ti)) {
+            ctx.visited.add(ti);
+            ctx.line += P.tile[Math.min(P.tile.length - 1, ctx.attempt - 1)];
+            event(st, 'checkpoint', 0);
+          }
+          const cpi = c.checkpoints.findIndex((q, k) => k > ctx.cp && Math.abs(q.x - c.tiles[ti].x) < 0.01 && Math.abs(q.z - c.tiles[ti].z) < 0.01);
+          if (cpi > ctx.cp) { ctx.cp = cpi; ctx.attempt = 1; event(st, 'cp', 0, { n: cpi }); }
+          ctx.idle = 0;
         }
       }
-      const room = sim.arena.room;
-      if (!ctx.inRoom && p.x > room.x0 + 0.06) { ctx.inRoom = true; event(st, 'room', 0); }
-      if (ctx.inRoom) line += points.room || 0;
-      // victims
-      let alive = 0, dead = 0, aliveTotal = 0;
-      const zones = sim.arena.zones;
+      // stuck for 10 s without reaching a new tile (OBR rule): lack of progress
+      const sp = sim.chassisSpeed(0);
+      ctx.idle = sp < 0.01 && !ctx.inRoom ? ctx.idle + D : 0;
+      if (P.stuckLop && ctx.idle > P.stuckLop) { lackOfProgress(ctx, 'stuck'); return; }
+      if (c.room && !ctx.inRoom && inRect(c.room)) { ctx.inRoom = true; event(st, 'room', 0); }
+      // evacuation zone
+      let alive = 0, dead = 0, wrong = 0, aliveTotal = 0, deadTotal = 0;
+      const zones = c.zones;
       for (const o of sim.objects) {
         if (o.def.type !== 'ball') continue;
         const t = o.body.translation();
-        if (o.def.alive) aliveTotal++;
-        const zone = o.def.alive ? zones.alive : zones.dead;
-        if (t.y < 0.08 && shapeContains({ type: 'poly', points: zone }, t.x, t.z)) o.def.alive ? alive++ : dead++;
+        o.def.alive ? aliveTotal++ : deadTotal++;
+        if (!zones || t.y > 0.08) continue;
+        const inA = zones.alive && shapeContains({ type: 'poly', points: zones.alive }, t.x, t.z);
+        const inD = zones.dead && shapeContains({ type: 'poly', points: zones.dead }, t.x, t.z);
+        if (o.def.alive) { if (inA) alive++; else if (inD) wrong++; } else { if (inD) dead++; else if (inA) wrong++; }
       }
-      const deadCounts = alive === aliveTotal;
-      st.scores[0] = line + alive * (points.alive || 0) + (deadCounts ? dead * (points.dead || 0) : 0);
-      const totalCps = cps.length - 1;
-      st.progress[0] = Math.round(Math.min(1, (ctx.next - 1) / Math.max(1, totalCps)) * 100);
-      st.notes = [{ key: 'alive', value: `${alive}/${aliveTotal}` }, { key: 'dead', value: String(dead) }];
-      const totalVictims = sim.objects.filter(o => o.def.type === 'ball').length;
-      if (alive + dead === totalVictims && deadCounts) { st.state = 'finished'; st.reason = 'all_rescued'; st.winner = 0; }
-    }
+      let mult = 1;
+      const pen = (P.lopPenalty || 0) * ctx.roomLop;
+      const m = (x) => Math.max(P.minMult || 1, x - pen);
+      if (P.profile === 'obr') {
+        mult = Math.pow(m(P.alive), alive) * Math.pow(m(P.dead), dead) * Math.pow(P.wrong || 1, wrong);
+      } else {
+        mult = Math.pow(m(P.alive), alive) * (alive === aliveTotal ? Math.pow(m(P.dead), dead) : 1);
+      }
+      // exit bonus: on the goal tile and stopped for 5 s
+      if (c.goal && inRect(c.goal)) {
+        ctx.goalStill = sp < 0.01 ? ctx.goalStill + D : 0;
+        if (ctx.goalStill >= 5) {
+          ctx.exit = Math.max(0, P.exit - P.exitLop * ctx.lop);
+          st.state = 'finished'; st.reason = 'goal'; st.winner = 0;
+          event(st, 'goal', 0);
+        }
+      } else ctx.goalStill = 0;
+      const raw = (ctx.line + ctx.exit) * mult;
+      st.scores[0] = P.profile === 'obr' ? Math.ceil(raw - 1e-9) : Math.round(raw * 10) / 10;
+      st.progress[0] = Math.round(ctx.visited.size / Math.max(1, c.tiles.length) * 100);
+      st.notes = [
+        { key: 'attempt', value: String(ctx.attempt) }, { key: 'lop', value: String(ctx.lop) },
+        { key: 'alive', value: `${alive}/${aliveTotal}` }, { key: 'dead', value: `${dead}/${deadTotal}` },
+        { key: 'mult', value: '×' + mult.toFixed(2) }
+      ];
+    },
+    report(ctx, index, what) { if (what === 'lop') lackOfProgress(ctx, 'called'); }
   },
 
   rescue: {

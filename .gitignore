@@ -5,3 +5,5 @@ scratch/
 public/docs/
 *.log
 .DS_Store
+android/
+ios/

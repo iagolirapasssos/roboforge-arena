@@ -6,6 +6,9 @@ import { EXAMPLES } from '../examples.js';
 import { t, getLang } from '../i18n.js';
 import { el, ic } from '../ui/dom.js';
 
+const RELEASES = 'https://github.com/iagolirapasssos/roboforge-arena/releases/latest';
+// inside the Windows, Mac, Linux, Android or iOS app
+export const IN_APP = typeof location !== 'undefined' && (location.protocol === 'app:' || !!window.Capacitor?.isNativePlatform?.());
 const DONATE = 'https://buy.stripe.com/14A8wO2Efb9teHd2JK04802';
 
 const L = (o) => o?.[getLang()] || o?.en || '';
@@ -88,6 +91,12 @@ export class HomeView {
           el('div', {}, el('h2', {}, ic('co_present'), t('home_teacher_title')), el('ul', {}, ...['home_teacher_1', 'home_teacher_2', 'home_teacher_3', 'home_teacher_4'].map(k => el('li', {}, ic('check'), t(k))))),
           el('div', {}, el('h2', {}, ic('school'), t('home_student_title')), el('ul', {}, ...['home_student_1', 'home_student_2', 'home_student_3', 'home_student_4'].map(k => el('li', {}, ic('check'), t(k)))))),
         el('div', { class: 'cta center' }, el('a', { class: 'btn primary big', href: '#/team' }, ic('group_add'), t('home_cta_team')), el('a', { class: 'btn big ghost', href: '#/tournaments' }, ic('add_circle'), t('home_cta_teacher')))),
+      IN_APP ? '' : el('section', { class: 'band apps-band' },
+        el('div', { class: 'donate-card' }, ic('install_desktop'),
+          el('div', {}, el('h2', {}, t('download_apps')), el('p', {}, t('download_apps_text'))),
+          el('div', { class: 'row-btns' },
+            ...[['desktop_windows', 'Windows'], ['laptop_mac', 'Mac'], ['computer', 'Linux'], ['android', 'Android'], ['phone_iphone', 'iOS']].map(([i, n]) =>
+              el('a', { class: 'btn', href: RELEASES, target: '_blank', rel: 'noopener' }, ic(i), n))))),
       el('section', { class: 'band donate-band' },
         el('div', { class: 'donate-card' }, ic('volunteer_activism'),
           el('div', {}, el('h2', {}, t('donate_title')), el('p', {}, t('donate_text'))),
