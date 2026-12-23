@@ -112,6 +112,9 @@ export class CamView {
       cam.lookAt(tgt);
     };
     const smooth = Math.min(1, dt * 4);
+    // name tags would cover the lens of an on-board camera
+    const onboard = view === 'robot1' || view === 'robot2';
+    for (const l of this.scene.labels || []) l.visible = !onboard;
     if (view === 'wide') set([this.W * 0.55, R * 0.6, this.D * 0.85], [0, 0, 0], smooth);
     else if (view === 'top') set([0, R * 1.25, 0.001], [0, 0, 0], smooth);
     else if (view === 'side') set([0, R * 0.22, this.D * 0.95], [0, 0.02, 0], smooth);

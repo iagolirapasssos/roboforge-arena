@@ -187,11 +187,11 @@ await step('broadcast-camera', async () => {
   cam.on('pageerror', (e) => errors.push('cam pageerror: ' + e.message));
   await cam.goto(base + '#/cam/' + key + '/wide');
   await page.evaluate(() => window.__rfa.views.program.run());
-  await cam.waitForSelector('.cam-wait', { state: 'hidden', timeout: 30000 });
+  await cam.waitForSelector('.cam-board:not([hidden])', { timeout: 30000 });
   await cam.waitForTimeout(4000);
   await cam.screenshot({ path: join(out, 'camera-wide.png') });
   await cam.goto(base + '#/cam/' + key + '/robot1?n=2');
-  await cam.waitForSelector('.cam-wait', { state: 'hidden', timeout: 30000 });
+  await cam.waitForSelector('.cam-board:not([hidden])', { timeout: 30000 });
   await cam.waitForTimeout(3000);
   await cam.screenshot({ path: join(out, 'camera-robot1.png') });
   await cam.close();
