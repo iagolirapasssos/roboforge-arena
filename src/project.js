@@ -77,7 +77,7 @@ export class Project {
     this.doc.transact(() => {
       this.parts.clear();
       d.parts.forEach((p, i) => this.parts.set(p.id, JSON.stringify({ ...p, n: i })));
-      this.meta.set('name', d.name);
+      if (!this.meta.get('name')) this.meta.set('name', d.name);
       this.meta.set('color', d.color);
     }, 'local');
   }

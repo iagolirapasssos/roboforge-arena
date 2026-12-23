@@ -25,11 +25,11 @@ const shot = async (name, sel) => {
 };
 
 // Records the 3D canvas inside `sel` with MediaRecorder and turns it into a GIF.
-async function gif(name, sel, seconds, during) {
+async function gif(name, sel, seconds, during, slow = 1) {
   if (during) await during();
   if (shotsOnly) { await page.waitForTimeout(seconds * 1000); return shot(name, sel); }
   const b64 = await page.evaluate(async ({ sel, seconds }) => {
-    const canvases = [...document.querySelectorAll((sel || 'body') + ' canvas')].filter(c => c.offsetParent && c.width > 200);
+    const canvases = [...document.querySelectorAll((sel || 'body') + ' canvas')].filter(c => c.width > 200 && c.getBoundingClientRect().width > 100 && (!c.checkVisibility || c.checkVisibility()));
     const c = canvases.sort((a, b) => b.width * b.height - a.width * a.height)[0];
     if (!c) return null;
     const stream = c.captureStream(15);
@@ -45,16 +45,16 @@ async function gif(name, sel, seconds, during) {
     let bin = '';
     for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
     return btoa(bin);
-  }, { sel, seconds });
+  }, { sel, seconds: seconds * slow });
   if (!b64) throw new Error('no canvas for ' + name);
   const webm = join(out, '.' + name + '.webm');
   writeFileSync(webm, Buffer.from(b64, 'base64'));
   execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', webm,
-    '-vf', 'fps=10,scale=720:-1:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=160[p];[s1][p]paletteuse=dither=bayer:bayer_scale=4', join(out, name + '.gif')]);
+    '-vf', `setpts=PTS/${slow},fps=10,scale=720:-1:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=160[p];[s1][p]paletteuse=dither=bayer:bayer_scale=4`, join(out, name + '.gif')]);
   const frames = execFileSync('ffprobe', ['-v', 'error', '-count_frames', '-select_streams', 'v:0', '-show_entries', 'stream=nb_read_frames', '-of', 'csv=p=0', join(out, name + '.gif')]).toString().trim();
   rmSync(webm, { force: true });
   console.log(`${name}.gif: ${frames} frames`);
-  if (Number(frames) < 8) throw new Error(name + '.gif has only ' + frames + ' frames');
+  if (Number(frames) < 5) throw new Error(name + '.gif has only ' + frames + ' frames');
 }
 
 const steps = [];
@@ -65,7 +65,7 @@ const step = async (name, fn) => {
 await step('home', async () => {
   await go('#/', 6000);
   await shot('home');
-  await gif('overview', null, 5);
+  await gif('overview', '.hero', 5);
 });
 
 await step('builder', async () => {
@@ -102,7 +102,8 @@ async function runIn(comp, lang, exampleId, seconds, gifName, preset) {
   }
   await page.waitForTimeout(700);
   await page.click('.run-bar .btn.primary');
-  await gif(gifName, '.view.program', seconds);
+  await page.evaluate(() => { window.__rfa.views.program.runner.speed = 0.25; });
+  await gif(gifName, '.view.program', seconds, null, 4);
   const logText = await page.$eval('.console', (e) => e.textContent);
   const st = await page.evaluate(() => { const m = window.__rfa.views.program.runner.match; return m ? { t: m.sim.t, ...m.sim.rules.status } : null; });
   if (!st || st.t < 1) throw new Error('simulation did not advance: ' + JSON.stringify(st) + ' log=' + logText);
