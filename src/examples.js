@@ -36,6 +36,33 @@ const sumoBlocks = forever({
   }
 });
 
+// ---- phone remote (CapForge app or phone browser) ----
+const rb = (type, fields) => ({ block: { type, ...(fields ? { fields } : {}) } });
+const arith = (op, a, b) => ({ block: { type: 'math_arithmetic', fields: { OP: op }, inputs: { A: a, B: b } } });
+const cmp = (op, a, b) => ({ block: { type: 'logic_compare', fields: { OP: op }, inputs: { A: a, B: b } } });
+const n = (v) => ({ block: { type: 'math_number', fields: { NUM: v } } });
+const motorsV = (l, r, next) => ({ block: { type: 'rf_motors', inputs: { L: l, R: r }, ...(next ? { next } : {}) } });
+const servoTo = (port, a, next) => ({ block: { type: 'rf_servo', fields: { PORT: port }, inputs: { ANGLE: num(a) }, ...(next ? { next } : {}) } });
+const ifThen = (cond, body, next) => ({ block: { type: 'controls_if', inputs: { IF0: cond, DO0: body }, ...(next ? { next } : {}) } });
+const X = rb('rf_remote_x'), Y = rb('rf_remote_y');
+const remoteBlocks = forever({
+  block: {
+    type: 'controls_if', extraState: { elseIfCount: 1, hasElse: true },
+    inputs: {
+      IF0: { block: { type: 'logic_negate', inputs: { BOOL: rb('rf_remote_connected') } } },
+      DO0: { block: { type: 'rf_stop' } },
+      // the distance sensor brakes: going forward with something closer than 8 cm only turns
+      IF1: and(distLess(1, 8), cmp('GT', Y, n(0))),
+      DO1: motorsV(arith('DIVIDE', X, n(2)), arith('MINUS', n(0), arith('DIVIDE', X, n(2)))),
+      ELSE: motorsV(arith('ADD', Y, arith('DIVIDE', X, n(2))), arith('MINUS', Y, arith('DIVIDE', X, n(2))))
+    },
+    next: ifThen(rb('rf_remote_button', { BTN: 'A' }), servoTo('S2', 40, servoTo('S3', 40)),
+      ifThen(rb('rf_remote_button', { BTN: 'B' }), servoTo('S2', -20, servoTo('S3', -20)),
+        ifThen(rb('rf_remote_button', { BTN: 'C' }), servoTo('S1', 50),
+          ifThen(rb('rf_remote_button', { BTN: 'D' }), servoTo('S1', 0), wait(20)))))
+  }
+});
+
 export const EXAMPLES = [
   {
     id: 'line', preset: 'line',
@@ -229,6 +256,106 @@ parar()
     tras(30)
     esperar(800)
     parar()
+  }
+}
+`
+    }
+  },
+  {
+    id: 'remote', preset: 'gripper',
+    title: { en: 'Phone remote (CapForge app): drive and grab', pt: 'Controle pelo celular (app CapForge): dirigir e pegar', es: 'Control por celular (app CapForge): manejar y agarrar' },
+    blocks: remoteBlocks,
+    code: {
+      javascript: `// Phone remote: open the RoboForge Remote app (CapForge Studio) or the phone page and type
+// the code shown by the controller button. Joystick or tilt drives, the speed bar limits speed.
+// A opens the claw, B closes it, C lifts the arm, D lowers it.
+// The distance sensor brakes: with something closer than 8 cm the robot only turns.
+while (true) {
+  if (!remotoConectado()) {
+    parar();
+  } else {
+    const limite = valorRemoto("velocidade") || 60;
+    let v = remotoY() * limite / 100;
+    const g = remotoX() * limite / 100;
+    if (v > 0 && distancia(1) < 8) v = 0;
+    motores(v + g / 2, v - g / 2);
+    if (botaoRemoto("A")) { servo("S2", 40); servo("S3", 40); }
+    if (botaoRemoto("B")) { servo("S2", -20); servo("S3", -20); }
+    if (botaoRemoto("C")) servo("S1", 50);
+    if (botaoRemoto("D")) servo("S1", 0);
+    if (valorRemoto("chacoalhar") > 50) bip();   // shake the phone to honk
+  }
+  esperar(20);
+}
+`,
+      python: `# Controle pelo celular: abra o app RoboForge Remote (CapForge Studio) ou a página do celular
+# e digite o código do botão do controle. Joystick ou inclinação dirige, a barra limita a velocidade.
+# A abre a garra, B fecha, C levanta o braço, D abaixa.
+# O sensor de distância freia: com algo a menos de 8 cm o robô só gira.
+while True:
+    if not remotoConectado():
+        parar()
+    else:
+        limite = valorRemoto("velocidade")
+        if limite == 0:
+            limite = 60
+        v = remotoY() * limite / 100
+        g = remotoX() * limite / 100
+        if v > 0 and distancia(1) < 8:
+            v = 0
+        motores(v + g / 2, v - g / 2)
+        if botaoRemoto("A"):
+            servo("S2", 40)
+            servo("S3", 40)
+        if botaoRemoto("B"):
+            servo("S2", -20)
+            servo("S3", -20)
+        if botaoRemoto("C"):
+            servo("S1", 50)
+        if botaoRemoto("D"):
+            servo("S1", 0)
+        if valorRemoto("chacoalhar") > 50:
+            bip()
+    esperar(20)
+`,
+      portugol: `programa {
+  // Controle pelo celular (app RoboForge Remote do CapForge Studio ou página do celular).
+  // A abre a garra, B fecha, C levanta o braço, D abaixa. O sensor de distância freia.
+  funcao inicio() {
+    enquanto (verdadeiro) {
+      se (nao remotoConectado()) {
+        parar()
+      } senao {
+        real limite = valorRemoto("velocidade")
+        se (limite == 0) {
+          limite = 60
+        }
+        real v = remotoY() * limite / 100
+        real g = remotoX() * limite / 100
+        se (v > 0 e distancia(1) < 8) {
+          v = 0
+        }
+        motores(v + g / 2, v - g / 2)
+        se (botaoRemoto("A")) {
+          servo("S2", 40)
+          servo("S3", 40)
+        }
+        se (botaoRemoto("B")) {
+          servo("S2", -20)
+          servo("S3", -20)
+        }
+        se (botaoRemoto("C")) {
+          servo("S1", 50)
+        }
+        se (botaoRemoto("D")) {
+          servo("S1", 0)
+        }
+        se (valorRemoto("chacoalhar") > 50) {
+          bip()
+        }
+      }
+      esperar(20)
+    }
   }
 }
 `

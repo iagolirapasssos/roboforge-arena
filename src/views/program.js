@@ -136,14 +136,25 @@ export class ProgramView {
       const id = e.target.value; e.target.value = '';
       const exm = EXAMPLES.find(x => x.id === id);
       if (!exm || !(await confirmDialog(t('replace_code_q')))) return;
-      if (lang === 'blocks') { this.blocks.load(exm.blocks); this.app.project.setBlocks(exm.blocks, this.blocks.code('js-run')); }
-      else this.app.project.setCode(lang, exm.code[lang]);
+      this.loadExample(exm, lang);
     } }, el('option', { value: '' }, t('examples')), ...exList.map(e => el('option', { value: e.id }, e.title[getLang()] || e.title.en)));
     const items = [ex, el('button', { class: 'btn small', onclick: () => this.showApi() }, ic('menu_book'), t('commands'))];
     if (lang === 'blocks') {
       items.push(el('button', { class: 'btn small', onclick: () => this.showBlocksCode() }, ic('data_object'), t('see_code')));
     }
     this.tools.replaceChildren(...items);
+  }
+
+  // Loads an example program; examples that need servos also bring their robot.
+  loadExample(exm, lang = this.lang) {
+    const p = this.app.project;
+    if (exm.preset === 'gripper') {
+      const ports = new Set(p.design.parts.filter(x => x.type === 'servo').map(x => x.port));
+      if (!['S1', 'S2', 'S3'].every(x => ports.has(x))) { p.setDesign(PRESETS.gripper()); toast(t('example_robot_loaded'), 'ok'); }
+    }
+    if (lang === 'blocks') { if (!exm.blocks) return; this.blocks.load(exm.blocks); p.setBlocks(exm.blocks, this.blocks.code('js-run')); }
+    else p.setCode(lang, exm.code[lang]);
+    this.refreshPreview();
   }
 
   showBlocksCode() {
@@ -241,6 +252,12 @@ export class ProgramView {
     const body = el('div', { class: 'remote-panel' },
       el('p', {}, t('remote_lead')),
       codeEl, linkBox, live,
+      el('button', { class: 'btn primary', onclick: async () => {
+        if (!(await confirmDialog(t('replace_code_q')))) return;
+        this.loadExample(EXAMPLES.find(e => e.id === 'remote'));
+        document.querySelector('.modal-back')?.remove();
+        this.compSel.value = 'free'; this.compSel.dispatchEvent(new Event('change'));
+      } }, ic('smart_toy'), t('remote_load_example')),
       el('h4', {}, ic('smartphone'), t('remote_capforge_title')),
       el('p', { class: 'muted small' }, t('remote_capforge')),
       el('a', { class: 'btn small', href: 'https://iagolirapasssos.github.io/capforge-studio/', target: '_blank', rel: 'noopener' }, ic('open_in_new'), 'CapForge Studio'),

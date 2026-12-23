@@ -110,3 +110,26 @@ describe('competitions', () => {
     expect(out[2]).toMatchObject({ a: 'A', b: 'C', status: 'ready' });
   });
 });
+
+describe('phone remote example', () => {
+  const ex = EXAMPLES.find(e => e.id === 'remote');
+  for (const lang of ['javascript', 'python', 'portugol']) {
+    it(`drives with the phone and brakes before the wall (${lang})`, async () => {
+      let remote = { on: true, x: 0, y: 100, b: { A: true }, v: { speed: 60 } };
+      const m = new Match({ comp: getCompetition('free'), transport: makeInlineTransport, remote: () => remote,
+        robots: [{ design: PRESETS.gripper(), program: { lang, source: ex.code[lang] } }] });
+      await m.init();
+      const a = m.sim.chassisPos(0);
+      await m.runFor(2);
+      const b = m.sim.chassisPos(0);
+      expect(Math.hypot(b.x - a.x, b.z - a.z)).toBeGreaterThan(0.2);
+      remote = { on: false, x: 0, y: 0, b: {}, v: {} };
+      await m.runFor(1);
+      const c = m.sim.chassisPos(0);
+      await m.runFor(1);
+      const d = m.sim.chassisPos(0);
+      expect(Math.hypot(d.x - c.x, d.z - c.z)).toBeLessThan(0.03);
+      m.dispose();
+    }, 30000);
+  }
+});

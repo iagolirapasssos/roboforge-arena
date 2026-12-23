@@ -874,6 +874,17 @@ Em **Programar e testar**, clique no botão do controle (ícone de joystick) na 
 - **No navegador do celular**: abra o link (ou entre em RoboForge > \`#/remote\` e digite o código). Use o joystick, os botões **A B C D**, a barra de velocidade e, se quiser, **Usar inclinação**.
 - **Num app feito no CapForge Studio**: abra **Arquivo > Exemplos > RoboForge Remote**, instale no celular e digite o código. O app lê o acelerômetro e a orientação do celular e manda para o robô. Tudo o que o app escrever no **WebViewer** (em JSON) chega ao programa: \`{"x": 20, "y": 80, "A": true, "luz": 35}\` vira \`remotoX()\`, \`remotoY()\`, \`botaoRemoto("A")\` e \`valorRemoto("luz")\`.
 
+## Exemplo pronto: robô com garra e sensor
+
+No painel do controle, clique em **Carregar o exemplo pronto**, ou escolha **Controle pelo celular (app CapForge)** na lista de exemplos (blocos, JavaScript, Python e Portugol). Ele carrega o robô com garra e sensor de distância:
+
+- joystick ou inclinação do celular dirige; a barra de velocidade limita a velocidade;
+- **A** abre a garra, **B** fecha, **C** levanta o braço, **D** abaixa;
+- o **sensor de distância** freia: com algo a menos de 8 cm à frente, o robô só gira;
+- chacoalhe o celular para buzinar.
+
+![Robô controlado pelo celular](./docs/remote.gif)
+
 ## No programa
 
 \`\`\`javascript
@@ -903,6 +914,7 @@ while (true) {
 In **Program & test**, click the controller button on the arena bar. A **6-digit code** and a link appear.
 
 - **Phone browser**: open the link and use the joystick, buttons **A B C D**, the speed bar and optionally **Use tilt**.
+- **Ready example**: in the controller panel click **Load the ready example**, or pick **Phone remote (CapForge app)** in the examples list. It loads the gripper robot with a distance sensor: joystick or tilt drives, **A** opens the claw, **B** closes it, **C** lifts the arm, **D** lowers it, and the distance sensor brakes 8 cm before obstacles.
 - **App made with CapForge Studio**: open **File > Examples > RoboForge Remote**, install it and type the code. The app reads the phone's accelerometer and orientation. Anything the app writes to the **WebViewer** as JSON reaches your program: \`{"x": 20, "y": 80, "A": true, "light": 35}\` becomes \`remoteX()\`, \`remoteY()\`, \`remoteButton("A")\` and \`remoteValue("light")\`.
 
 \`\`\`javascript

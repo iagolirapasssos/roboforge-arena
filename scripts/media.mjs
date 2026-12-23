@@ -94,8 +94,9 @@ await step('builder', async () => {
   await page.keyboard.press('Control+z');
 });
 
-async function runIn(comp, lang, exampleId, seconds, gifName, preset) {
+async function runIn(comp, lang, exampleId, seconds, gifName, preset, before) {
   await go('#/program', 3500);
+  if (before) await page.evaluate(before);
   if (preset) await page.evaluate((k) => { window.__rfa.project.setDesign(window.__rfa.presets[k]()); }, preset);
   await page.evaluate(async ({ comp, lang, exampleId }) => {
     const v = window.__rfa.views.program;
@@ -127,6 +128,13 @@ await step('program-line-blocks', async () => { await runIn('line_race', 'blocks
 await step('program-sumo-python', async () => { await runIn('sumo_3kg', 'python', 'sumo', 7, 'sumo', 'sumo'); });
 await step('program-portugol-maze', async () => { await runIn('rcj_maze', 'portugol', 'maze', 6, 'maze', 'gripper'); });
 await step('program-js-rescue', async () => { await runIn('obr', 'javascript', 'line', 6, 'rescue', 'line'); });
+await step('program-remote-blocks', async () => {
+  // a pretend phone: joystick forward-right, claw button A held
+  const st = await runIn('free', 'blocks', 'remote', 4, 'remote', null, () => { window.__rfa.remote = { state: { on: true, x: 35, y: 80, b: { A: true }, v: { speed: 70 } }, close() {} }; });
+  const moved = await page.evaluate(() => { const m = window.__rfa.views.program.runner.match; const p = m.sim.chassisPos(0); return Math.hypot(p.x, p.z); });
+  if (!(moved > 0.05)) throw new Error('remote example did not drive: ' + moved + ' ' + JSON.stringify(st));
+  await shot('remote-blocks', '.blocks-host');
+});
 await step('sensors', async () => { await runIn('line_race', 'python', 'line', 4, 'sensors'); });
 await step('docs', async () => { await go('#/docs/code-basics', 1500); await shot('docs'); });
 await step('tournaments-signed-out', async () => { await go('#/tournaments', 1500); await shot('tournaments'); });

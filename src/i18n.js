@@ -65,6 +65,8 @@ const D = {
   rm_not_connected: ['Not connected', 'Desconectado', 'Desconectado'], rm_connecting: ['Connecting…', 'Conectando…', 'Conectando…'], rm_connected: ['Connected', 'Conectado', 'Conectado'],
   rm_closed: ['Connection closed', 'Conexão encerrada', 'Conexión cerrada'], rm_not_found: ['Code not found. Check the code on the computer.', 'Código não encontrado. Confira o código no computador.', 'Código no encontrado. Revisa el código en la computadora.'], rm_error: ['Could not connect.', 'Não foi possível conectar.', 'No se pudo conectar.'],
   rm_use_tilt: ['Use tilt', 'Usar inclinação', 'Usar inclinación'],
+  remote_load_example: ['Load the ready example (robot with gripper and distance sensor)', 'Carregar o exemplo pronto (robô com garra e sensor de distância)', 'Cargar el ejemplo listo (robot con garra y sensor de distancia)'],
+  example_robot_loaded: ['This example needs the gripper robot, so it was loaded too.', 'Este exemplo precisa do robô com garra, então ele foi carregado também.', 'Este ejemplo necesita el robot con garra, así que también se cargó.'],
   rm_help: ['Type the code shown in RoboForge on the computer (Program & test > phone button).', 'Digite o código que aparece no RoboForge no computador (Programar e testar > botão do celular).', 'Escribe el código que aparece en RoboForge en la computadora (Programar y probar > botón del celular).'],
   rm_in_app: ['Running inside an app: its sensors are sent to the robot too.', 'Rodando dentro de um app: os sensores dele também vão para o robô.', 'Funcionando dentro de una app: sus sensores también van al robot.'],
 
