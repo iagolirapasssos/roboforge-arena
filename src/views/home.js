@@ -6,6 +6,8 @@ import { EXAMPLES } from '../examples.js';
 import { t, getLang } from '../i18n.js';
 import { el, ic } from '../ui/dom.js';
 
+const DONATE = 'https://buy.stripe.com/14A8wO2Efb9teHd2JK04802';
+
 const L = (o) => o?.[getLang()] || o?.en || '';
 const DEMOS = [
   () => { const ex = EXAMPLES.find(e => e.id === 'sumo').code; return { comp: getCompetition('sumo_3kg'), robots: [
@@ -86,10 +88,15 @@ export class HomeView {
           el('div', {}, el('h2', {}, ic('co_present'), t('home_teacher_title')), el('ul', {}, ...['home_teacher_1', 'home_teacher_2', 'home_teacher_3', 'home_teacher_4'].map(k => el('li', {}, ic('check'), t(k))))),
           el('div', {}, el('h2', {}, ic('school'), t('home_student_title')), el('ul', {}, ...['home_student_1', 'home_student_2', 'home_student_3', 'home_student_4'].map(k => el('li', {}, ic('check'), t(k)))))),
         el('div', { class: 'cta center' }, el('a', { class: 'btn primary big', href: '#/team' }, ic('group_add'), t('home_cta_team')), el('a', { class: 'btn big ghost', href: '#/tournaments' }, ic('add_circle'), t('home_cta_teacher')))),
+      el('section', { class: 'band donate-band' },
+        el('div', { class: 'donate-card' }, ic('volunteer_activism'),
+          el('div', {}, el('h2', {}, t('donate_title')), el('p', {}, t('donate_text'))),
+          el('a', { class: 'btn primary big', href: DONATE, target: '_blank', rel: 'noopener' }, ic('favorite'), t('donate')))),
       el('footer', { class: 'foot' },
         el('div', {}, el('b', {}, 'RoboForge Arena'), ' · ', t('home_footer')),
         el('div', {}, el('a', { href: 'https://github.com/iagolirapasssos/roboforge-arena', target: '_blank', rel: 'noopener' }, ic('code'), 'GitHub'), ' · ',
           el('a', { href: 'mailto:iagolirapassos@gmail.com' }, ic('mail'), 'iagolirapassos@gmail.com'), ' · ',
+          el('a', { href: DONATE, target: '_blank', rel: 'noopener' }, ic('volunteer_activism'), t('donate')), ' · ',
           el('a', { href: '#/docs' }, t('nav_docs')), ' · ', t('license_short')))
     );
     this.runner = new ArenaRunner(heroStage);

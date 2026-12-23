@@ -56,6 +56,10 @@ Building, programming and testing robots work offline, without an account.
 | `src/net/` | live match broadcast |
 | `scripts/media.mjs` | browser test + documentation GIFs |
 
+## Support the project
+
+RoboForge Arena is free for schools and students. If it helps you, you can donate any amount: [donate with Stripe](https://buy.stripe.com/14A8wO2Efb9teHd2JK04802).
+
 ## License
 
 [PolyForm Noncommercial 1.0.0](LICENSE): free for personal, educational and non-commercial use. Commercial use needs a license, see [COMMERCIAL-LICENSE.md](COMMERCIAL-LICENSE.md).

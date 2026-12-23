@@ -276,7 +276,7 @@ export class ProgramView {
     if (keep === 'stop') { app.remote.close(); app.remote = null; draw(); }
   }
 
-  _opponentUi() { this.oppWrap.hidden = resolveComp(this.compId).robots < 2; }
+  _opponentUi() { if (this.oppWrap) this.oppWrap.hidden = resolveComp(this.compId).robots < 2; }
 
   robots() {
     const p = this.app.project;

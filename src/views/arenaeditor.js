@@ -1,4 +1,4 @@
-// Arena editor: teachers (and anyone) build custom arenas from a library of pieces grouped
+// Arena editor: teachers and students build custom arenas from a library of pieces grouped
 // by competition, then use them in Program & test and in tournaments.
 import * as THREE from 'three';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
@@ -379,7 +379,7 @@ export class ArenaEditorView {
       el('h3', {}, ic(d.icon), L(d.name)),
       el('p', { class: 'muted small' }, L(CATEGORIES.find(c => c.id === d.cat).name)),
       field(t('ae_position'), el('div', { class: 'vec two' }, num(p.x, (v) => this.change(() => { p.x = r4(v); })), num(p.z, (v) => this.change(() => { p.z = r4(v); })))),
-      field(t('rotation_deg'), rot),
+      field(t('ae_rot'), rot),
       ...fields,
       el('div', { class: 'row-btns' },
         el('button', { class: 'btn small', onclick: () => this.duplicate() }, ic('content_copy'), t('duplicate')),

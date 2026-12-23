@@ -6,6 +6,8 @@ import { Project, createProject, listLocal, openLocal, deleteLocal } from './pro
 import { registerSW } from 'virtual:pwa-register';
 import { PRESETS } from './core/robot.js';
 
+export const DONATE_URL = 'https://buy.stripe.com/14A8wO2Efb9teHd2JK04802';
+
 const app = {
   project: null, collab: null, cloudProjectId: null, user: null, profile: null, teams: [],
   views: {}, liveListeners: {},
@@ -45,7 +47,7 @@ function renderHeader() {
     el('a', { class: 'brand', href: '#/' }, el('img', { src: './icons/icon.svg', alt: '' }), el('span', {}, 'RoboForge', el('b', {}, ' Arena'))),
     el('nav', {}, navLink('#/build', 'precision_manufacturing', t('nav_build')), navLink('#/program', 'code_blocks', t('nav_program')),
       navLink('#/tournaments', 'emoji_events', t('nav_tournaments')), navLink('#/arenas', 'stadium', t('nav_arenas')), navLink('#/team', 'groups', t('nav_team')), navLink('#/docs', 'menu_book', t('nav_docs'))),
-    el('div', { class: 'right' }, presence, projBtn, deferredInstall ? el('button', { class: 'icon-btn', title: t('install_app'), onclick: async () => { deferredInstall.prompt(); deferredInstall = null; renderHeader(); } }, ic('install_desktop')) : '', langSel, acct));
+    el('div', { class: 'right' }, presence, projBtn, el('a', { class: 'icon-btn donate-btn', href: DONATE_URL, target: '_blank', rel: 'noopener', title: t('donate') }, ic('volunteer_activism')), deferredInstall ? el('button', { class: 'icon-btn', title: t('install_app'), onclick: async () => { deferredInstall.prompt(); deferredInstall = null; renderHeader(); } }, ic('install_desktop')) : '', langSel, acct));
 }
 
 async function projectMenu() {

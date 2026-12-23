@@ -824,7 +824,7 @@ Fields are **practice** fields inspired by the public rules of each event. Teach
   P('arena-editor', 'school', 'stadium', { pt: 'Editor de arenas', en: 'Arena editor', es: 'Editor de arenas' }, `
 # Editor de arenas
 
-Em **Arenas** (no menu de cima) o professor monta arenas próprias: pistas de seguidor de linha, ringues de sumô, arenas de combate, salas de resgate, labirintos e ladrilhos da OBR e da RoboCup Jr.
+Em **Arenas** (no menu de cima) professores e alunos montam arenas próprias, sem precisar de conta: pistas de seguidor de linha, ringues de sumô, arenas de combate, salas de resgate, labirintos e ladrilhos da OBR e da RoboCup Jr.
 
 ![Editor de arenas](./docs/arena-editor.gif)
 
@@ -860,11 +860,12 @@ Use a busca para achar uma peça pelo nome.
 - **Salvar** guarda a arena neste aparelho. **Exportar** baixa um arquivo .json que pode ser aberto em outro computador.
 - **Testar arena** abre **Programar e testar** com a arena. Ela também aparece na lista de competições, em **Minhas arenas**.
 - No **torneio**, escolha a arena em **Arena** ao criar ou editar. Ela vai junto com o torneio, então todas as equipes jogam nela.
-- **Publicar** compartilha a arena com outros professores (é preciso estar na conta). Em **Arenas > Compartilhadas por professores**, qualquer um pode fazer uma cópia.
+- Alunos usam o editor para treinar: montam a pista que quiserem e testam o robô nela.
+- **Publicar** compartilha a arena com outros professores e alunos (é preciso estar na conta). Em **Arenas > Arenas compartilhadas**, qualquer um pode fazer uma cópia.
 `, `
 # Arena editor
 
-In **Arenas** (top menu) teachers build their own arenas: line follower tracks, sumo rings, combat arenas, rescue rooms, mazes and OBR / RoboCup Jr tiles.
+In **Arenas** (top menu) teachers and students build their own arenas, no account needed: line follower tracks, sumo rings, combat arenas, rescue rooms, mazes and OBR / RoboCup Jr tiles.
 
 ![Arena editor](./docs/arena-editor.gif)
 
@@ -885,7 +886,8 @@ The library on the left has more than 80 pieces grouped by competition: floor an
 - **Save** keeps the arena on this device. **Export** downloads a .json file you can open on another computer.
 - **Test arena** opens **Program & test** on it. It also shows in the competition list under **My arenas**.
 - In a **tournament**, pick it under **Arena** when you create or edit it. The arena travels with the tournament, so every team plays on it.
-- **Publish** shares the arena with other teachers (you need to be signed in). Anyone can copy it from **Arenas > Shared by teachers**.
+- Students use the editor to practice: they build any track they want and test their robot on it.
+- **Publish** shares the arena with other teachers and students (you need to be signed in). Anyone can copy it from **Arenas > Shared arenas**.
 `),
 
   P('broadcast', 'school', 'live_tv', { pt: 'Transmissão ao vivo (OBS e Kastel)', en: 'Live broadcast (OBS and Kastel)', es: 'Transmisión en vivo (OBS y Kastel)' }, `
@@ -1083,6 +1085,8 @@ programa {
 **O programa parou de responder.** Um laço muito grande sem comandos do robô pode travar. Coloque um \`esperar(10)\` dentro dele.
 
 **A transmissão ao vivo não abre.** Ela usa conexão direta entre computadores (WebRTC). Algumas redes de escola bloqueiam: tente pelo celular com dados móveis.
+
+**Como posso apoiar o projeto?** O RoboForge Arena é grátis. Se quiser ajudar, faça uma doação de qualquer valor em [https://buy.stripe.com/14A8wO2Efb9teHd2JK04802](https://buy.stripe.com/14A8wO2Efb9teHd2JK04802), ou pelo coração no alto da tela e no fim da página inicial.
 `, `
 # FAQ
 
@@ -1095,5 +1099,7 @@ programa {
 **The colour sensor only sees "none".** It is too high or pointing up. Keep it 1–3 cm above the floor, pointing down (rotation X = 90).
 
 **The live broadcast does not open.** It uses direct WebRTC connections; some school networks block them.
+
+**How can I support the project?** RoboForge Arena is free. If you want to help, donate any amount at [https://buy.stripe.com/14A8wO2Efb9teHd2JK04802](https://buy.stripe.com/14A8wO2Efb9teHd2JK04802), or use the heart at the top of the screen and at the end of the home page.
 `)
 ];

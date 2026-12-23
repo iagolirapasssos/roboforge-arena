@@ -15,20 +15,23 @@ export function setLang(l) { lang = l; try { localStorage.setItem('rf:lang', l);
 export function applyStatic() { document.documentElement.lang = lang === 'pt' ? 'pt-BR' : lang; }
 
 const D = {
+  donate: ['Donate', 'Doar', 'Donar'], donate_title: ['Support RoboForge Arena', 'Apoie o RoboForge Arena', 'Apoya RoboForge Arena'],
+  donate_text: ['RoboForge Arena is free for schools and students. A donation of any amount helps keep it online and growing.', 'O RoboForge Arena é grátis para escolas e alunos. Uma doação de qualquer valor ajuda a manter a plataforma no ar e crescendo.', 'RoboForge Arena es gratis para escuelas y estudiantes. Una donación de cualquier monto ayuda a mantenerlo en línea y creciendo.'],
   // arena editor
+  ae_rot: ['Rotation (°)', 'Rotação (°)', 'Rotación (°)'],
   nav_arenas: ['Arenas', 'Arenas', 'Arenas'], ae_title: ['Arena editor', 'Editor de arenas', 'Editor de arenas'], ae_arenas: ['Arenas', 'Arenas', 'Arenas'],
   ae_turn90: ['Turn 90°', 'Girar 90°', 'Girar 90°'], ae_top_view: ['Top view', 'Vista de cima', 'Vista superior'],
   ae_click_to_place: ['Click on the floor to place: {name}. Esc cancels.', 'Clique no chão para colocar: {name}. Esc cancela.', 'Haz clic en el suelo para colocar: {name}. Esc cancela.'],
   ae_untitled: ['My arena', 'Minha arena', 'Mi arena'], ae_need_account: ['Sign in to publish arenas.', 'Entre na conta para publicar arenas.', 'Inicia sesión para publicar arenas.'],
-  ae_published: ['Arena published. Other teachers can now copy it.', 'Arena publicada. Outros professores já podem copiá-la.', 'Arena publicada. Otros profesores ya pueden copiarla.'],
+  ae_published: ['Arena published. Others can now copy it.', 'Arena publicada. Outras pessoas já podem copiá-la.', 'Arena publicada. Otros ya pueden copiarla.'],
   ae_too_big: ['This arena is too big to publish. Remove some pieces.', 'Esta arena é grande demais para publicar. Tire algumas peças.', 'Esta arena es demasiado grande para publicar. Quita algunas piezas.'],
   ae_copy: ['Copy', 'Copiar', 'Copiar'], ae_unpublish: ['Unpublish', 'Despublicar', 'Despublicar'], ae_unpublished: ['Arena removed from the shared list.', 'Arena tirada da lista compartilhada.', 'Arena quitada de la lista compartida.'],
   ae_no_shared: ['No shared arenas yet.', 'Ainda não há arenas compartilhadas.', 'Aún no hay arenas compartidas.'],
   ae_new_from: ['New arena from a template', 'Nova arena a partir de um modelo', 'Nueva arena desde una plantilla'], ae_my_arenas: ['My arenas', 'Minhas arenas', 'Mis arenas'],
   ae_pieces: ['pieces', 'peças', 'piezas'], ae_delete_q: ['Delete the arena "{name}"?', 'Apagar a arena "{name}"?', '¿Borrar la arena "{name}"?'],
   ae_none: ['No arenas saved on this device yet.', 'Nenhuma arena salva neste aparelho ainda.', 'Aún no hay arenas guardadas en este dispositivo.'],
-  ae_shared: ['Shared by teachers', 'Compartilhadas por professores', 'Compartidas por profesores'],
-  ae_publish: ['Publish', 'Publicar', 'Publicar'], ae_publish_tip: ['Share this arena so other teachers can copy it', 'Compartilhar esta arena para outros professores copiarem', 'Compartir esta arena para que otros profesores la copien'],
+  ae_shared: ['Shared arenas', 'Arenas compartilhadas', 'Arenas compartidas'],
+  ae_publish: ['Publish', 'Publicar', 'Publicar'], ae_publish_tip: ['Share this arena so others can copy it', 'Compartilhar esta arena para outras pessoas copiarem', 'Compartir esta arena para que otros la copien'],
   ae_test: ['Test arena', 'Testar arena', 'Probar arena'], ae_search: ['Search pieces', 'Buscar peças', 'Buscar piezas'], ae_library: ['Piece library', 'Biblioteca de peças', 'Biblioteca de piezas'],
   ae_palette_help: ['Pick a piece, then click on the floor. Drag the arrows to move, R turns 90°, Ctrl+D duplicates, Delete removes.', 'Escolha uma peça e clique no chão. Arraste as setas para mover, R gira 90°, Ctrl+D duplica, Delete apaga.', 'Elige una pieza y haz clic en el suelo. Arrastra las flechas para mover, R gira 90°, Ctrl+D duplica, Supr borra.'],
   ae_position: ['Position X / Z (cm)', 'Posição X / Z (cm)', 'Posición X / Z (cm)'], ae_desc_ph: ['What the robots must do here', 'O que os robôs devem fazer aqui', 'Lo que los robots deben hacer aquí'],
