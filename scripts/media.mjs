@@ -24,27 +24,37 @@ const shot = async (name, sel) => {
   await (el || page).screenshot({ path: join(out, name + '.png'), timeout: 90000 });
 };
 
-// Records frames of an element and makes a GIF with ffmpeg.
+// Records the 3D canvas inside `sel` with MediaRecorder and turns it into a GIF.
 async function gif(name, sel, seconds, during) {
-  if (shotsOnly) { if (during) await during(); await page.waitForTimeout(seconds * 1000); return shot(name, sel); }
-  const dir = join(out, '.frames-' + name);
-  rmSync(dir, { recursive: true, force: true });
-  mkdirSync(dir, { recursive: true });
-  const el = sel ? await page.$(sel) : null;
-  const target = el || page;
-  let i = 0;
-  const stop = Date.now() + seconds * 1000;
-  const act = during ? during() : Promise.resolve();
-  while (Date.now() < stop) {
-    await target.screenshot({ path: join(dir, String(i++).padStart(4, '0') + '.png'), timeout: 90000 });
-    await page.waitForTimeout(60);
-  }
-  await act;
-  const fps = Math.max(4, Math.min(12, Math.round(i / seconds)));
-  execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-framerate', String(fps), '-i', join(dir, '%04d.png'),
-    '-vf', 'scale=760:-1:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=128[p];[s1][p]paletteuse=dither=bayer:bayer_scale=4', join(out, name + '.gif')]);
-  rmSync(dir, { recursive: true, force: true });
-  console.log(`${name}.gif: ${i} frames at ${fps} fps`);
+  if (during) await during();
+  if (shotsOnly) { await page.waitForTimeout(seconds * 1000); return shot(name, sel); }
+  const b64 = await page.evaluate(async ({ sel, seconds }) => {
+    const canvases = [...document.querySelectorAll((sel || 'body') + ' canvas')].filter(c => c.offsetParent && c.width > 200);
+    const c = canvases.sort((a, b) => b.width * b.height - a.width * a.height)[0];
+    if (!c) return null;
+    const stream = c.captureStream(15);
+    const rec = new MediaRecorder(stream, { mimeType: 'video/webm;codecs=vp8', videoBitsPerSecond: 6e6 });
+    const chunks = [];
+    rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    const done = new Promise((r) => { rec.onstop = r; });
+    rec.start(250);
+    await new Promise((r) => setTimeout(r, seconds * 1000));
+    rec.stop();
+    await done;
+    const buf = new Uint8Array(await new Blob(chunks, { type: 'video/webm' }).arrayBuffer());
+    let bin = '';
+    for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+    return btoa(bin);
+  }, { sel, seconds });
+  if (!b64) throw new Error('no canvas for ' + name);
+  const webm = join(out, '.' + name + '.webm');
+  writeFileSync(webm, Buffer.from(b64, 'base64'));
+  execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', webm,
+    '-vf', 'fps=10,scale=720:-1:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=160[p];[s1][p]paletteuse=dither=bayer:bayer_scale=4', join(out, name + '.gif')]);
+  const frames = execFileSync('ffprobe', ['-v', 'error', '-count_frames', '-select_streams', 'v:0', '-show_entries', 'stream=nb_read_frames', '-of', 'csv=p=0', join(out, name + '.gif')]).toString().trim();
+  rmSync(webm, { force: true });
+  console.log(`${name}.gif: ${frames} frames`);
+  if (Number(frames) < 8) throw new Error(name + '.gif has only ' + frames + ' frames');
 }
 
 const steps = [];

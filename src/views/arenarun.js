@@ -45,6 +45,7 @@ export class ArenaRunner {
   // Draws the arena with robots at their start positions.
   async preview(comp, robots) {
     await initPhysics();
+    if (this.match?.running) return;
     this.stop();
     const sim = new Simulation(comp.arena, robots.map(r => ({ design: r.design, name: r.name })), { comp });
     this._load(comp, robots, sim);

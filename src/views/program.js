@@ -223,10 +223,14 @@ export class ProgramView {
   async refreshPreview() {
     if (this.runner.match?.running) return;
     clearTimeout(this._pv);
-    this._pv = setTimeout(() => this.runner.preview(getCompetition(this.compId), this.robots()).catch(e => console.warn(e)), 120);
+    this._pv = setTimeout(() => {
+      if (this.runner.match?.running) return;
+      this.runner.preview(getCompetition(this.compId), this.robots()).catch(e => console.warn(e));
+    }, 120);
   }
 
   async run() {
+    clearTimeout(this._pv);
     if (this.lang === 'blocks') this.app.project.setBlocks(this.blocks.json(), this.blocks.code('js-run'));
     this.console.replaceChildren();
     this.paused = false;

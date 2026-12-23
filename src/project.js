@@ -93,9 +93,19 @@ export class Project {
     const t = this.codes[lang];
     this.doc.transact(() => { t.delete(0, t.length); t.insert(0, text); }, 'local');
   }
-  get blocksJson() { return this.blocks.get('json') || null; }
+  get blocksJson() {
+    const v = this.blocks.get('json');
+    if (!v) return null;
+    if (typeof v !== 'string') return v;
+    try { return JSON.parse(v); } catch { return null; }
+  }
+  // stored as text: Blockly objects are not plain JSON objects for Yjs
   setBlocks(json, generatedJs) {
-    this.doc.transact(() => { this.blocks.set('json', json); this.blocks.set('js', generatedJs || ''); }, 'blocks');
+    const text = json ? JSON.stringify(json) : '';
+    this.doc.transact(() => {
+      if (this.blocks.get('json') !== text) this.blocks.set('json', text);
+      if (this.blocks.get('js') !== (generatedJs || '')) this.blocks.set('js', generatedJs || '');
+    }, 'blocks');
   }
 
   // The program that runs: { lang, source }
@@ -155,7 +165,12 @@ export function openLocal(id) {
   const b64 = localStorage.getItem(LS_DOC(id));
   if (!b64) return null;
   const doc = new Y.Doc();
-  Y.applyUpdate(doc, fromB64(b64));
+  try {
+    Y.applyUpdate(doc, fromB64(b64));
+  } catch (e) {
+    console.warn('openLocal: saved project could not be read', e);
+    return null;
+  }
   return new Project(id, doc);
 }
 
