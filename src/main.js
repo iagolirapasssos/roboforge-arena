@@ -38,7 +38,7 @@ function renderHeader() {
   langSel.value = getLang();
   const projBtn = el('button', { class: 'proj-btn', onclick: () => projectMenu() }, ic(app.cloudProjectId ? 'cloud_done' : 'smart_toy'), el('span', {}, app.project?.name || ''), ic('expand_more'));
   const acct = app.user
-    ? el('button', { class: 'avatar-btn', title: app.user.displayName, onclick: () => accountMenu() }, app.user.photoURL ? el('img', { src: app.user.photoURL, alt: '', referrerpolicy: 'no-referrer' }) : ic('account_circle'))
+    ? el('button', { class: 'avatar-btn', title: app.user.displayName, onclick: () => accountMenu() }, el('span', { class: 'avatar' }, (app.user.displayName || '?').slice(0, 1).toUpperCase()))
     : el('button', { class: 'btn small', onclick: () => app.signIn() }, ic('login'), t('sign_in'));
   header.replaceChildren(
     el('a', { class: 'brand', href: '#/' }, el('img', { src: './icons/icon.svg', alt: '' }), el('span', {}, 'RoboForge', el('b', {}, ' Arena'))),
@@ -85,14 +85,16 @@ async function renameProject() {
 
 function accountMenu() {
   modal(app.user.displayName || '', el('div', {},
-    el('p', {}, app.user.email || ''),
     el('p', {}, t('role') + ': ', el('b', {}, app.profile?.role ? t('role_' + app.profile.role) : '—')),
-    el('button', { class: 'btn', onclick: async () => {
-      const c = await import('./cloud/firebase.js');
-      const role = app.profile?.role === 'teacher' ? 'student' : 'teacher';
-      if (!(await confirmDialog(t('switch_role_q', { role: t('role_' + role) })))) return;
-      await c.setRole(app.user.uid, role); app.profile.role = role; route();
-    } }, ic('swap_horiz'), t('switch_role'))),
+    el('div', { class: 'row-btns' },
+      el('button', { class: 'btn', onclick: async () => { const a = await import('./views/account.js'); document.querySelector('.modal-back')?.remove(); a.showMyCode(app); } }, ic('key'), t('show_my_code')),
+      el('button', { class: 'btn', onclick: async () => {
+        const c = await cloud();
+        const role = app.profile?.role === 'teacher' ? 'student' : 'teacher';
+        if (!(await confirmDialog(t('switch_role_q', { role: t('role_' + role) })))) return;
+        await c.setRole(app.user.uid, role); app.profile.role = role; route();
+      } }, ic('swap_horiz'), t('switch_role'))),
+    el('p', { class: 'muted small' }, t('account_note'))),
   [{ label: t('sign_out'), icon: 'logout', value: () => app.signOut() }, { label: t('close'), value: null, cls: 'primary' }]);
 }
 
@@ -145,10 +147,8 @@ app.openTeamProject = async (team) => {
 
 // ---------- accounts ----------
 let cloudMod = null;
-async function cloud() { return (cloudMod ||= await import('./cloud/firebase.js')); }
-app.signIn = async () => {
-  try { const c = await cloud(); await c.signIn(); } catch (e) { if (!/popup-closed|cancelled/.test(String(e?.code))) toast(t('sign_in_failed') + ' ' + (e?.code || ''), 'error'); }
-};
+async function cloud() { return (cloudMod ||= await import('./cloud/store.js')); }
+app.signIn = async (mode = 'signin') => { const a = await import('./views/account.js'); a.openSignIn(app, mode); };
 app.signOut = async () => { const c = await cloud(); app.collab?.close(); await c.logOut(); location.hash = '#/'; location.reload(); };
 app.loadTeams = async () => { if (!app.user) return []; const c = await cloud(); app.teams = await c.myTeams(app.user.uid); return app.teams; };
 

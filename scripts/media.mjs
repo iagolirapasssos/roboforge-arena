@@ -15,7 +15,7 @@ const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--ena
 const page = await browser.newPage({ viewport: { width: 1280, height: 760 }, deviceScaleFactor: 1, locale: process.env.LOCALE || 'pt-BR' });
 const errors = [];
 page.on('pageerror', (e) => errors.push('pageerror: ' + e.message + ' ' + String(e.stack || '').split('\n').slice(0, 4).join(' | ')));
-page.on('console', (m) => { if (m.type() === 'error' && !/firebase|firestore|ERR_|net::|peerjs|Failed to load resource|identitytoolkit/i.test(m.text())) errors.push('console: ' + m.text()); });
+page.on('console', (m) => { if (m.type() === 'error' && !/WebSocket|wss:|relay|ERR_|net::|peerjs|Failed to load resource/i.test(m.text())) errors.push('console: ' + m.text()); });
 
 let nav = 0;
 const go = async (hash, wait = 2500) => { await page.goto(base + '?n=' + (++nav) + hash); await page.waitForTimeout(wait); };
@@ -121,6 +121,23 @@ await step('program-js-rescue', async () => { await runIn('obr', 'javascript', '
 await step('sensors', async () => { await runIn('line_race', 'python', 'line', 4, 'sensors'); });
 await step('docs', async () => { await go('#/docs/code-basics', 1500); await shot('docs'); });
 await step('tournaments-signed-out', async () => { await go('#/tournaments', 1500); await shot('tournaments'); });
+await step('account-and-team', async () => {
+  await go('#/team', 1500);
+  await page.click('.center-card .row-btns .btn:nth-child(2)');
+  await page.fill('.account-flow form input', 'ci-student-' + Date.now().toString(36));
+  await page.click('.account-flow form button[type=submit]');
+  await page.waitForSelector('.big-code', { timeout: 30000 });
+  await shot('account-code', '.modal');
+  await page.check('.acct-code label.check input');
+  await page.click('.acct-code .btn.primary');
+  await page.waitForSelector('.team-actions', { timeout: 30000 });
+  await page.click('.team-actions .panel-box:first-child .btn.primary');
+  await page.fill('.modal input', 'CI Team');
+  await page.click('.modal .btn.primary');
+  await page.waitForSelector('.card.team', { timeout: 40000 });
+  await shot('team');
+});
+
 await step('mobile', async () => {
   await page.setViewportSize({ width: 390, height: 844 });
   await go('#/', 4000); await shot('mobile-home');

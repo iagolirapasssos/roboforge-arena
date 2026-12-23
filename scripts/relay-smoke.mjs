@@ -1,0 +1,26 @@
+// Checks the real public relays: account, team, big encrypted project, tournament, entry.
+import * as store from '../src/cloud/store.js';
+const mem = {};
+globalThis.localStorage = { getItem: (k) => mem[k] ?? null, setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } };
+const t0 = Date.now();
+const log = (m) => console.log(`[${((Date.now() - t0) / 1000).toFixed(1)}s] ${m}`);
+const tag = 'ci-' + Date.now().toString(36);
+const tcode = await store.createAccount(tag + '-teacher', 'teacher'); log('teacher account');
+const tid = await store.createTournament(store.currentUser(), { title: 'CI ' + tag, competitionId: 'sumo_mini', status: 'draft' }); log('tournament ' + tid.slice(0, 20));
+await store.logOut();
+const scode = await store.createAccount(tag + '-student', 'student'); log('student account');
+await store.logOut();
+const again = await store.signInWithCode(tag + '-student', scode); log('signed in again ' + again.uid.slice(0, 8));
+const team = await store.createTeam(store.currentUser(), 'CI team'); log('team ' + team.code);
+const teams = await store.myTeams(); if (teams.length !== 1) throw new Error('myTeams ' + teams.length); log('myTeams ok');
+const big = new Uint8Array(150000); for (let i = 0; i < big.length; i += 65536) crypto.getRandomValues(big.subarray(i, i + 65536));
+await store.saveProject(team.projectId, big); log('project saved (150 KB random)');
+const back = await store.loadProject(team.projectId); if (back?.state.length !== big.length) throw new Error('project read back'); log('project read back');
+await store.submitEntry(store.currentUser(), tid, teams[0], { robot: { parts: [] }, program: { lang: 'js', code: 'forward(1)' } }); log('entry sent');
+await store.logOut();
+await store.signInWithCode(tag + '-teacher', tcode);
+const entries = await new Promise((res, rej) => { const to = setTimeout(() => rej(new Error('entries timeout')), 30000); const c = store.watchEntries(tid, (x) => { if (x[0]?.program) { clearTimeout(to); c(); res(x); } }); });
+log('teacher reads entry: ' + entries[0].program.code);
+await store.setEntryStatus(tid, entries[0].id, 'approved'); log('approved');
+await store.deleteTournament(tid); log('cleaned up');
+process.exit(0);

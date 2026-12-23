@@ -1,5 +1,5 @@
 // Teams: create a team, invite classmates with a code, and open the shared robot.
-import * as cloud from '../cloud/firebase.js';
+import * as cloud from '../cloud/store.js';
 import { signInCard, roleCard, cloudErrorText } from './tournaments.js';
 import { t } from '../i18n.js';
 import { el, ic, toast, confirmDialog, pick } from '../ui/dom.js';
@@ -13,7 +13,7 @@ export class TeamView {
     if (!app.user) return this.root.append(signInCard(app, t('team_signin_why')));
     if (!app.profile?.role) return this.root.append(roleCard(app));
     const list = el('div', { class: 'cards' }, el('p', { class: 'muted' }, t('loading')));
-    const code = el('input', { class: 'input code-input', maxlength: 6, placeholder: 'ABC123' });
+    const code = el('input', { class: 'input code-input', maxlength: 16, placeholder: 'XXXX-XXXX-XXXX' });
     this.root.append(
       el('div', { class: 'page-head' }, el('h1', {}, ic('groups'), t('my_teams'))),
       el('p', { class: 'lead' }, t('team_lead')),

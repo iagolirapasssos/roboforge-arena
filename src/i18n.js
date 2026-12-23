@@ -1,14 +1,13 @@
-// Interface text in English, Portuguese and Spanish. English is the default when the
-// browser language is neither Portuguese nor Spanish.
+// Interface text in English (default), Portuguese and Spanish.
 export const LANGS = [{ id: 'en', label: 'EN' }, { id: 'pt', label: 'PT' }, { id: 'es', label: 'ES' }];
 
+// English is the default; the person can switch to Portuguese or Spanish and the choice is kept.
 let lang = (() => {
   try {
     const saved = localStorage.getItem('rf:lang');
     if (saved) return saved;
   } catch { /* no storage */ }
-  const n = (typeof navigator !== 'undefined' ? navigator.language : 'en').toLowerCase();
-  return n.startsWith('pt') ? 'pt' : n.startsWith('es') ? 'es' : 'en';
+  return 'en';
 })();
 
 export function getLang() { return lang; }
@@ -29,7 +28,19 @@ const D = {
   // nav
   nav_build: ['Build', 'Montar', 'Construir'], nav_program: ['Program & test', 'Programar e testar', 'Programar y probar'], nav_tournaments: ['Tournaments', 'Torneios', 'Torneos'],
   nav_team: ['Team', 'Equipe', 'Equipo'], nav_docs: ['Docs', 'Documentação', 'Documentación'],
-  sign_in: ['Sign in', 'Entrar', 'Entrar'], sign_out: ['Sign out', 'Sair', 'Salir'], sign_in_google: ['Sign in with Google', 'Entrar com Google', 'Entrar con Google'],
+  sign_in: ['Sign in', 'Entrar', 'Entrar'], sign_out: ['Sign out', 'Sair', 'Salir'], 
+  account: ['Account', 'Conta', 'Cuenta'], have_account: ['I have an account', 'Já tenho conta', 'Ya tengo cuenta'], create_account: ['Create account', 'Criar conta', 'Crear cuenta'],
+  username: ['User name', 'Nome de usuário', 'Nombre de usuario'], username_ph: ['e.g. ana.souza', 'ex.: ana.souza', 'ej.: ana.souza'], your_code: ['Your code', 'Seu código', 'Tu código'],
+  signin_note: ['Use the same user name and code on any computer or phone.', 'Use o mesmo nome de usuário e código em qualquer computador ou celular.', 'Usa el mismo nombre de usuario y código en cualquier computadora o celular.'],
+  create_note: ['No e-mail or password needed. The app creates a secret code for you.', 'Não precisa de e-mail nem senha. O app cria um código secreto para você.', 'No necesitas correo ni contraseña. La app crea un código secreto para ti.'],
+  welcome_back: ['Welcome back', 'Bem-vindo(a) de volta', 'Bienvenido(a) de nuevo'], your_code_is: ['Your secret code. You need it with your user name to sign in:', 'Seu código secreto. Você precisa dele e do nome de usuário para entrar:', 'Tu código secreto. Lo necesitas con tu nombre de usuario para entrar:'],
+  download_code: ['Download', 'Baixar', 'Descargar'],
+  code_warning: ['Write it down or save it. Nobody can recover a lost code, not even the teacher.', 'Anote ou guarde. Ninguém consegue recuperar um código perdido, nem o professor.', 'Anótalo o guárdalo. Nadie puede recuperar un código perdido, ni el profesor.'],
+  i_saved_code: ['I wrote down my code', 'Anotei meu código', 'Anoté mi código'], continue: ['Continue', 'Continuar', 'Continuar'],
+  my_code: ['My code', 'Meu código', 'Mi código'], show_my_code: ['Show my code', 'Ver meu código', 'Ver mi código'],
+  account_note: ['Your data is kept on public Nostr relays; team work and entries are encrypted.', 'Seus dados ficam em retransmissores Nostr públicos; o trabalho da equipe e as inscrições são criptografados.', 'Tus datos quedan en relés Nostr públicos; el trabajo del equipo y las inscripciones están cifrados.'],
+  err_name_short: ['Use at least 3 characters in the user name.', 'Use pelo menos 3 caracteres no nome de usuário.', 'Usa al menos 3 caracteres en el nombre de usuario.'],
+  err_account_not_found: ['User name or code is wrong.', 'Nome de usuário ou código incorreto.', 'Nombre de usuario o código incorrecto.'],
   sign_in_title: ['Sign in to continue', 'Entre para continuar', 'Inicia sesión para continuar'], sign_in_failed: ['Could not sign in.', 'Não foi possível entrar.', 'No se pudo entrar.'],
   offline_note: ['Building, programming and testing robots work without an account, even offline.', 'Montar, programar e testar robôs funciona sem conta, até sem internet.', 'Construir, programar y probar robots funciona sin cuenta, incluso sin internet.'],
   // projects
@@ -220,7 +231,7 @@ const D = {
   home_teacher_2: ['Approve or reject the teams that register.', 'Aprove ou recuse as equipes que se inscreverem.', 'Aprueba o rechaza a los equipos inscritos.'],
   home_teacher_3: ['Generate brackets and rankings automatically.', 'Gere chaves e classificação automaticamente.', 'Genera llaves y clasificación automáticamente.'],
   home_teacher_4: ['Broadcast the matches live to the class.', 'Transmita as partidas ao vivo para a turma.', 'Transmite las partidas en vivo a la clase.'],
-  home_student_1: ['Sign in with Google and create your team.', 'Entre com Google e crie sua equipe.', 'Entra con Google y crea tu equipo.'],
+  home_student_1: ['Create an account with just a user name and create your team.', 'Crie uma conta só com um nome de usuário e monte sua equipe.', 'Crea una cuenta solo con un nombre de usuario y arma tu equipo.'],
   home_student_2: ['Build and program together, at the same time.', 'Montem e programem juntos, ao mesmo tempo.', 'Construyan y programen juntos, a la vez.'],
   home_student_3: ['Register in open tournaments.', 'Inscrevam-se nos torneios abertos.', 'Inscríbanse en torneos abiertos.'],
   home_student_4: ['Follow the matches and the ranking live.', 'Acompanhem as partidas e a classificação ao vivo.', 'Sigan las partidas y la clasificación en vivo.'],

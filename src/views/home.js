@@ -89,6 +89,7 @@ export class HomeView {
       el('footer', { class: 'foot' },
         el('div', {}, el('b', {}, 'RoboForge Arena'), ' · ', t('home_footer')),
         el('div', {}, el('a', { href: 'https://github.com/iagolirapasssos/roboforge-arena', target: '_blank', rel: 'noopener' }, ic('code'), 'GitHub'), ' · ',
+          el('a', { href: 'mailto:iagolirapassos@gmail.com' }, ic('mail'), 'iagolirapassos@gmail.com'), ' · ',
           el('a', { href: '#/docs' }, t('nav_docs')), ' · ', t('license_short')))
     );
     this.runner = new ArenaRunner(heroStage);

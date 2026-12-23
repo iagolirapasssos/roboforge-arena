@@ -748,22 +748,23 @@ Fields are **practice** fields inspired by the public rules of each event. Teach
   P('teams', 'school', 'groups', { pt: 'Equipes: trabalhar juntos', en: 'Teams: working together', es: 'Equipos' }, `
 # Equipes: trabalhar juntos
 
-1. Entre com sua conta Google (botão **Entrar**) e escolha **Aluno(a)**.
-2. Em **Equipe**, clique em **Criar equipe**. Você recebe um **código de 6 letras**.
+1. Clique em **Entrar** > **Criar conta**, escolha um nome de usuário e **Aluno(a)**. O app mostra um código secreto: anote ou baixe, porque é com o nome e esse código que você entra em qualquer aparelho.
+2. Em **Equipe**, clique em **Criar equipe**. Você recebe um **código da equipe** com 12 letras e números (ex.: ABCD-EFGH-JKMN).
 3. Os colegas entram em **Equipe** e digitam o código em **Entrar numa equipe**.
 4. Clique em **Trabalhar no robô**. Todos que estiverem online editam **o mesmo robô e os mesmos programas ao mesmo tempo**.
 
 - No código, cada colega aparece com um **cursor colorido** e o nome.
 - As peças do robô mudam na tela de todos na hora.
 - As bolinhas no topo mostram quem está online.
-- Tudo fica salvo na nuvem e continua lá na próxima aula.
+- Tudo fica salvo, criptografado, em retransmissores Nostr públicos e continua lá na próxima aula. Só quem tem o código da equipe consegue ler.
+- Guarde o código da equipe: quem tiver o código consegue editar o robô.
 
 > Dica: combinem quem cuida de qual parte (um no robô, outro no código) para evitar mexer na mesma peça ao mesmo tempo.
 `, `
 # Teams: working together
 
-1. Sign in with Google and choose **Student**.
-2. In **Team**, click **Create team**. You get a **6-letter code**.
+1. Click **Sign in** > **Create account**, pick a user name and **Student**. The app shows a secret code: write it down or download it, because the name and that code are how you sign in on any device.
+2. In **Team**, click **Create team**. You get a **team code** with 12 letters and digits (e.g. ABCD-EFGH-JKMN). Anyone with the code can edit the robot, so share it only with your team.
 3. Teammates open **Team** and type the code in **Join a team**.
 4. Click **Work on the robot**. Everyone online edits **the same robot and programs at the same time**, with coloured cursors and names in the code.
 `),
@@ -773,7 +774,7 @@ Fields are **practice** fields inspired by the public rules of each event. Teach
 
 ## Para o professor
 
-1. Entre e escolha **Professor(a)**.
+1. Crie uma conta escolhendo **Professor(a)** (ou troque o papel no menu da conta).
 2. Em **Torneios**, clique em **Novo torneio**: escolha a competição, o tempo, os rounds e os limites do robô.
 3. Os pedidos de inscrição aparecem no **Painel do professor**. Para cada equipe você vê tamanho e massa do robô e se está dentro dos limites. Clique em **Testar** para ver o robô rodando antes de aprovar.
 4. **Aprovar** ou **Recusar**. Só equipes aprovadas jogam.
@@ -794,7 +795,7 @@ Fields are **practice** fields inspired by the public rules of each event. Teach
 
 ## For teachers
 
-1. Sign in and choose **Teacher**.
+1. Create an account choosing **Teacher** (or switch role in the account menu).
 2. In **Tournaments**, click **New tournament**: pick the competition, time, rounds and robot limits.
 3. Requests appear in the **Teacher panel** with robot size, mass and limit check. **Test** runs the robot before you decide.
 4. **Approve** or **Reject**. Only approved teams play.

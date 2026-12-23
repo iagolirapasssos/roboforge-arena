@@ -28,6 +28,8 @@ jobs:
       - run: npm ci
       - name: Unit tests (languages, physics, rules)
         run: npm test
+      - name: Public relays (accounts, teams, tournaments)
+        run: timeout 240 node scripts/relay-smoke.mjs
       - run: npm run build
       - name: Install Chromium and ffmpeg
         run: |

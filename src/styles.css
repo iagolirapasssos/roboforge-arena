@@ -324,3 +324,22 @@ input[type=color].input { padding: 2px; height: 34px; width: 60px; }
   .hero::after { background: linear-gradient(180deg, rgba(15, 19, 32, .55), rgba(15, 19, 32, .95)); }
   .stage-bar { flex-wrap: wrap; max-width: 96%; }
 }
+
+/* account (user name + generated code) */
+.account-modal { width: min(460px, 94vw); }
+.seg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; background: var(--bg2); border: 1px solid var(--line); border-radius: 12px; padding: 4px; margin-bottom: 14px; }
+.seg button { display: flex; gap: 6px; align-items: center; justify-content: center; background: none; border: 0; border-radius: 9px; padding: 8px; cursor: pointer; color: var(--muted); }
+.seg button.on { background: var(--panel2); color: var(--text); }
+.role-pick.small { margin-top: 4px; gap: 8px; }
+.role-pick.small .role { flex-direction: row; justify-content: center; padding: 10px; }
+.role.on { border-color: var(--accent); background: #1d2647; }
+.form-msg { color: var(--bad); min-height: 1em; margin: 4px 0; }
+.form-msg:empty { display: none; }
+.small { font-size: 13px; }
+.acct-code { display: flex; flex-direction: column; gap: 12px; }
+.big-code { font-size: 24px; letter-spacing: 2px; text-align: center; padding: 14px; background: var(--bg2); border: 1px dashed var(--accent); border-radius: 12px; user-select: all; word-break: break-all; }
+.notice.warn { border-color: var(--warn); }
+label.check { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+.row-btns.center { justify-content: center; }
+.btn.busy { opacity: .6; pointer-events: none; }
+.avatar-btn .avatar { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--accent); color: #fff; font-weight: 700; }

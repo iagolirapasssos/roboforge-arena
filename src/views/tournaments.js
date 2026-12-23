@@ -1,6 +1,6 @@
 // Tournaments: teachers create them and approve teams; students register their team
 // and follow the matches live.
-import * as cloud from '../cloud/firebase.js';
+import * as cloud from '../cloud/store.js';
 import { COMPETITIONS, getCompetition, checkLimits } from '../core/competitions.js';
 import { robotStats, normalizeDesign } from '../core/robot.js';
 import { ArenaRunner, fmtTime } from './arenarun.js';
@@ -380,7 +380,9 @@ function field(label, control) { return el('label', { class: 'field' }, el('span
 export function signInCard(app, why) {
   return el('div', { class: 'center-card' },
     ic('account_circle', 'huge'), el('h2', {}, t('sign_in_title')), el('p', {}, why),
-    el('button', { class: 'btn primary big', onclick: () => app.signIn() }, ic('login'), t('sign_in_google')),
+    el('div', { class: 'row-btns center' },
+      el('button', { class: 'btn primary big', onclick: () => app.signIn('signin') }, ic('login'), t('sign_in')),
+      el('button', { class: 'btn big', onclick: () => app.signIn('create') }, ic('person_add'), t('create_account'))),
     el('p', { class: 'muted' }, t('offline_note')));
 }
 
@@ -396,9 +398,9 @@ export function roleCard(app) {
 export function cloudErrorText(e) {
   const code = String(e?.code || e?.message || e);
   if (/permission/i.test(code)) return t('err_permission');
-  if (/not-found|NOT_FOUND|database/i.test(code)) return t('err_db_missing');
-  if (/unavailable|network|offline/i.test(code)) return t('err_offline');
+  if (/relays_unreachable|unavailable|network|offline/i.test(code)) return t('err_offline');
   if (/invalid_code/.test(code)) return t('err_invalid_code');
+  if (/not-found/.test(code)) return t('not_found');
   return t('err_generic') + ' (' + code.slice(0, 80) + ')';
 }
 function cloudError(e) { return el('div', { class: 'notice bad' }, ic('cloud_off'), cloudErrorText(e)); }
