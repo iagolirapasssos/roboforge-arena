@@ -135,7 +135,7 @@ await step('program-remote-blocks', async () => {
   if (!(moved > 0.05)) throw new Error('remote example did not drive: ' + moved + ' ' + JSON.stringify(st));
   await shot('remote-blocks', '.blocks-host');
 });
-await step('sensors', async () => { await runIn('line_race', 'python', 'line', 4, 'sensors'); });
+await step('sensors', async () => { await runIn('line_race', 'python', 'line', 4, 'sensors', 'line'); });
 await step('docs', async () => { await go('#/docs/code-basics', 1500); await shot('docs'); });
 await step('tournaments-signed-out', async () => { await go('#/tournaments', 1500); await shot('tournaments'); });
 await step('account-and-team', async () => {
