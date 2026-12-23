@@ -11,7 +11,7 @@ import { ic, el, toast, confirmDialog, pick } from '../ui/dom.js';
 
 const DEG = Math.PI / 180;
 const PALETTE = [
-  ['block', 'view_in_ar'], ['plate', 'crop_landscape'], ['cylinder', 'cylinder'], ['sphere', 'circle'],
+  ['block', 'view_in_ar'], ['plate', 'crop_landscape'], ['cylinder', 'database'], ['sphere', 'circle'],
   ['wheel', 'trip_origin'], ['caster', 'radio_button_unchecked'],
   ['distance', 'sensors'], ['color', 'palette'], ['touch', 'touch_app'], ['servo', 'settings_input_component'], ['led', 'lightbulb']
 ];
@@ -164,7 +164,7 @@ export class BuilderView {
     if (this.selected && !seen.has(this.selected)) this.select(null);
     this._renderTree(design);
     this._renderStats(design);
-    if (this.selected && !this._editing) this._renderProps();
+    if (!this._editing && !this.right.contains(document.activeElement)) this._renderProps();
   }
 
   _renderTree(design) {

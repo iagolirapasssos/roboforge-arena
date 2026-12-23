@@ -14,13 +14,14 @@ mkdirSync(out, { recursive: true });
 const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'] });
 const page = await browser.newPage({ viewport: { width: 1280, height: 760 }, deviceScaleFactor: 1, locale: process.env.LOCALE || 'pt-BR' });
 const errors = [];
-page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+page.on('pageerror', (e) => errors.push('pageerror: ' + e.message + ' ' + String(e.stack || '').split('\n').slice(0, 4).join(' | ')));
 page.on('console', (m) => { if (m.type() === 'error' && !/firebase|firestore|ERR_|net::|peerjs|Failed to load resource|identitytoolkit/i.test(m.text())) errors.push('console: ' + m.text()); });
 
-const go = async (hash, wait = 2500) => { await page.goto(base + hash); await page.waitForTimeout(wait); };
+let nav = 0;
+const go = async (hash, wait = 2500) => { await page.goto(base + '?n=' + (++nav) + hash); await page.waitForTimeout(wait); };
 const shot = async (name, sel) => {
   const el = sel ? await page.$(sel) : null;
-  await (el || page).screenshot({ path: join(out, name + '.png') });
+  await (el || page).screenshot({ path: join(out, name + '.png'), timeout: 90000 });
 };
 
 // Records frames of an element and makes a GIF with ffmpeg.
@@ -35,7 +36,7 @@ async function gif(name, sel, seconds, during) {
   const stop = Date.now() + seconds * 1000;
   const act = during ? during() : Promise.resolve();
   while (Date.now() < stop) {
-    await target.screenshot({ path: join(dir, String(i++).padStart(4, '0') + '.png') });
+    await target.screenshot({ path: join(dir, String(i++).padStart(4, '0') + '.png'), timeout: 90000 });
     await page.waitForTimeout(60);
   }
   await act;

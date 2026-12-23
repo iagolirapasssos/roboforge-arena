@@ -29,8 +29,10 @@ jobs:
       - name: Unit tests (languages, physics, rules)
         run: npm test
       - run: npm run build
-      - name: Install Chromium
-        run: npx playwright install --with-deps chromium
+      - name: Install Chromium and ffmpeg
+        run: |
+          npx playwright install --with-deps chromium
+          sudo apt-get install -y -qq ffmpeg > /dev/null
       - name: Browser test and documentation GIFs
         run: |
           npx vite preview --port 4173 --strictPort &
