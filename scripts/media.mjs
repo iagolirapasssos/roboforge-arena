@@ -83,7 +83,15 @@ await step('builder', async () => {
   await gif('claw', '.view.builder', 4);
   const parts = await page.evaluate(() => window.__rfa.project.design.parts.length);
   if (parts < 10) throw new Error('claw not added');
-  await page.evaluate(() => window.__rfa.project.undo.undo());
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press('Control+z');
+  await page.waitForTimeout(300);
+  const afterUndo = await page.evaluate(() => window.__rfa.project.design.parts.length);
+  if (afterUndo >= parts) throw new Error('Ctrl+Z did not undo (' + parts + ' -> ' + afterUndo + ')');
+  await page.keyboard.press('Control+y');
+  await page.waitForTimeout(300);
+  if (await page.evaluate(() => window.__rfa.project.design.parts.length) !== parts) throw new Error('Ctrl+Y did not redo');
+  await page.keyboard.press('Control+z');
 });
 
 async function runIn(comp, lang, exampleId, seconds, gifName, preset) {
@@ -137,6 +145,57 @@ await step('account-and-team', async () => {
   await page.click('.modal .btn.primary');
   await page.waitForSelector('.card.team', { timeout: 40000 });
   await shot('team');
+});
+
+await step('builder-align', async () => {
+  await go('#/build', 3000);
+  const r = await page.evaluate(() => {
+    const v = window.__rfa.views.build;
+    const parts = window.__rfa.project.design.parts;
+    const a = parts.find(p => p.type === 'wheel'), b = parts.find(p => p.type !== 'wheel' && p.id !== a.id && !p.parent);
+    v.select(a.id); v.toggleMulti(b.id);
+    return { a: a.id, b: b.id, handles: v.handles.children.length };
+  });
+  if (r.handles !== 10) throw new Error('align handles: ' + r.handles);
+  await page.waitForTimeout(500);
+  await shot('align', '.view.builder');
+  const ok = await page.evaluate(({ a, b }) => {
+    const v = window.__rfa.views.build;
+    const before = JSON.stringify(window.__rfa.project.getPart(a).pos);
+    v.align('y_min');
+    // the first part never moves
+    return JSON.stringify(window.__rfa.project.getPart(a).pos) === before && !!window.__rfa.project.getPart(b);
+  }, r);
+  if (!ok) throw new Error('align failed');
+});
+
+await step('remote-page', async () => { await go('#/remote/123456', 2500); await shot('remote'); });
+
+await step('broadcast-camera', async () => {
+  await go('#/program', 3500);
+  const key = 'CI' + Date.now().toString(36).toUpperCase();
+  await page.evaluate(async (key) => {
+    const { LiveHost, streamPeerId } = await window.__rfa.mods.live();
+    const v = window.__rfa.views.program;
+    v.compSel.value = 'sumo_mini'; v.compSel.dispatchEvent(new Event('change'));
+    const host = new LiveHost({ id: await streamPeerId(key), title: 'CI' });
+    await host.open();
+    window.__host = host;
+    v.runner.listeners = { onSetup: (s) => host.setup(s), onFrame: (tf, st) => host.frame(tf, st) };
+  }, key);
+  const cam = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  cam.on('pageerror', (e) => errors.push('cam pageerror: ' + e.message));
+  await cam.goto(base + '#/cam/' + key + '/wide');
+  await page.evaluate(() => window.__rfa.views.program.run());
+  await cam.waitForSelector('.cam-wait', { state: 'hidden', timeout: 30000 });
+  await cam.waitForTimeout(4000);
+  await cam.screenshot({ path: join(out, 'camera-wide.png') });
+  await cam.goto(base + '#/cam/' + key + '/robot1?n=2');
+  await cam.waitForSelector('.cam-wait', { state: 'hidden', timeout: 30000 });
+  await cam.waitForTimeout(3000);
+  await cam.screenshot({ path: join(out, 'camera-robot1.png') });
+  await cam.close();
+  await page.evaluate(() => { window.__rfa.views.program.stopRun(); window.__host?.close(); });
 });
 
 await step('mobile', async () => {

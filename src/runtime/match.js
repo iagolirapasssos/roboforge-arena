@@ -75,6 +75,13 @@ function mergeCmd(a, b) {
 }
 
 export class Match {
+  // The phone remote (Program & test only) drives the first robot.
+  _snap(i) {
+    const snap = this.sim.snapshot(i);
+    if (snap && i === 0 && this.opts.remote) snap.remote = this.opts.remote();
+    return snap;
+  }
+
   constructor(opts) {
     this.opts = opts;
     this.events = opts.events || {};
@@ -102,7 +109,7 @@ export class Match {
       }
       const h = new ProgramHandle(i, this.transport, this.events);
       this.handles[i] = h;
-      starts.push(h.start({ js: compiled.js, info: this.sim.robotInfo(i), snap: this.sim.snapshot(i), n, lang: prog.lang, seed: (this.opts.seed || 7) + i * 101 }));
+      starts.push(h.start({ js: compiled.js, info: this.sim.robotInfo(i), snap: this._snap(i), n, lang: prog.lang, seed: (this.opts.seed || 7) + i * 101 }));
     });
     await Promise.all(starts);
     this.running = true;
@@ -136,7 +143,7 @@ export class Match {
     this.handles.forEach((h, i) => {
       if (!h || h.failed) return;
       const t0 = Date.now();
-      waits.push(h.tick(n, sim.snapshot(i), this.timeoutMs).then((ok) => {
+      waits.push(h.tick(n, this._snap(i), this.timeoutMs).then((ok) => {
         if (ok) { h.stalledMs = 0; return; }
         h.stalledMs += Date.now() - t0;
         if (h.stalledMs > 3000 && !h.failed) {

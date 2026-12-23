@@ -9,7 +9,7 @@ import * as Es from 'blockly/msg/es';
 import { t, getLang } from '../i18n.js';
 
 const COLORS = ['preto', 'branco', 'cinza', 'vermelho', 'laranja', 'amarelo', 'verde', 'azul', 'roxo'];
-const MOVE = '#4c6ef5', SENSE = '#12b886', ARM = '#f08c00', CTRL = '#ae3ec9';
+const MOVE = '#4c6ef5', SENSE = '#12b886', ARM = '#f08c00', CTRL = '#ae3ec9', REMOTE = '#e8590c';
 
 let defined = false;
 function defineBlocks() {
@@ -65,6 +65,11 @@ function defineBlocks() {
   def('rf_gyro', function () { this.appendDummyInput().appendField(t('blk_gyro')); this.setOutput(true, 'Number'); this.setColour(SENSE); });
   def('rf_encoder', function () { this.appendDummyInput().appendField(t('blk_encoder')).appendField(new Blockly.FieldTextInput('M1'), 'PORT'); this.setOutput(true, 'Number'); this.setColour(SENSE); });
   def('rf_reset_encoders', function () { this.appendDummyInput().appendField(t('blk_reset_encoders')); stmt(this, SENSE); });
+  def('rf_remote_connected', function () { this.appendDummyInput().appendField(t('blk_remote_connected')); this.setOutput(true, 'Boolean'); this.setColour(REMOTE); });
+  def('rf_remote_x', function () { this.appendDummyInput().appendField(t('blk_remote_x')); this.setOutput(true, 'Number'); this.setColour(REMOTE); });
+  def('rf_remote_y', function () { this.appendDummyInput().appendField(t('blk_remote_y')); this.setOutput(true, 'Number'); this.setColour(REMOTE); });
+  def('rf_remote_button', function () { this.appendDummyInput().appendField(t('blk_remote_button')).appendField(new Blockly.FieldDropdown([['A', 'A'], ['B', 'B'], ['C', 'C'], ['D', 'D']]), 'BTN'); this.setOutput(true, 'Boolean'); this.setColour(REMOTE); });
+  def('rf_remote_value', function () { this.appendDummyInput().appendField(t('blk_remote_value')).appendField(new Blockly.FieldDropdown([[t('rv_speed'), 'speed'], [t('rv_tiltX'), 'tiltX'], [t('rv_tiltY'), 'tiltY'], [t('rv_shake'), 'shake']]), 'NAME'); this.setOutput(true, 'Number'); this.setColour(REMOTE); });
   def('rf_time', function () { this.appendDummyInput().appendField(t('blk_time')); this.setOutput(true, 'Number'); this.setColour(CTRL); });
   def('rf_wait', function () { this.appendValueInput('MS').setCheck('Number').appendField(t('blk_wait')); this.appendDummyInput().appendField('ms'); stmt(this, CTRL); });
   def('rf_print', function () { this.appendValueInput('TEXT').appendField(t('blk_print')); stmt(this, CTRL); });
@@ -100,6 +105,11 @@ function defineBlocks() {
     F.rf_gyro = () => ['giroscopio()', O.FUNCTION_CALL];
     F.rf_encoder = (b) => [`encoder(${JSON.stringify(b.getFieldValue('PORT'))})`, O.FUNCTION_CALL];
     F.rf_reset_encoders = () => s('zerarEncoders()');
+    F.rf_remote_connected = () => ['remotoConectado()', O.FUNCTION_CALL];
+    F.rf_remote_x = () => ['remotoX()', O.FUNCTION_CALL];
+    F.rf_remote_y = () => ['remotoY()', O.FUNCTION_CALL];
+    F.rf_remote_button = (b) => [`botaoRemoto(${JSON.stringify(b.getFieldValue('BTN'))})`, O.FUNCTION_CALL];
+    F.rf_remote_value = (b) => [`valorRemoto(${JSON.stringify(b.getFieldValue('NAME'))})`, O.FUNCTION_CALL];
     F.rf_time = () => ['tempo()', O.FUNCTION_CALL];
     F.rf_wait = (b) => s(`esperar(${v(b, 'MS', '500')})`);
     F.rf_print = (b) => s(`${isPy ? 'print' : 'escrever'}(${v(b, 'TEXT', '""')})`);
@@ -129,6 +139,9 @@ function toolbox() {
         blk('rf_distance'), blk('rf_color_is'), blk('rf_color'), blk('rf_light'), blk('rf_touch'), blk('rf_gyro'), blk('rf_encoder'), blk('rf_reset_encoders')
       ] },
       { kind: 'category', name: t('cat_arm'), colour: ARM, contents: [blk('rf_servo', { ANGLE: n(45) })] },
+      { kind: 'category', name: t('cat_remote'), colour: REMOTE, contents: [
+        blk('rf_remote_connected'), blk('rf_remote_x'), blk('rf_remote_y'), blk('rf_remote_button'), blk('rf_remote_value')
+      ] },
       { kind: 'category', name: t('cat_control'), colour: CTRL, contents: [
         blk('rf_forever'), blk('rf_wait', { MS: n(500) }), blk('rf_time'), blk('rf_print', { TEXT: { shadow: { type: 'text', fields: { TEXT: 'Olá' } } } }),
         blk('rf_beep'), blk('rf_led'), blk('rf_report_victim')

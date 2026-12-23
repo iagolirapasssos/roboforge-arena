@@ -12,6 +12,7 @@ const app = {
   current: null
 };
 window.__rfa = app;
+app.mods = { live: () => import('./net/live.js') };  // used by the browser tests
 app.presets = PRESETS;
 
 // ---------- shell ----------
@@ -19,7 +20,7 @@ const header = el('header', { class: 'top' });
 const main = el('main', { id: 'main' });
 document.getElementById('app').append(header, main);
 const viewRoots = {};
-for (const k of ['home', 'build', 'program', 'tournaments', 'team', 'watch', 'docs']) {
+for (const k of ['home', 'build', 'program', 'tournaments', 'team', 'watch', 'cam', 'remote', 'docs']) {
   viewRoots[k] = el('div', { class: 'view-root', hidden: true });
   main.append(viewRoots[k]);
 }
@@ -175,6 +176,8 @@ async function ensureView(name) {
   if (name === 'tournaments') { const { TournamentsView } = await import('./views/tournaments.js'); app.views.tournaments = new TournamentsView(root, app); }
   if (name === 'team') { const { TeamView } = await import('./views/team.js'); app.views.team = new TeamView(root, app); }
   if (name === 'watch') { const { WatchView } = await import('./views/watch.js'); app.views.watch = new WatchView(root); }
+  if (name === 'remote') { const { RemoteView } = await import('./views/remote.js'); app.views.remote = new RemoteView(root); }
+  if (name === 'cam') { const { CamView } = await import('./views/cam.js'); app.views.cam = new CamView(root); }
   if (name === 'home') { const { HomeView } = await import('./views/home.js'); app.views.home = new HomeView(root, app); }
   if (name === 'docs') { const { DocsView } = await import('./views/docs.js'); app.views.docs = new DocsView(root, app); }
   return app.views[name];
@@ -187,7 +190,7 @@ async function route() {
   if (name === 'tournament') name = 'tournaments';
   if (!viewRoots[name]) name = 'home';
   for (const [k, r] of Object.entries(viewRoots)) {
-    if (k !== name && !r.hidden) { r.hidden = true; app.views[k]?.hide?.(); if (k === 'watch') app.views.watch?.close(); if (k === 'tournaments' || k === 'team') app.views[k]?.unsub?.(); }
+    if (k !== name && !r.hidden) { r.hidden = true; app.views[k]?.hide?.(); if (k === 'watch' || k === 'cam' || k === 'remote') app.views[k]?.close(); if (k === 'tournaments' || k === 'team') app.views[k]?.unsub?.(); }
   }
   viewRoots[name].hidden = false;
   document.body.dataset.view = name;
@@ -196,6 +199,8 @@ async function route() {
   if (name === 'tournaments') v.render(parts[0] === 'tournament' ? decodeURIComponent(arg) : null);
   else if (name === 'team') v.render();
   else if (name === 'watch') v.open(decodeURIComponent(arg));
+  else if (name === 'cam') v.open(arg);
+  else if (name === 'remote') v.open(arg);
   else if (name === 'docs') v.render(arg);
   v.show?.();
   app.current = name;

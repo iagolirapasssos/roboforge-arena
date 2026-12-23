@@ -28,7 +28,8 @@ export class Project {
     this.parts = doc.getMap('parts');
     this.blocks = doc.getMap('blocks');
     this.codes = Object.fromEntries(CODE_LANGS.map(l => [l, doc.getText('code:' + l)]));
-    this.undo = new Y.UndoManager([this.parts, this.meta], { captureTimeout: 400 });
+    // edits are made with origin 'local'; remote team edits are not undone here
+    this.undo = new Y.UndoManager([this.parts, this.meta], { captureTimeout: 400, trackedOrigins: new Set([null, 'local']) });
     this.listeners = new Set();
     this.local = true;
     this._seq = 0;

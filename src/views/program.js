@@ -159,7 +159,7 @@ export class ProgramView {
 
   showApi() {
     const ui = getLang();
-    const groups = ['move', 'sense', 'arm', 'control'];
+    const groups = ['move', 'sense', 'arm', 'remote', 'control'];
     const body = el('div', { class: 'api-list' }, ...groups.map(g => el('div', {},
       el('h4', {}, t('api_' + g)),
       ...API.filter(a => a.group === g).map(a => el('div', { class: 'api-row' },
@@ -206,8 +206,52 @@ export class ProgramView {
       const c = getCompetition(this.compId);
       modal(c.name[getLang()] || c.name.en, el('div', {}, el('p', {}, c.info[getLang()] || c.info.en), el('p', { class: 'muted' }, t('rules_editable_note'))), [{ label: t('close'), value: null, cls: 'primary' }]);
     } }, ic('info'));
-    this.controls.replaceChildren(ic('emoji_events'), this.compSel, info, this.oppWrap, el('span', { class: 'grow' }), this.runBtn, this.pauseBtn, this.stopBtn, speed, cam, rays, recBtn);
+    this.remoteBtn = el('button', { class: 'icon-btn' + (this.app.remote ? ' on' : ''), title: t('remote_title'), onclick: () => this.remotePanel() }, ic('stadia_controller'));
+    this.controls.replaceChildren(ic('emoji_events'), this.compSel, info, this.oppWrap, el('span', { class: 'grow' }), this.runBtn, this.pauseBtn, this.stopBtn, speed, cam, rays, recBtn, this.remoteBtn);
     this._opponentUi();
+  }
+
+  // Phone remote control / remote sensor.
+  async remotePanel() {
+    const app = this.app;
+    const { RemoteHost, remoteLink } = await import('../net/remote.js');
+    const live = el('div', { class: 'rm-live' });
+    const codeEl = el('div', { class: 'big-code mono' }, '…');
+    const linkBox = el('div', { class: 'row-btns' });
+    const draw = () => {
+      const s = app.remote?.state;
+      this.remoteBtn?.classList.toggle('on', !!app.remote);
+      this.remoteBtn?.classList.toggle('live', !!s?.on);
+      if (!live.isConnected) return;
+      live.replaceChildren(s?.on
+        ? el('span', { class: 'good' }, ic('link'), `${t('rm_connected')} · X ${s.x} · Y ${s.y} · ` + ['A', 'B', 'C', 'D'].filter(k => s.b[k]).join(' '))
+        : el('span', { class: 'muted' }, ic('hourglass_top'), t('rm_waiting_phone')));
+    };
+    if (!app.remote) {
+      app.remote = new RemoteHost({ onChange: () => draw() });
+      try { await app.remote.open(); } catch { app.remote = null; toast(t('live_failed'), 'error'); return; }
+    }
+    app.remote.onChange = () => draw();
+    const code = app.remote.code;
+    codeEl.textContent = code;
+    const link = remoteLink(code);
+    linkBox.replaceChildren(
+      el('button', { class: 'btn small', onclick: () => { navigator.clipboard?.writeText(link); toast(t('copied')); } }, ic('content_copy'), t('copy_link')),
+      el('a', { class: 'btn small', href: link, target: '_blank', rel: 'noopener' }, ic('open_in_new'), t('open')));
+    const body = el('div', { class: 'remote-panel' },
+      el('p', {}, t('remote_lead')),
+      codeEl, linkBox, live,
+      el('h4', {}, ic('smartphone'), t('remote_capforge_title')),
+      el('p', { class: 'muted small' }, t('remote_capforge')),
+      el('a', { class: 'btn small', href: 'https://iagolirapasssos.github.io/capforge-studio/', target: '_blank', rel: 'noopener' }, ic('open_in_new'), 'CapForge Studio'),
+      el('h4', {}, ic('code'), t('remote_api')),
+      el('pre', { class: 'mono small' }, 'remotoX(), remotoY()\nbotaoRemoto("A")\nvaloreRemoto("velocidade")'.replace('valore', 'valor')),
+      el('p', { class: 'muted small' }, t('remote_only_test')));
+    draw();
+    const keep = await modal(t('remote_title'), body, [
+      { label: t('remote_stop'), icon: 'link_off', value: 'stop' },
+      { label: t('close'), value: null, cls: 'primary' }]);
+    if (keep === 'stop') { app.remote.close(); app.remote = null; draw(); }
   }
 
   _opponentUi() { this.oppWrap.hidden = getCompetition(this.compId).robots < 2; }
@@ -235,7 +279,7 @@ export class ProgramView {
     this.console.replaceChildren();
     this.paused = false;
     try {
-      await this.runner.start(getCompetition(this.compId), this.robots());
+      await this.runner.start(getCompetition(this.compId), this.robots(), { remote: () => this.app.remote?.state || null });
       this.log(0, t('started'), 'muted');
     } catch (e) {
       console.error(e);

@@ -43,17 +43,20 @@ export function buildPartMesh(p) {
     case 'sphere': g.add(new THREE.Mesh(new THREE.SphereGeometry(p.size[0] / 2, 24, 16), mat(p.color))); break;
     case 'wheel': {
       if (typeof document !== 'undefined' && !tireTex) tireTex = wheelTexture();
+      // everything that turns with the wheel sits in one group, so tyre, hub and spokes spin together
+      const spin = new THREE.Group();
+      g.add(spin);
       const tire = new THREE.Mesh(new THREE.CylinderGeometry(p.radius, p.radius, p.width, 36),
         tireTex ? new THREE.MeshStandardMaterial({ map: tireTex, roughness: 0.9 }) : mat('#1b1e23'));
       tire.rotation.z = Math.PI / 2;
-      g.add(tire);
+      spin.add(tire);
       const hub = new THREE.Mesh(new THREE.CylinderGeometry(p.radius * 0.55, p.radius * 0.55, p.width * 1.04, 20), mat(p.color === '#222831' ? '#e8a33d' : p.color, { metalness: 0.4 }));
       hub.rotation.z = Math.PI / 2;
-      g.add(hub);
+      spin.add(hub);
       for (let k = 0; k < 3; k++) {
         const s = box(p.width * 1.08, p.radius * 0.9, p.radius * 0.12, '#f5f5f5');
         s.rotation.x = k * Math.PI / 3;
-        g.add(s);
+        spin.add(s);
       }
       break;
     }

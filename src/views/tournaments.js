@@ -5,7 +5,7 @@ import { COMPETITIONS, getCompetition, checkLimits } from '../core/competitions.
 import { robotStats, normalizeDesign } from '../core/robot.js';
 import { ArenaRunner, fmtTime } from './arenarun.js';
 import { robotProgram } from './program.js';
-import { LiveHost, liveLink } from '../net/live.js';
+import { broadcastPanel, startBroadcast, stopBroadcast, current as currentBroadcast, runnerListeners } from './broadcast.js';
 import { t, getLang } from '../i18n.js';
 import { el, ic, toast, modal, confirmDialog } from '../ui/dom.js';
 
@@ -134,12 +134,18 @@ export class TournamentsView {
         tour.description ? el('p', { class: 'lead' }, tour.description) : '',
         rulesBox(comp),
         isOwner ? this.ownerPanel(tour, entries, matches, comp) : this.studentPanel(tour, entries, comp),
+        isOwner ? this._bcPanel(tour, comp) : '',
         this.resultsPanel(tour, entries, matches, comp)
       );
     };
     this.subs.push(cloud.watchTournament(id, (x) => { tour = x; draw(); }, (e) => box.replaceChildren(cloudError(e))));
     this.subs.push(cloud.watchEntries(id, (x) => { entries = x; draw(); }, () => {}));
     this.subs.push(cloud.watchMatches(id, (x) => { matches = x; draw(); }, () => {}));
+  }
+
+  _bcPanel(tour, comp) {
+    if (this._bc?.tid !== tour.id) this._bc = { tid: tour.id, el: broadcastPanel(this.app, tour, comp) };
+    return this._bc.el;
   }
 
   _comp(tour) {
@@ -288,22 +294,23 @@ export class TournamentsView {
   openArena(tour, comp, robots, { title, rounds = 1, onResult } = {}) {
     const stage = el('div', { class: 'stage' });
     const wins = robots.map(() => 0);
-    let round = 1, last = null, live = null;
+    let round = 1, last = null;
     const winsEl = el('span', { class: 'chip' });
     const updWins = () => { winsEl.textContent = robots.length > 1 ? `${t('round')} ${round}/${rounds} · ${wins.join(' × ')}` : ''; };
     const viewers = el('span', { class: 'chip', hidden: true });
-    const liveBtn = el('button', { class: 'btn', onclick: async () => {
-      if (live) { live.close(); live = null; await cloud.updateTournament(tour.id, { live: null }); liveBtn.classList.remove('live'); viewers.hidden = true; return; }
-      live = new LiveHost({ title, onViewers: (n) => { viewers.hidden = false; viewers.textContent = `${n} ${t('viewers')}`; } });
-      try {
-        const pid = await live.open();
-        await cloud.updateTournament(tour.id, { live: { peerId: pid, title, at: Date.now() } });
-        if (runner.setup) live.setup(runner.setup, { tournament: tour.title });
-        liveBtn.classList.add('live');
-        navigator.clipboard?.writeText(liveLink(pid)).catch(() => {});
-        toast(t('live_started'), 'ok');
-      } catch { toast(t('live_failed'), 'error'); live = null; }
+    const bcl = runnerListeners(this.app, tour);
+    const liveState = () => {
+      const bc = currentBroadcast(this.app, tour.id);
+      liveBtn.classList.toggle('live', !!bc);
+      viewers.hidden = !bc;
+      if (bc) viewers.textContent = `${bc.viewers} ${t('viewers')}`;
+    };
+    const liveBtn = el('button', { class: 'btn', title: t('broadcast_title'), onclick: async () => {
+      if (currentBroadcast(this.app, tour.id)) await stopBroadcast(this.app);
+      else { await startBroadcast(this.app, tour); if (runner.setup) bcl.onSetup(runner.setup); }
+      liveState();
     } }, ic('sensors'), t('broadcast'));
+    const liveTimer = setInterval(liveState, 1000);
     const startBtn = el('button', { class: 'btn primary', onclick: () => go() }, ic('play_arrow'), t('start'));
     const saveBtn = el('button', { class: 'btn', hidden: !onResult, disabled: true, onclick: async () => {
       if (await onResult({ wins, status: last })) { toast(t('result_saved'), 'ok'); close(); }
@@ -313,7 +320,7 @@ export class TournamentsView {
     const overlay = el('div', { class: 'fullscreen' }, bar, stage);
     document.body.append(overlay);
     const runner = new ArenaRunner(stage, {
-      listeners: { onSetup: (s) => live?.setup(s, { tournament: tour.title }), onFrame: (tf, st) => live?.frame(tf, st) },
+      listeners: { onSetup: (s) => bcl.onSetup(s), onFrame: (tf, st) => bcl.onFrame(tf, st) },
       events: {
         onEnd: (st) => {
           last = st;
@@ -323,13 +330,14 @@ export class TournamentsView {
           const decided = robots.length < 2 || wins.some(w => w >= pointsToWin) || round >= rounds;
           if (decided) { saveBtn.disabled = false; startBtn.hidden = true; }
           else { round++; startBtn.replaceChildren(ic('skip_next'), t('next_round')); updWins(); }
-          live?.info({ wins: wins.slice(), round });
+          bcl.info({ wins: wins.slice(), round });
         }
       }
     });
     const go = () => { runner.start(comp, robots).catch(e => toast(String(e.message || e), 'error')); };
-    const close = async () => { runner.stop(); runner.vp.dispose(); overlay.remove(); if (live) { live.close(); await cloud.updateTournament(tour.id, { live: null }).catch(() => {}); } };
+    const close = () => { clearInterval(liveTimer); runner.stop(); runner.vp.dispose(); overlay.remove(); bcl.idle({ last: title }); };
     updWins();
+    liveState();
     runner.preview(comp, robots);
   }
 }

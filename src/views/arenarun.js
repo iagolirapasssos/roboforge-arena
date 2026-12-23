@@ -73,7 +73,7 @@ export class ArenaRunner {
     this.banner.hidden = true;
     const ev = this.events;
     const m = new Match({
-      comp, robots, lang: getLang(), seed: extra.seed,
+      comp, robots, lang: getLang(), seed: extra.seed, remote: extra.remote,
       events: {
         onLog: (i, text, tm) => ev.onLog?.(i, text, tm),
         onClear: (i) => ev.onClear?.(i),

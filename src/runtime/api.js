@@ -40,6 +40,16 @@ export const API = [
     doc: { pt: 'Direção do robô de 0 a 360 graus (cresce virando à direita).', en: 'Robot heading 0 to 360 degrees (grows turning right).', es: 'Dirección del robot de 0 a 360 grados.' } },
   { key: 'tilt', pt: 'inclinacao', en: 'tilt', es: 'inclinacion', args: [], group: 'sense', returns: 'number',
     doc: { pt: 'Inclinação para frente/trás em graus (rampas).', en: 'Pitch in degrees (ramps).', es: 'Inclinación en grados (rampas).' } },
+  { key: 'remoteConnected', pt: 'remotoConectado', en: 'remoteConnected', es: 'remotoConectado', args: [], group: 'remote', returns: 'bool',
+    doc: { pt: 'Verdadeiro quando um celular está conectado como controle remoto.', en: 'True while a phone is connected as a remote control.', es: 'Verdadero cuando un celular está conectado como control remoto.' } },
+  { key: 'remoteX', pt: 'remotoX', en: 'remoteX', es: 'remotoX', args: [], group: 'remote', returns: 'number',
+    doc: { pt: 'Joystick ou inclinação do celular para os lados, de -100 (esquerda) a 100 (direita).', en: 'Phone joystick or sideways tilt, -100 (left) to 100 (right).', es: 'Joystick o inclinación lateral del celular, de -100 a 100.' } },
+  { key: 'remoteY', pt: 'remotoY', en: 'remoteY', es: 'remotoY', args: [], group: 'remote', returns: 'number',
+    doc: { pt: 'Joystick ou inclinação do celular para frente/trás, de -100 (trás) a 100 (frente).', en: 'Phone joystick or forward tilt, -100 (back) to 100 (forward).', es: 'Joystick o inclinación adelante/atrás, de -100 a 100.' } },
+  { key: 'remoteButton', pt: 'botaoRemoto', en: 'remoteButton', es: 'botonRemoto', args: ['botao="A"'], group: 'remote', returns: 'bool',
+    doc: { pt: 'Verdadeiro enquanto o botão (A, B, C ou D) do celular está apertado.', en: 'True while the phone button (A, B, C or D) is held.', es: 'Verdadero mientras el botón (A, B, C o D) está presionado.' } },
+  { key: 'remoteValue', pt: 'valorRemoto', en: 'remoteValue', es: 'valorRemoto', args: ['nome'], group: 'remote', returns: 'number',
+    doc: { pt: 'Outro valor enviado pelo celular: "velocidade", "inclinacaoX", "inclinacaoY", "chacoalhar" ou um nome seu.', en: 'Another value sent by the phone: "speed", "tiltX", "tiltY", "shake" or a name of your own.', es: 'Otro valor del celular: "velocidad", "inclinacionX", "inclinacionY", "agitar" o un nombre propio.' } },
   { key: 'time', pt: 'tempo', en: 'time', es: 'tiempo', args: [], group: 'control', returns: 'number',
     doc: { pt: 'Segundos desde o início.', en: 'Seconds since the start.', es: 'Segundos desde el inicio.' } },
   { key: 'wait', pt: 'esperar', en: 'wait', es: 'esperar', args: ['ms'], group: 'control', blocking: true,
@@ -70,6 +80,8 @@ export function ledColor(v) {
   const en = COLOR_EN[s] || s;
   return COLOR_HEX[en] || null;
 }
+
+const REMOTE_ALIAS = { velocidade: 'speed', velocidad: 'speed', inclinacaox: 'tiltX', inclinacionx: 'tiltX', tiltx: 'tiltX', inclinacaoy: 'tiltY', inclinaciony: 'tiltY', tilty: 'tiltY', chacoalhar: 'shake', agitar: 'shake' };
 
 // Seeded random numbers so matches are repeatable.
 export function seeded(seed) {
@@ -120,6 +132,15 @@ export function createRobotApi(ctx) {
     resetEncoders: () => { const s = ctx.snap(); for (const k in s.enc) encBase[k] = s.enc[k]; odoBase = s.odo; },
     gyro: () => ctx.snap().gyro,
     tilt: () => ctx.snap().tilt,
+    remoteConnected: () => !!ctx.snap().remote?.on,
+    remoteX: () => num(ctx.snap().remote?.x, 0),
+    remoteY: () => num(ctx.snap().remote?.y, 0),
+    remoteButton: (b = 'A') => !!ctx.snap().remote?.b?.[String(b).trim().toUpperCase()],
+    remoteValue: (name) => {
+      const r = ctx.snap().remote || {};
+      const k = REMOTE_ALIAS[String(name).trim().toLowerCase()] || String(name);
+      return num(r.v?.[k], 0);
+    },
     time: () => ctx.snap().t,
     wait: (ms) => ctx.wait(num(ms, 0)),
     print: (...a) => ctx.print(a.map(x => typeof x === 'string' ? x : JSON.stringify(x)).join(' ')),

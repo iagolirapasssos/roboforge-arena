@@ -82,7 +82,14 @@ As medidas aparecem em **centímetros** e a massa em **gramas**.
 2. Clique na peça no 3D para selecionar. Arraste as **setas** para mover (tecla **W**) e os **anéis** para girar (tecla **E**).
 3. No painel da direita ajuste posição, rotação, tamanho, cor, massa e **porta**.
 4. **Duplicar** (Ctrl+D) e **Espelhar** criam cópias. Espelhar coloca a cópia do outro lado, ótimo para rodas e sensores laterais.
-5. **Desfazer** (Ctrl+Z) e **Refazer** (Ctrl+Shift+Z) funcionam para tudo.
+5. **Desfazer** (Ctrl+Z) e **Refazer** (Ctrl+Y ou Ctrl+Shift+Z) funcionam para tudo.
+
+## Alinhar peças
+
+1. Clique na peça que deve **ficar parada** (ela é a referência).
+2. Segure **Shift** ou **Ctrl** e clique nas outras peças (no 3D ou na lista). Elas ficam com contorno azul-claro.
+3. Na primeira peça aparecem **bolinhas coloridas**: vermelhas no eixo X (lados), verdes no Y (base e topo), azuis no Z (frente e trás) e uma branca no centro. As mais claras centralizam naquele eixo.
+4. Passe o mouse numa bolinha para ver o que ela faz e clique: as outras peças se alinham com a primeira, que não sai do lugar. Os mesmos comandos ficam em botões no painel da direita.
 
 ## Peças disponíveis
 
@@ -122,7 +129,14 @@ Sizes are shown in **centimetres** and mass in **grams**.
 2. Click the part in 3D to select it. Drag the **arrows** to move (key **W**) and the **rings** to rotate (key **E**).
 3. In the right panel set position, rotation, size, colour, mass and **port**.
 4. **Duplicate** (Ctrl+D) and **Mirror** make copies. Mirror puts the copy on the other side, great for wheels and side sensors.
-5. **Undo** (Ctrl+Z) and **Redo** (Ctrl+Shift+Z) work for everything.
+5. **Undo** (Ctrl+Z) and **Redo** (Ctrl+Y or Ctrl+Shift+Z) work for everything.
+
+## Aligning parts
+
+1. Click the part that must **stay still** (the reference).
+2. Hold **Shift** or **Ctrl** and click the other parts (in 3D or in the list). They get a light-blue outline.
+3. **Coloured balls** appear on the first part: red on X (sides), green on Y (bottom and top), blue on Z (front and back) and a white one in the centre. The lighter ones centre on that axis.
+4. Hover a ball to see what it does and click it: the other parts line up with the first one, which does not move. The same commands are buttons in the right panel.
 
 ## Available parts
 
@@ -805,6 +819,102 @@ Fields are **practice** fields inspired by the public rules of each event. Teach
 ## For students
 
 1. Open your team robot. 2. Open a tournament with **Registration open** and click **Register team**. 3. Wait for approval. 4. While registration is open, **Send new robot version** updates what you sent. 5. Watch live on match day.
+`),
+
+  P('broadcast', 'school', 'live_tv', { pt: 'Transmissão ao vivo (OBS e Kastel)', en: 'Live broadcast (OBS and Kastel)', es: 'Transmisión en vivo (OBS y Kastel)' }, `
+# Transmissão ao vivo com chave e várias câmeras
+
+Na página do torneio, o professor tem a seção **Transmissão ao vivo**. Ela funciona como a chave de transmissão do YouTube: a **chave** é a mesma durante todo o torneio, então os links das câmeras continuam valendo de uma partida para a outra.
+
+1. Clique em **Iniciar transmissão**. Deixe essa página aberta: é o seu computador que roda as partidas.
+2. Copie os links das **câmeras**. Cada link mostra um ângulo da arena, sem botões nem menus:
+   - **Programa**: troca de ângulo sozinho, como um diretor de TV.
+   - **Geral**, **Vista de cima**, **Lateral** e **Órbita**.
+   - **Câmera do robô 1** e **do robô 2**: seguem cada robô por trás.
+   - **Placar**: fundo transparente, para pôr por cima de outra cena.
+3. Abra cada partida com **Jogar**. As câmeras mostram a partida na hora; entre uma partida e outra mostram "próxima partida em instantes".
+4. Os alunos assistem pelo botão **Assistir ao vivo** da página do torneio.
+
+## No OBS Studio
+
+1. **Fontes > + > Navegador**.
+2. Cole o link da câmera em **URL**, largura **1920**, altura **1080**.
+3. Crie uma cena para cada ângulo e troque durante a partida. Coloque o **Placar** por cima das outras fontes.
+4. Transmita do OBS para o YouTube, Twitch etc. como sempre.
+
+## No Kastel
+
+1. Abra cada link de câmera numa aba do navegador (Chrome ou Edge).
+2. No Kastel, adicione um **compartilhamento de tela** e escolha a aba daquele ângulo. Repita para cada ângulo.
+3. Monte as cenas e transmita para o YouTube pelo Kastel.
+
+> Não passe a chave nem os links das câmeras aos alunos. Se vazar, clique em **Nova chave**: os links antigos param de funcionar.
+`, `
+# Live broadcast with a stream key and several cameras
+
+On the tournament page the teacher has a **Live broadcast** section. It works like a YouTube stream key: the **key** stays the same for the whole tournament, so camera links keep working from one match to the next.
+
+1. Click **Start broadcast** and keep the page open: your computer runs the matches.
+2. Copy the **camera** links. Each one shows one angle of the arena with no buttons or menus: **Program** (switches angles by itself), **Wide**, **Top view**, **Side**, **Orbit**, **Robot 1/2 camera** and the transparent **Scoreboard overlay**.
+3. Play each match with **Play**. Between matches the cameras show "next match soon".
+4. Students watch with **Watch live** on the tournament page.
+
+**OBS Studio:** Sources > + > Browser, paste the link, width 1920, height 1080. One scene per angle; put the scoreboard on top.
+
+**Kastel:** open each camera link in its own tab, then in Kastel add a screen share and pick that tab. Repeat for each angle.
+
+> Do not share the key or camera links with students. If it leaks, click **New key**: old links stop working.
+`),
+
+  P('remote-control', 'code', 'stadia_controller', { pt: 'Celular como controle e sensor', en: 'Phone as remote and sensor', es: 'Celular como control y sensor' }, `
+# Celular como controle remoto e sensor
+
+Em **Programar e testar**, clique no botão do controle (ícone de joystick) na barra da arena. Aparece um **código de 6 números** e um link.
+
+- **No navegador do celular**: abra o link (ou entre em RoboForge > \`#/remote\` e digite o código). Use o joystick, os botões **A B C D**, a barra de velocidade e, se quiser, **Usar inclinação**.
+- **Num app feito no CapForge Studio**: abra **Arquivo > Exemplos > RoboForge Remote**, instale no celular e digite o código. O app lê o acelerômetro e a orientação do celular e manda para o robô. Tudo o que o app escrever no **WebViewer** (em JSON) chega ao programa: \`{"x": 20, "y": 80, "A": true, "luz": 35}\` vira \`remotoX()\`, \`remotoY()\`, \`botaoRemoto("A")\` e \`valorRemoto("luz")\`.
+
+## No programa
+
+\`\`\`javascript
+while (true) {
+  if (remotoConectado()) {
+    const v = remotoY(), g = remotoX();
+    motores(v + g / 2, v - g / 2);
+    if (botaoRemoto("A")) servo("S1", 90); else servo("S1", 0);
+  } else {
+    parar();
+  }
+  esperar(20);
+}
+\`\`\`
+
+| Comando | O que devolve |
+|---|---|
+| \`remotoConectado()\` | verdadeiro com o celular conectado |
+| \`remotoX()\` / \`remotoY()\` | joystick ou inclinação, de -100 a 100 |
+| \`botaoRemoto("A")\` | verdadeiro enquanto o botão está apertado |
+| \`valorRemoto("velocidade")\` | velocidade, inclinacaoX, inclinacaoY, chacoalhar ou um nome seu |
+
+> O celular controla o primeiro robô só em **Programar e testar**. Nas partidas de torneio ele é ignorado, para a disputa ser justa.
+`, `
+# Phone as remote control and sensor
+
+In **Program & test**, click the controller button on the arena bar. A **6-digit code** and a link appear.
+
+- **Phone browser**: open the link and use the joystick, buttons **A B C D**, the speed bar and optionally **Use tilt**.
+- **App made with CapForge Studio**: open **File > Examples > RoboForge Remote**, install it and type the code. The app reads the phone's accelerometer and orientation. Anything the app writes to the **WebViewer** as JSON reaches your program: \`{"x": 20, "y": 80, "A": true, "light": 35}\` becomes \`remoteX()\`, \`remoteY()\`, \`remoteButton("A")\` and \`remoteValue("light")\`.
+
+\`\`\`javascript
+while (true) {
+  if (remoteConnected()) {
+    motors(remoteY() + remoteX() / 2, remoteY() - remoteX() / 2);
+  } else stop();
+  wait(20);
+}
+\`\`\`
+
+> The phone drives the first robot in **Program & test** only. Tournament matches ignore it.
 `),
 
   P('faq', 'school', 'help', { pt: 'Perguntas frequentes', en: 'FAQ', es: 'Preguntas frecuentes' }, `

@@ -20,7 +20,8 @@ export class BuilderView {
   constructor(root, app) {
     this.app = app;
     this.root = root;
-    this.selected = null;
+    this.selected = null;   // first selected part: stays fixed when aligning
+    this.multi = [];        // other selected parts (Shift/Ctrl + click)
     this.meshes = new Map();
     root.innerHTML = '';
     root.className = 'view builder';
@@ -72,6 +73,11 @@ export class BuilderView {
     this.boxHelper = new THREE.BoxHelper(undefined, '#ffd166');
     this.boxHelper.visible = false;
     vp.scene.add(this.boxHelper);
+    this.multiBoxes = new THREE.Group();
+    vp.scene.add(this.multiBoxes);
+    this.handles = new THREE.Group();
+    vp.scene.add(this.handles);
+    vp.onFrame.push(() => this._updateHandles());
     const tc = this.tc = new TransformControls(vp.camera, vp.renderer.domElement);
     tc.setSize(0.7);
     tc.setTranslationSnap(0.005);
@@ -82,15 +88,30 @@ export class BuilderView {
     const ray = new THREE.Raycaster(), mouse = new THREE.Vector2();
     let down = null;
     vp.renderer.domElement.addEventListener('pointerdown', (e) => { down = [e.clientX, e.clientY]; });
+    this.hint = el('div', { class: 'align-hint', hidden: true });
+    this.center.append(this.hint);
+    vp.renderer.domElement.addEventListener('pointermove', (e) => {
+      if (!this.handles.visible || !this.handles.children.length) { this.hint.hidden = true; return; }
+      const r = vp.renderer.domElement.getBoundingClientRect();
+      mouse.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+      ray.setFromCamera(mouse, vp.camera);
+      const h = ray.intersectObjects(this.handles.children, false)[0];
+      this.handles.children.forEach(o => { o.userData.hover = o === h?.object; });
+      if (h) { this.hint.hidden = false; this.hint.textContent = t('align_' + h.object.userData.align); this.hint.style.left = (e.clientX - r.left + 14) + 'px'; this.hint.style.top = (e.clientY - r.top + 10) + 'px'; vp.renderer.domElement.style.cursor = 'pointer'; }
+      else { this.hint.hidden = true; vp.renderer.domElement.style.cursor = ''; }
+    });
     vp.renderer.domElement.addEventListener('pointerup', (e) => {
       if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4 || tc.dragging) return;
       const r = vp.renderer.domElement.getBoundingClientRect();
       mouse.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
       ray.setFromCamera(mouse, vp.camera);
+      const hh = this.handles.visible ? ray.intersectObjects(this.handles.children, false) : [];
+      if (hh.length) { this.align(hh[0].object.userData.align); return; }
       const hits = ray.intersectObjects(this.robot.children, true);
       let id = null;
       for (const h of hits) { let o = h.object; while (o && !o.userData.partId) o = o.parent; if (o) { id = o.userData.partId; break; } }
-      this.select(id);
+      if ((e.shiftKey || e.ctrlKey || e.metaKey) && id) this.toggleMulti(id);
+      else this.select(id);
     });
     // toolbar
     this.spinning = false;
@@ -103,8 +124,8 @@ export class BuilderView {
       this._tool('flip', t('mirror'), () => this.mirror()),
       this._tool('delete', t('delete'), () => this.removeSelected()),
       el('span', { class: 'sep' }),
-      this._tool('undo', t('undo'), () => this.project.undo.undo()),
-      this._tool('redo', t('redo'), () => this.project.undo.redo()),
+      this._tool('undo', t('undo') + ' (Ctrl+Z)', () => this.undoStep()),
+      this._tool('redo', t('redo') + ' (Ctrl+Y)', () => this.redoStep()),
       el('span', { class: 'sep' }),
       this._tool('autorenew', t('test_wheels'), (b) => { this.spinning = !this.spinning; b.classList.toggle('on', this.spinning); }),
       this._tool('center_focus_strong', t('reset_view'), () => { vp.camera.position.set(0.32, 0.26, 0.38); vp.controls.target.set(0, 0.04, 0); })
@@ -127,11 +148,16 @@ export class BuilderView {
     });
     window.addEventListener('keydown', this._keys = (e) => {
       if (!this.root.isConnected || this.root.hidden || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) return;
+      const k = e.key.toLowerCase();
+      if (e.ctrlKey || e.metaKey) {
+        if (k === 'z' && !e.shiftKey) { e.preventDefault(); this.undoStep(); }
+        else if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); this.redoStep(); }
+        else if (k === 'd') { e.preventDefault(); this.duplicate(); }
+        return;
+      }
       if (e.key === 'Delete' || e.key === 'Backspace') this.removeSelected();
-      else if (e.key === 'g' || e.key === 'w') tc.setMode('translate');
-      else if (e.key === 'r' || e.key === 'e') tc.setMode('rotate');
-      else if ((e.ctrlKey || e.metaKey) && e.key === 'z') { e.preventDefault(); e.shiftKey ? this.project.undo.redo() : this.project.undo.undo(); }
-      else if ((e.ctrlKey || e.metaKey) && e.key === 'd') { e.preventDefault(); this.duplicate(); }
+      else if (k === 'g' || k === 'w') tc.setMode('translate');
+      else if (k === 'r' || k === 'e') tc.setMode('rotate');
     });
   }
 
@@ -162,6 +188,8 @@ export class BuilderView {
     }
     for (const [id, m] of this.meshes) if (!seen.has(id)) { this.robot.remove(m); this.meshes.delete(id); }
     if (this.selected && !seen.has(this.selected)) this.select(null);
+    if (this.multi.some(id => !seen.has(id))) this.multi = this.multi.filter(id => seen.has(id));
+    if (this.multi.length) this._drawMulti();
     this._renderTree(design);
     this._renderStats(design);
     if (!this._editing && !this.right.contains(document.activeElement)) this._renderProps();
@@ -175,7 +203,7 @@ export class BuilderView {
     const rows = [];
     const walk = (parent, depth) => {
       for (const p of kids.get(parent) || []) {
-        const row = el('div', { class: 'tree-row' + (p.id === this.selected ? ' sel' : ''), style: `padding-left:${8 + depth * 14}px`, onclick: () => this.select(p.id) },
+        const row = el('div', { class: 'tree-row' + (p.id === this.selected ? ' sel' : this.multi.includes(p.id) ? ' sel2' : ''), style: `padding-left:${8 + depth * 14}px`, onclick: (e) => ((e.shiftKey || e.ctrlKey || e.metaKey) && this.selected ? this.toggleMulti(p.id) : this.select(p.id)) },
           ic(icon[p.type] || 'widgets'), el('span', { class: 'name' }, p.name || t('part_' + p.type)),
           p.port && ['wheel', 'distance', 'color', 'touch', 'servo', 'led'].includes(p.type) ? el('span', { class: 'port' }, p.port) : '');
         rows.push(row);
@@ -209,10 +237,105 @@ export class BuilderView {
   // ---------- selection & properties ----------
   select(id) {
     this.selected = id;
+    this.multi = [];
+    this._drawMulti();
     const m = id && this.meshes.get(id);
     if (m) { this.tc.attach(m); this.boxHelper.visible = true; } else { this.tc.detach(); this.boxHelper.visible = false; }
     this._renderTree(this.project.design);
     this._renderProps();
+  }
+
+  // ---------- multi-selection and alignment ----------
+  toggleMulti(id) {
+    if (!this.selected) return this.select(id);
+    if (id === this.selected) return;
+    this.multi = this.multi.includes(id) ? this.multi.filter(x => x !== id) : [...this.multi, id];
+    this._drawMulti();
+    this._renderTree(this.project.design);
+    this._renderProps();
+  }
+
+  _drawMulti() {
+    if (!this.multiBoxes) return;
+    this.multiBoxes.clear();
+    for (const id of this.multi) {
+      const m = this.meshes.get(id);
+      if (m) this.multiBoxes.add(new THREE.BoxHelper(m, '#4dd4ff'));
+    }
+    this._buildHandles();
+  }
+
+  // Coloured balls on the sides and centre of the first selected part (X red, Y green,
+  // Z blue, centre white). Clicking one aligns the other selected parts to it.
+  _buildHandles() {
+    this.handles.clear();
+    const anchor = this.meshes.get(this.selected);
+    this.handles.visible = !!(anchor && this.multi.length);
+    if (!this.handles.visible) return;
+    const specs = [
+      ['x_min', '#ff5c5c'], ['x_center', '#ff9b9b'], ['x_max', '#ff5c5c'],
+      ['y_min', '#40d67a'], ['y_center', '#9ef0bb'], ['y_max', '#40d67a'],
+      ['z_min', '#4d8dff'], ['z_center', '#9fc1ff'], ['z_max', '#4d8dff'],
+      ['center', '#ffffff']
+    ];
+    for (const [key, color] of specs) {
+      const ball = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true, opacity: 0.95 }));
+      ball.renderOrder = 999;
+      ball.userData.align = key;
+      this.handles.add(ball);
+    }
+  }
+
+  _updateHandles() {
+    for (const b of this.multiBoxes?.children || []) b.update();
+    if (!this.handles.visible || !this.handles.children.length) return;
+    const anchor = this.meshes.get(this.selected);
+    if (!anchor) return;
+    const box = new THREE.Box3().setFromObject(anchor);
+    const c = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
+    const r = Math.max(0.0035, Math.max(size.x, size.y, size.z) * 0.045);
+    const gap = r * 2.2;
+    const pos = {
+      x_min: [box.min.x - gap, c.y, c.z], x_max: [box.max.x + gap, c.y, c.z], x_center: [c.x, box.max.y + gap, box.max.z + gap],
+      y_min: [c.x, box.min.y - gap, c.z], y_max: [c.x, box.max.y + gap, c.z], y_center: [box.max.x + gap, c.y, box.max.z + gap],
+      z_min: [c.x, c.y, box.min.z - gap], z_max: [c.x, c.y, box.max.z + gap], z_center: [box.min.x - gap, box.max.y + gap, c.z],
+      center: [c.x, c.y, c.z]
+    };
+    for (const b of this.handles.children) {
+      b.position.set(...pos[b.userData.align]);
+      b.scale.setScalar(r * (b.userData.hover ? 1.5 : 1));
+    }
+  }
+
+  /** Moves every other selected part so its side/centre matches the first selected part. */
+  align(kind) {
+    const anchor = this.meshes.get(this.selected);
+    if (!anchor || !this.multi.length) return;
+    const ab = new THREE.Box3().setFromObject(anchor);
+    const ac = ab.getCenter(new THREE.Vector3());
+    const axes = kind === 'center' ? [['x', 'center'], ['y', 'center'], ['z', 'center']] : [kind.split('_')];
+    const r = (v) => Math.round(v * 10000) / 10000;
+    const design = this.project.design;
+    this.project.doc.transact(() => {
+      for (const id of this.multi) {
+        const m = this.meshes.get(id), p = this.project.getPart(id);
+        if (!m || !p) continue;
+        const b = new THREE.Box3().setFromObject(m), bc = b.getCenter(new THREE.Vector3());
+        const d = [0, 0, 0];
+        for (const [axis, side] of axes) {
+          const i = 'xyz'.indexOf(axis);
+          const target = side === 'min' ? ab.min[axis] : side === 'max' ? ab.max[axis] : ac[axis];
+          const cur = side === 'min' ? b.min[axis] : side === 'max' ? b.max[axis] : bc[axis];
+          d[i] = target - cur;
+        }
+        const move = (q) => this.project.setPart({ ...q, pos: q.pos.map((v, i) => r(v + d[i])) });
+        move(p);
+        const kids = (pid) => { for (const c of design.parts.filter(q => q.parent === pid)) { if (!this.multi.includes(c.id)) move(c); kids(c.id); } };
+        kids(id);
+      }
+    }, 'local');
+    this.renderAll();
+    this._drawMulti();
   }
 
   _commitTransform() {
@@ -238,6 +361,24 @@ export class BuilderView {
   }
 
   _renderProps() {
+    this._renderPropsInner();
+    if (this.multi.length && this.selected) this.right.prepend(this._alignBox());
+  }
+
+  _alignBox() {
+    const b = (k, icon) => el('button', { class: 'btn small', title: t('align_' + k), onclick: () => this.align(k) }, ic(icon));
+    return el('div', { class: 'align-box' },
+      el('h3', {}, ic('align_horizontal_center'), t('aligning', { n: this.multi.length + 1 })),
+      el('p', { class: 'muted small' }, t('align_help')),
+      el('div', { class: 'align-grid' },
+        el('span', { class: 'ax x' }, 'X'), b('x_min', 'align_horizontal_left'), b('x_center', 'align_horizontal_center'), b('x_max', 'align_horizontal_right'),
+        el('span', { class: 'ax y' }, 'Y'), b('y_min', 'vertical_align_bottom'), b('y_center', 'vertical_align_center'), b('y_max', 'vertical_align_top'),
+        el('span', { class: 'ax z' }, 'Z'), b('z_min', 'align_vertical_bottom'), b('z_center', 'align_vertical_center'), b('z_max', 'align_vertical_top')),
+      el('button', { class: 'btn small', onclick: () => this.align('center') }, ic('filter_center_focus'), t('align_center')),
+      el('button', { class: 'btn small ghost', onclick: () => this.select(this.selected) }, ic('deselect'), t('clear_selection')));
+  }
+
+  _renderPropsInner() {
     const p = this.selected && this.project.getPart(this.selected);
     if (!p) {
       const design = this.project.design;
@@ -385,6 +526,14 @@ export class BuilderView {
     if (copy.side) copy.side = copy.side === 'left' ? 'right' : 'left';
     this.project.setPart(copy);
     this.select(copy.id);
+  }
+
+  undoStep() { this.project.undo.undo(); this._afterHistory(); }
+  redoStep() { this.project.undo.redo(); this._afterHistory(); }
+  _afterHistory() {
+    // the selected part may be gone after undo/redo
+    if (this.selected && !this.project.getPart(this.selected)) this.select(null);
+    this.renderAll();
   }
 
   removeSelected() {

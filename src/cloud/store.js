@@ -450,3 +450,12 @@ export function watchTeamSignals(pid, cb) {
     try { cb(ev.kind === KIND_PRESENCE ? 'presence' : 'update', JSON.parse(nip44.decrypt(ev.content, key))); } catch { /* ignore */ }
   });
 }
+
+// ---------- stream keys ----------
+// The teacher's stream key for a tournament comes from the teacher's own secret key, so it
+// is never stored anywhere. "New key" changes the salt kept in the tournament.
+export async function streamKey(tid, salt = '') {
+  if (!me) throw new Error('permission');
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', te.encode(hex(me.sk) + '/stream/' + tid + '/' + salt)));
+  return fmtCode([...h.slice(0, 20)].map(x => ABC[x % ABC.length]).join(''));
+}
