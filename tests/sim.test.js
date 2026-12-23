@@ -1,0 +1,112 @@
+import { describe, it, expect, beforeAll } from 'vitest';
+import { initPhysics, Simulation } from '../src/core/sim.js';
+import { PRESETS, robotStats, normalizeDesign, makePart } from '../src/core/robot.js';
+import { getCompetition, checkLimits, COMPETITIONS } from '../src/core/competitions.js';
+import { ARENA_IDS } from '../src/core/arenas.js';
+import { Match, makeInlineTransport } from '../src/runtime/match.js';
+import { EXAMPLES } from '../src/examples.js';
+import { advance } from '../src/views/tournaments.js';
+
+beforeAll(() => initPhysics());
+
+const steps = (sim, n) => { for (let i = 0; i < n; i++) sim.step(); };
+
+describe('simulation', () => {
+  it('builds every arena with every ready robot', () => {
+    for (const a of ARENA_IDS) for (const k of Object.keys(PRESETS)) {
+      const sim = new Simulation(a, [{ design: PRESETS[k]() }, { design: PRESETS[k]() }]);
+      steps(sim, 30);
+      const p = sim.chassisPos(0);
+      expect(p.y).toBeGreaterThan(-0.02);
+      sim.free();
+    }
+  });
+  it('positive speed drives forward and turnRight raises the gyro', () => {
+    const sim = new Simulation('free', [{ design: PRESETS.line() }]);
+    const a = sim.chassisPos(0);
+    sim.applyCommands(0, { m: { M1: 60, M2: 60 } });
+    steps(sim, 120);
+    const b = sim.chassisPos(0);
+    expect(Math.hypot(b.x - a.x, b.z - a.z)).toBeGreaterThan(0.3);
+    expect(b.z).toBeLessThan(a.z);   // spawn heading 180: forward is -Z
+    const g0 = sim.snapshot(0).gyro;
+    sim.applyCommands(0, { m: { M1: 40, M2: -40 } });
+    steps(sim, 30);
+    const g1 = sim.snapshot(0).gyro;
+    expect(((g1 - g0 + 360) % 360)).toBeGreaterThan(5);
+    expect(((g1 - g0 + 360) % 360)).toBeLessThan(180);
+  });
+  it('a wheel rotated 180 degrees still drives forward in automatic mode', () => {
+    const d = PRESETS.line();
+    for (const p of d.parts) if (p.type === 'wheel' && p.port === 'M2') p.rot = [0, 180, 0];
+    const sim = new Simulation('free', [{ design: d }]);
+    const a = sim.chassisPos(0);
+    sim.applyCommands(0, { m: { M1: 60, M2: 60 } });
+    steps(sim, 120);
+    const b = sim.chassisPos(0);
+    expect(a.z - b.z).toBeGreaterThan(0.3);
+    expect(Math.abs(b.x - a.x)).toBeLessThan(0.1);
+  });
+  it('sensors read the floor, walls and touches', () => {
+    const sim = new Simulation('line', [{ design: PRESETS.line() }]);
+    steps(sim, 10);
+    const s = sim.snapshot(0);
+    expect(['black', 'white', 'green']).toContain(s.sensors.C1.name);
+    expect(typeof s.sensors.D1).toBe('number');
+    expect(s.sensors.T1).toBe(false);
+  });
+  it('servos move arms both ways', () => {
+    const sim = new Simulation('free', [{ design: PRESETS.gripper() }]);
+    const arm = sim.robots[0].servos[1].arm.body;
+    const y0 = arm.translation().y;
+    sim.applyCommands(0, { s: { S1: 60 } });
+    steps(sim, 200);
+    expect(arm.translation().y).toBeGreaterThan(y0 + 0.015);
+  });
+  it('imported model parts get a collider', () => {
+    const d = PRESETS.line();
+    d.parts.push(makePart('model', { size: [40, 20, 40], scale: 0.001, data: '', format: 'stl', pos: [0, 0.08, 0] }));
+    const n = normalizeDesign(d);
+    const sim = new Simulation('free', [{ design: n }]);
+    steps(sim, 30);
+    expect(sim.chassisPos(0).y).toBeGreaterThan(-0.02);
+  });
+});
+
+describe('competitions', () => {
+  it('ready robots fit their competition limits', () => {
+    expect(checkLimits(robotStats(PRESETS.minisumo()), getCompetition('sumo_mini').limits)).toEqual([]);
+    expect(checkLimits(robotStats(PRESETS.sumo()), getCompetition('sumo_3kg').limits)).toEqual([]);
+    expect(checkLimits(robotStats(PRESETS.gripper()), getCompetition('rcj_line').limits)).toEqual([]);
+  });
+  it('every competition can run a match', async () => {
+    const sumo = EXAMPLES.find(e => e.id === 'sumo').code.python;
+    for (const c of COMPETITIONS) {
+      const robots = Array.from({ length: c.robots }, () => ({ design: PRESETS.sumo(), program: { lang: 'python', source: sumo } }));
+      const m = new Match({ comp: getCompetition(c.id), transport: makeInlineTransport, robots });
+      await m.init();
+      await m.runFor(2);
+      expect(m.sim.t).toBeGreaterThan(0.5);
+      m.dispose();
+    }
+  }, 60000);
+  it('sumo ends when a robot leaves the ring', async () => {
+    const sumo = EXAMPLES.find(e => e.id === 'sumo').code;
+    const m = new Match({ comp: getCompetition('sumo_3kg'), transport: makeInlineTransport, robots: [
+      { design: PRESETS.sumo(), program: { lang: 'python', source: sumo.python } }, { design: PRESETS.sumo(), program: null }] });
+    await m.init();
+    const st = await m.runFor(40);
+    m.dispose();
+    expect(st.state).toBe('finished');
+    expect(st.winner).toBe(0);
+  }, 30000);
+  it('brackets move winners forward', () => {
+    const ms = [
+      { round: 1, slot: 0, a: 'A', b: 'B', status: 'done', winner: 'A' },
+      { round: 1, slot: 1, a: 'C', b: null, status: 'done', winner: 'C' },
+      { round: 2, slot: 0, a: null, b: null, status: 'waiting', winner: null }
+    ];
+    const out = advance(ms);
+    expect(out[2]).toMatchObject({ a: 'A', b: 'C', status: 'ready' });
+  });
+});

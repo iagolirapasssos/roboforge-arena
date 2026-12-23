@@ -1,0 +1,836 @@
+// Documentation pages (Portuguese and English; Spanish readers see English).
+// GIFs in ./docs/ are recorded from the app itself by scripts/media.mjs in GitHub Actions.
+const P = (slug, group, icon, title, pt, en) => ({ slug, group, icon, title, body: { pt, en } });
+
+export const DOCS = [
+  P('start', 'start', 'flag', { pt: 'Primeiros passos', en: 'First steps', es: 'Primeros pasos' }, `
+# Primeiros passos
+
+O RoboForge Arena é uma plataforma de competição de robôs em 3D que roda no navegador. Tudo é feito em JavaScript: abre em poucos segundos, funciona em computadores simples da escola e pode ser **instalado como aplicativo** (botão :icon:install_desktop: no topo, quando o navegador oferecer).
+
+![Visão geral](./docs/overview.gif)
+
+## As quatro áreas
+
+- :icon:precision_manufacturing: **Montar**: você monta o robô em 3D com blocos, rodas, sensores, servos e modelos importados.
+- :icon:code_blocks: **Programar e testar**: você escreve o programa (blocos, JavaScript, Python ou Portugol) e roda na arena ao lado.
+- :icon:emoji_events: **Torneios**: o professor cria torneios, as equipes se inscrevem e as partidas são transmitidas ao vivo.
+- :icon:groups: **Equipe**: a equipe trabalha no mesmo robô e no mesmo código ao mesmo tempo.
+
+## Projetos
+
+Cada projeto guarda **um robô e seus programas** (um em cada linguagem). O botão com o nome do projeto, no topo, abre a lista de projetos:
+
+- **Novo projeto**: começa de um robô pronto (seguidor de linha, sumô, mini sumô, resgate com garra) ou vazio.
+- **Salvar arquivo** baixa um arquivo \`.rfa.json\` com robô e programas. **Abrir arquivo** carrega de volta.
+- Tudo é salvo sozinho neste navegador. Não precisa de conta para montar, programar e testar, nem de internet depois que o app foi aberto uma vez.
+
+> Dica: use **Salvar arquivo** para entregar trabalhos ao professor ou para levar o robô para outro computador.
+
+## Seu primeiro teste em 1 minuto
+
+1. Abra **Programar e testar**.
+2. Escolha a competição **Corrida de seguidor de linha** no topo da arena.
+3. Clique em :icon:play_arrow: **Rodar**. O robô pronto já vem com um programa de exemplo.
+4. Veja o painel de sensores embaixo da arena e a linha do programa que está sendo executada (fica destacada no editor).
+`, `
+# First steps
+
+RoboForge Arena is a 3D robot competition platform that runs in the browser. Everything is JavaScript: it opens in seconds, runs on simple school computers and can be **installed as an app** (the :icon:install_desktop: button at the top, when the browser offers it).
+
+![Overview](./docs/overview.gif)
+
+## The four areas
+
+- :icon:precision_manufacturing: **Build**: assemble the robot in 3D with blocks, wheels, sensors, servos and imported models.
+- :icon:code_blocks: **Program & test**: write the program (blocks, JavaScript, Python or Portugol) and run it in the arena next to it.
+- :icon:emoji_events: **Tournaments**: teachers create tournaments, teams register and matches are broadcast live.
+- :icon:groups: **Team**: the team works on the same robot and the same code at the same time.
+
+## Projects
+
+Each project holds **one robot and its programs** (one per language). The button with the project name at the top opens the project list:
+
+- **New project** starts from a ready robot (line follower, sumo, mini sumo, rescue with gripper) or an empty one.
+- **Save file** downloads a \`.rfa.json\` file with the robot and programs. **Open file** loads it back.
+- Everything is saved automatically in this browser. You need no account to build, program and test, and no internet after the app was opened once.
+
+## Your first test in one minute
+
+1. Open **Program & test**.
+2. Pick **Line follower race** at the top of the arena.
+3. Click :icon:play_arrow: **Run**. The ready robot comes with an example program.
+4. Watch the sensor panel under the arena and the program line being executed (highlighted in the editor).
+`),
+
+  P('build-basics', 'build', 'precision_manufacturing', { pt: 'Como montar um robô', en: 'How to build a robot', es: 'Cómo construir un robot' }, `
+# Como montar um robô
+
+![Montador](./docs/builder.gif)
+
+## Direções do robô
+
+- **+Z é a frente** (seta verde no chão).
+- **+X é a esquerda** do robô e **−X a direita**.
+- **+Y é para cima**. O chão fica em Y = 0.
+
+As medidas aparecem em **centímetros** e a massa em **gramas**.
+
+## Adicionar e ajustar peças
+
+1. Clique numa peça da paleta (bloco, placa, cilindro, roda, sensor...).
+2. Clique na peça no 3D para selecionar. Arraste as **setas** para mover (tecla **W**) e os **anéis** para girar (tecla **E**).
+3. No painel da direita ajuste posição, rotação, tamanho, cor, massa e **porta**.
+4. **Duplicar** (Ctrl+D) e **Espelhar** criam cópias. Espelhar coloca a cópia do outro lado, ótimo para rodas e sensores laterais.
+5. **Desfazer** (Ctrl+Z) e **Refazer** (Ctrl+Shift+Z) funcionam para tudo.
+
+## Peças disponíveis
+
+| Peça | Para que serve |
+|---|---|
+| Bloco, placa, cilindro, esfera | Estrutura do robô (chassi, para-choque, lastro) |
+| Roda | Tração, com motor próprio (porta M1, M2...) |
+| Roda boba | Apoio que desliza sem atrito |
+| Sensor de distância | Mede até um objeto à frente (porta D1...) |
+| Sensor de cor | Lê cor e claridade, serve para linhas (porta C1...) |
+| Sensor de toque | Avisa quando encosta em algo (porta T1...) |
+| Servo | Gira peças presas a ele: braços, garras, elevadores (porta S1...) |
+| LED | Acende com a cor que o programa mandar |
+| Modelo 3D | Importa GLB, STL ou OBJ |
+
+## Massa e tamanho
+
+A barra embaixo do 3D mostra **largura × comprimento × altura** e a **massa total**. Escolha uma competição em "Conferir com as regras" para ver se o robô está dentro dos limites.
+
+> A massa muda o comportamento: robôs pesados empurram mais no sumô, mas aceleram e freiam devagar.
+`, `
+# How to build a robot
+
+![Builder](./docs/builder.gif)
+
+## Robot directions
+
+- **+Z is the front** (green arrow on the floor).
+- **+X is the robot's left** and **−X its right**.
+- **+Y is up**. The floor is at Y = 0.
+
+Sizes are shown in **centimetres** and mass in **grams**.
+
+## Adding and adjusting parts
+
+1. Click a part in the palette (block, plate, cylinder, wheel, sensor...).
+2. Click the part in 3D to select it. Drag the **arrows** to move (key **W**) and the **rings** to rotate (key **E**).
+3. In the right panel set position, rotation, size, colour, mass and **port**.
+4. **Duplicate** (Ctrl+D) and **Mirror** make copies. Mirror puts the copy on the other side, great for wheels and side sensors.
+5. **Undo** (Ctrl+Z) and **Redo** (Ctrl+Shift+Z) work for everything.
+
+## Available parts
+
+| Part | What it is for |
+|---|---|
+| Block, plate, cylinder, sphere | Robot structure (chassis, bumper, ballast) |
+| Wheel | Traction with its own motor (port M1, M2...) |
+| Caster ball | Support that slides without friction |
+| Distance sensor | Measures to an object ahead (port D1...) |
+| Colour sensor | Reads colour and brightness, used for lines (port C1...) |
+| Touch sensor | Tells when it bumps into something (port T1...) |
+| Servo | Rotates the parts attached to it: arms, grippers, lifts (port S1...) |
+| LED | Lights up with the colour the program sets |
+| 3D model | Imports GLB, STL or OBJ |
+
+## Mass and size
+
+The bar under the 3D view shows **width × length × height** and the **total mass**. Pick a competition in "Check against rules" to see whether the robot fits.
+`),
+
+  P('build-wheels', 'build', 'trip_origin', { pt: 'Rodas e motores', en: 'Wheels and motors', es: 'Ruedas y motores' }, `
+# Rodas e motores
+
+![Rodas girando](./docs/wheels.gif)
+
+Cada roda tem o seu motor, identificado pela **porta** (M1, M2, M3...). A roda gira em torno do seu **eixo X** (vermelho).
+
+## Fazer as rodas girarem certo
+
+- **Sentido de giro = Automático** (recomendado): velocidade positiva sempre leva o robô **para frente**, não importa para que lado você girou a roda.
+- **Normal** e **Invertido** servem para casos especiais, como rodas montadas em ângulo ou robôs que andam de lado.
+- Clique em :icon:autorenew: **Mostrar como as rodas giram para frente** para ver a animação.
+
+## Esquerda e direita
+
+Os comandos \`frente\`, \`girarDireita\` e \`motores(esquerda, direita)\` usam o **lado** de cada roda:
+
+- Rodas em **X positivo** são da **esquerda**; em **X negativo**, da **direita**.
+- Dá para forçar o lado no campo **Lado**.
+- Com 4 rodas, as duas de cada lado recebem a mesma velocidade (tração 4x4).
+
+## Ajustes do motor
+
+| Campo | Efeito |
+|---|---|
+| Raio | Rodas maiores andam mais rápido com o mesmo giro |
+| Velocidade máxima (rpm) | Giro quando o programa manda 100 |
+| Torque | Força do motor. Mais torque empurra mais no sumô |
+| Aderência | Atrito com o chão. Pouca aderência faz a roda patinar |
+
+> Velocidades vão de −100 a 100. A distância em cm por segundo é aproximadamente \`velocidade/100 × rpm/60 × 2π × raio\`.
+`, `
+# Wheels and motors
+
+![Wheels turning](./docs/wheels.gif)
+
+Each wheel has its own motor, identified by the **port** (M1, M2, M3...). The wheel spins around its **X axis** (red).
+
+## Making wheels turn the right way
+
+- **Turning direction = Automatic** (recommended): a positive speed always drives the robot **forward**, whichever way you rotated the wheel.
+- **Normal** and **Inverted** are for special cases, like angled wheels or robots that drive sideways.
+- Click :icon:autorenew: **Show how wheels turn when driving forward** to see the animation.
+
+## Left and right
+
+\`forward\`, \`turnRight\` and \`motors(left, right)\` use each wheel's **side**:
+
+- Wheels at **positive X** are **left**; at **negative X**, **right**.
+- You can force the side in the **Side** field.
+- With 4 wheels, the two wheels of each side get the same speed (4x4 drive).
+
+## Motor settings
+
+| Field | Effect |
+|---|---|
+| Radius | Bigger wheels go faster at the same rotation |
+| Top speed (rpm) | Rotation when the program asks for 100 |
+| Torque | Motor force. More torque pushes harder in sumo |
+| Grip | Friction with the floor. Low grip makes the wheel slip |
+`),
+
+  P('build-sensors', 'build', 'sensors', { pt: 'Sensores', en: 'Sensors', es: 'Sensores' }, `
+# Sensores
+
+Todo sensor olha ao longo do seu **eixo Z local** (seta azul). Gire o sensor para apontar para onde precisa. A arena mostra os **feixes** dos sensores (botão :icon:flare:): verde quando acertam algo, vermelho quando não veem nada, amarelo para os de cor.
+
+![Feixes dos sensores](./docs/sensors.gif)
+
+## Sensor de distância (D1, D2...)
+
+- Mede em **cm** até o primeiro objeto. Retorna **999** quando não vê nada dentro do alcance.
+- Use na frente para paredes e adversários, e nas laterais para seguir paredes no labirinto.
+
+## Sensor de cor (C1, C2...)
+
+- Já vem apontado para baixo. Deixe **1 a 3 cm acima do chão**.
+- \`cor(1)\` devolve o nome da cor ("preto", "branco", "verde", "vermelho", "azul", "amarelo", "cinza"...). \`luz(1)\` devolve a claridade de 0 a 100. \`rgb(1)\` devolve [R, G, B].
+- **Seguidor de linha**: dois sensores, um de cada lado da linha (por exemplo X = +2,2 cm e −2,2 cm).
+- **Sumô**: sensores perto das bordas da frente veem a borda branca do ringue.
+
+## Sensor de toque (T1...)
+
+- Fica **verdadeiro** enquanto encosta em parede, objeto ou outro robô. O chão não conta.
+- Ótimo como para-choque.
+
+## Giroscópio e encoders
+
+- \`giroscopio()\` dá a direção do robô de 0 a 360 graus (aumenta ao virar à direita). É ele que faz \`girarGraus(90)\` funcionar.
+- \`encoder("M1")\` diz quanto a roda girou em graus. \`andarCm(20)\` usa os encoders para andar uma distância.
+`, `
+# Sensors
+
+Every sensor looks along its **local Z axis** (blue arrow). Rotate the sensor to point it where you need. The arena shows the sensor **beams** (the :icon:flare: button): green when they hit something, red when they see nothing, yellow for colour sensors.
+
+![Sensor beams](./docs/sensors.gif)
+
+## Distance sensor (D1, D2...)
+
+- Measures in **cm** to the first object. Returns **999** when nothing is within range.
+- Use it at the front for walls and opponents, and on the sides to follow walls in mazes.
+
+## Colour sensor (C1, C2...)
+
+- It comes pointing down. Keep it **1 to 3 cm above the floor**.
+- \`color(1)\` returns the colour name in English ("black", "white", "green"...), \`cor(1)\` in Portuguese. \`light(1)\` returns brightness 0–100. \`rgb(1)\` returns [R, G, B].
+- **Line follower**: two sensors, one on each side of the line (for example X = +2.2 cm and −2.2 cm).
+- **Sumo**: sensors near the front corners see the white edge of the ring.
+
+## Touch sensor (T1...)
+
+- It is **true** while touching a wall, an object or another robot. The floor does not count.
+
+## Gyro and encoders
+
+- \`gyro()\` gives the robot heading from 0 to 360 degrees (grows when turning right). It powers \`turnDegrees(90)\`.
+- \`encoder("M1")\` tells how far the wheel turned in degrees. \`driveCm(20)\` uses the encoders to drive a distance.
+`),
+
+  P('build-grippers', 'build', 'back_hand', { pt: 'Servos, braços e garras', en: 'Servos, arms and grippers', es: 'Servos, brazos y garras' }, `
+# Servos, braços e garras
+
+![Garra](./docs/claw.gif)
+
+Um **servo** gira as peças **presas a ele** em torno do seu eixo X (vermelho), até um ângulo entre o mínimo e o máximo.
+
+## Garra pronta
+
+O botão :icon:back_hand: **Garra pronta** adiciona na frente do robô:
+
+- um servo **elevador** (positivo = sobe),
+- dois servos de **dedo** (positivo = abre, negativo = fecha),
+- o braço e os dois dedos amarelos.
+
+\`\`\`python
+servo("S1", 0)      # braço embaixo
+servo("S2", 40)     # abre os dedos
+servo("S3", 40)
+esperar(400)
+andarCm(8)
+servo("S2", -20)    # fecha
+servo("S3", -20)
+esperar(500)
+servo("S1", 45)     # levanta
+\`\`\`
+
+## Montando a sua própria garra
+
+1. Adicione um **Servo** e posicione onde fica o eixo (a "dobradiça").
+2. Gire o servo para o eixo X apontar na direção da dobradiça. Ex.: rotação Z = 90 faz o eixo ficar vertical (os dedos abrem para os lados).
+3. Adicione blocos (dedos, pá, braço) e, em **Preso em**, escolha o servo. Essas peças vão girar com ele.
+4. Servos podem ficar presos em outros servos: um elevador carregando dois dedos, por exemplo.
+5. Ajuste **ângulo mínimo, máximo e inicial** e o **torque** (força).
+
+> Para pegar bolinhas de 5 cm, deixe os dedos uns 6 cm afastados quando abertos.
+`, `
+# Servos, arms and grippers
+
+![Gripper](./docs/claw.gif)
+
+A **servo** rotates the parts **attached to it** around its X axis (red), to an angle between its minimum and maximum.
+
+## Ready gripper
+
+The :icon:back_hand: **Ready gripper** button adds at the front of the robot:
+
+- a **lift** servo (positive = up),
+- two **finger** servos (positive = open, negative = close),
+- the arm and the two yellow fingers.
+
+\`\`\`python
+servo("S1", 0)      # arm down
+servo("S2", 40)     # open fingers
+servo("S3", 40)
+esperar(400)
+andarCm(8)
+servo("S2", -20)    # close
+servo("S3", -20)
+esperar(500)
+servo("S1", 45)     # lift
+\`\`\`
+
+## Building your own gripper
+
+1. Add a **Servo** and place it where the hinge is.
+2. Rotate the servo so its X axis points along the hinge. Rotation Z = 90 makes the axis vertical (fingers open sideways).
+3. Add blocks (fingers, scoop, arm) and set **Attached to** to the servo. Those parts rotate with it.
+4. Servos can be attached to other servos: a lift carrying two fingers, for example.
+5. Set **minimum, maximum and start angle** and the **torque** (strength).
+`),
+
+  P('build-models', 'build', 'deployed_code', { pt: 'Importar modelos 3D', en: 'Importing 3D models', es: 'Importar modelos 3D' }, `
+# Importar modelos 3D
+
+Use :icon:deployed_code_account: **Importar modelo 3D** para trazer peças feitas no Tinkercad, Fusion, Blender, SketchUp ou baixadas da internet.
+
+- Formatos: **GLB/GLTF** (metros), **STL** e **OBJ** (milímetros). Até 1,5 MB.
+- Ajuste a **escala** se o modelo vier grande ou pequeno demais.
+- **Forma de colisão**: *Caixa* (rápida), *Forma envolvente* (segue o contorno, boa para pás e rampas) ou *Só enfeite* (não bate em nada).
+- O modelo pode ser preso a um servo, como qualquer peça.
+
+> Modelos pesados deixam o projeto da equipe lento para sincronizar. Prefira modelos simples.
+`, `
+# Importing 3D models
+
+Use :icon:deployed_code_account: **Import 3D model** to bring parts made in Tinkercad, Fusion, Blender, SketchUp or downloaded from the internet.
+
+- Formats: **GLB/GLTF** (metres), **STL** and **OBJ** (millimetres). Up to 1.5 MB.
+- Change the **scale** if the model is too big or too small.
+- **Collision shape**: *Box* (fast), *Wrapped shape* (follows the outline, good for scoops and ramps) or *Decoration only*.
+- A model can be attached to a servo, like any part.
+`),
+
+  P('guides', 'build', 'construction', { pt: 'Guias: robôs para cada desafio', en: 'Guides: robots for each challenge', es: 'Guías' }, `
+# Guias: robôs para cada desafio
+
+Todos estes robôs estão em **Novo projeto** como ponto de partida.
+
+## Seguidor de linha
+
+- Chassi leve (cerca de 600 g), duas rodas de 3,5 cm atrás do centro e uma **roda boba** na traseira.
+- **Dois sensores de cor** na frente, 2 cm acima do chão, separados cerca de 4,5 cm (a linha tem 2 cm).
+- Quanto mais à frente estiverem os sensores, mais cedo o robô vê as curvas.
+
+## Sumô (3 kg e mini sumô)
+
+- Pesado e baixo: massa perto do limite (3 kg no sumô, 500 g no mini sumô).
+- Uma **lâmina** inclinada na frente, quase tocando o chão, para entrar por baixo do adversário.
+- **Sensor de distância** na frente para achar o adversário e **dois sensores de cor** nos cantos da frente para não cair.
+- Mini sumô: no máximo **10 × 10 cm**. Sumô 3 kg: **20 × 20 cm**.
+
+## Combate
+
+- Robô largo e baixo, com para-choque forte. O objetivo é empurrar o outro para um buraco.
+- Robô parado por 10 s perde: mantenha-se em movimento.
+
+## Resgate (RoboCup Junior Rescue Line e OBR)
+
+- Seguidor de linha + **garra** + sensor de distância na frente (obstáculo e vítimas).
+- Até **25 × 25 × 25 cm**.
+- Um **sensor de cor** a mais ajuda a ver os marcadores verdes das interseções.
+
+## Labirinto (RoboCup Junior Rescue Maze)
+
+- Robô compacto (menor que um ladrilho de 30 cm) com **distância na frente e nas laterais**.
+- Sensor de cor apontado para baixo para ver ladrilhos pretos, e outro de lado para achar as vítimas coloridas nas paredes.
+`, `
+# Guides: robots for each challenge
+
+All these robots are in **New project** as a starting point.
+
+## Line follower
+
+- Light chassis (about 600 g), two 3.5 cm wheels behind the centre and a **caster** at the back.
+- **Two colour sensors** at the front, 2 cm above the floor, about 4.5 cm apart (the line is 2 cm wide).
+
+## Sumo (3 kg and mini sumo)
+
+- Heavy and low: mass near the limit (3 kg in sumo, 500 g in mini sumo).
+- A sloped **blade** at the front, almost touching the floor.
+- A **distance sensor** at the front to find the opponent and **two colour sensors** at the front corners so you do not fall.
+- Mini sumo: at most **10 × 10 cm**. Sumo 3 kg: **20 × 20 cm**.
+
+## Combat
+
+- Wide and low robot with a strong bumper. Push the other robot into a pit. A robot that stays still for 10 s loses.
+
+## Rescue (RoboCup Junior Rescue Line and OBR)
+
+- Line follower + **gripper** + front distance sensor (obstacle and victims). Up to **25 × 25 × 25 cm**.
+
+## Maze (RoboCup Junior Rescue Maze)
+
+- Compact robot (smaller than a 30 cm tile) with **distance sensors at the front and sides**, a colour sensor pointing down for black tiles and one to the side for colour victims.
+`),
+
+  P('code-basics', 'code', 'code_blocks', { pt: 'Como o programa roda', en: 'How programs run', es: 'Cómo corre el programa' }, `
+# Como o programa roda
+
+![Programa rodando](./docs/program.gif)
+
+- O programa começa quando você clica em **Rodar** e controla **um robô**.
+- A física roda **120 vezes por segundo**. A cada passo o programa lê os sensores e manda os motores.
+- Os motores **continuam** com a última velocidade até você mandar outra (ou \`parar()\`).
+- \`esperar(500)\` espera 500 ms do **tempo da simulação** (não do relógio). Por isso a simulação pode rodar em 2× ou 4× sem mudar o resultado.
+- Laços infinitos são normais: \`enquanto (verdadeiro)\`, \`while True:\` ou \`while (true)\`. A plataforma divide o tempo entre o seu programa e a física.
+
+## Portas e números
+
+Os sensores podem ser chamados pelo **número** (1 = primeiro sensor daquele tipo) ou pela **porta**:
+
+\`\`\`javascript
+distancia(1)      // primeiro sensor de distância
+distancia("D2")   // o sensor com porta D2
+motor("M3", 50)   // um motor específico
+\`\`\`
+
+## Encontrando erros
+
+- O editor sublinha erros enquanto você digita e mostra a mensagem ao passar o mouse.
+- Durante a execução, a **linha atual** fica destacada (nos blocos, o bloco atual).
+- O **console** mostra o que você mandar escrever e os erros com o número da linha.
+- O **painel de sensores** mostra os valores ao vivo.
+
+## Os comandos
+
+Todos os comandos têm nome em português, inglês e espanhol e funcionam nas quatro linguagens.
+
+{{API_TABLE}}
+`, `
+# How programs run
+
+![Program running](./docs/program.gif)
+
+- The program starts when you click **Run** and controls **one robot**.
+- Physics runs **120 times per second**. At each step the program reads the sensors and sets the motors.
+- Motors **keep** their last speed until you set another (or \`stop()\`).
+- \`wait(500)\` waits 500 ms of **simulation time**, so the simulation can run at 2× or 4× with the same result.
+- Endless loops are normal: \`while True:\` or \`while (true)\`. The platform shares time between your program and the physics.
+
+## Ports and numbers
+
+Sensors can be named by **number** (1 = first sensor of that kind) or by **port**:
+
+\`\`\`javascript
+distance(1)      // first distance sensor
+distance("D2")   // the sensor on port D2
+motor("M3", 50)  // one motor
+\`\`\`
+
+## Finding mistakes
+
+- The editor underlines errors while you type.
+- While running, the **current line** is highlighted (in blocks, the current block).
+- The **console** shows your messages and errors with line numbers.
+- The **sensor panel** shows live values.
+
+## Commands
+
+Every command has a Portuguese, English and Spanish name and works in all four languages.
+
+{{API_TABLE}}
+`),
+
+  P('code-blocks', 'code', 'extension', { pt: 'Blocos (Blockly 13)', en: 'Blocks (Blockly 13)', es: 'Bloques (Blockly 13)' }, `
+# Blocos (Blockly 13)
+
+![Blocos](./docs/blocks.png)
+
+- Arraste blocos das categorias **Movimento**, **Sensores**, **Servos** e **Controle**. Lógica, Repetição, Matemática, Texto, Variáveis e Funções são os blocos padrão do Blockly.
+- Comece com **repetir para sempre** e coloque dentro um **se / senão**.
+- O bloco **sensor de cor vê** compara a cor com uma lista (preto, branco, verde...).
+- **Ver código** mostra o JavaScript e o Python que seus blocos geram, e copia para o editor de texto. É um ótimo jeito de passar dos blocos para o código.
+`, `
+# Blocks (Blockly 13)
+
+![Blocks](./docs/blocks.png)
+
+- Drag blocks from **Movement**, **Sensors**, **Servos** and **Control**. Logic, Loops, Math, Text, Variables and Functions are the standard Blockly blocks.
+- Start with **repeat forever** and put an **if / else** inside.
+- **See code** shows the JavaScript and Python your blocks make and copies it to the text editor.
+`),
+
+  P('code-js', 'code', 'javascript', { pt: 'JavaScript', en: 'JavaScript', es: 'JavaScript' }, `
+# JavaScript
+
+JavaScript moderno completo: \`let\`, \`const\`, funções, arrays, objetos, \`Math\`, template strings. Não precisa de \`await\`: a plataforma espera os comandos sozinha.
+
+\`\`\`javascript
+// Seguidor de linha proporcional
+const base = 45, ganho = 0.8;
+while (true) {
+  const erro = luz(1) - luz(2);      // claridade esquerda - direita
+  motores(base + erro * ganho, base - erro * ganho);
+}
+\`\`\`
+
+\`\`\`javascript
+function procurar() {
+  girarDireita(35);
+  while (distancia(1) > 80) esperar(10);
+  parar();
+}
+procurar();
+frente(100);
+\`\`\`
+
+- \`escrever(x)\` (ou \`log\`, \`print\`) mostra no console.
+- Funções passadas para \`map\` e \`forEach\` não devem usar \`esperar\`. Use um laço \`for\`.
+- O programa não acessa a internet nem a página: ele roda isolado.
+`, `
+# JavaScript
+
+Full modern JavaScript: \`let\`, \`const\`, functions, arrays, objects, \`Math\`, template strings. No \`await\` needed: the platform waits for commands by itself.
+
+\`\`\`javascript
+// Proportional line follower
+const base = 45, gain = 0.8;
+while (true) {
+  const error = light(1) - light(2);
+  motors(base + error * gain, base - error * gain);
+}
+\`\`\`
+
+- \`log(x)\` (or \`print\`, \`escrever\`) writes to the console.
+- Functions passed to \`map\` and \`forEach\` should not call \`wait\`. Use a \`for\` loop.
+- Programs can not reach the internet or the page: they run isolated.
+`),
+
+  P('code-python', 'code', 'code', { pt: 'Python', en: 'Python', es: 'Python' }, `
+# Python
+
+O Python da plataforma é traduzido para JavaScript (por isso é rápido e funciona sem internet). Ele aceita o Python usado para programar robôs:
+
+- variáveis, números, textos, **f-strings**, listas, dicionários, tuplas;
+- \`if / elif / else\`, \`while\`, \`for ... in range(...)\`, \`break\`, \`continue\`;
+- \`def\` com valores padrão e argumentos nomeados, \`return\`, \`global\`, \`lambda\`;
+- **list comprehensions**, \`try / except\`;
+- funções \`print, len, range, int, float, str, abs, min, max, sum, round, sorted, enumerate, zip...\`;
+- módulos \`math\`, \`time\` (\`time.sleep\`) e \`random\`.
+
+Não existem classes, \`yield\`, \`with\` nem outros módulos.
+
+\`\`\`python
+import math
+
+def ler_linha():
+    return cor(1) == "preto", cor(2) == "preto"
+
+velocidade = 40
+while True:
+    esq, dir = ler_linha()
+    if esq and not dir:
+        motores(-5, velocidade)
+    elif dir and not esq:
+        motores(velocidade, -5)
+    else:
+        frente(velocidade)
+\`\`\`
+
+\`\`\`python
+# girar até ver o adversário e mostrar a distância
+while distancia(1) > 80:
+    girarDireita(30)
+print(f"achei a {distancia(1):.0f} cm, giroscópio {giroscopio():.0f} graus")
+frente(100)
+\`\`\`
+`, `
+# Python
+
+The platform's Python is translated to JavaScript (so it is fast and works offline). It supports the Python used to program robots:
+
+- variables, numbers, text, **f-strings**, lists, dicts, tuples;
+- \`if / elif / else\`, \`while\`, \`for ... in range(...)\`, \`break\`, \`continue\`;
+- \`def\` with default and keyword arguments, \`return\`, \`global\`, \`lambda\`;
+- **list comprehensions**, \`try / except\`;
+- \`print, len, range, int, float, str, abs, min, max, sum, round, sorted, enumerate, zip...\`;
+- the \`math\`, \`time\` (\`time.sleep\`) and \`random\` modules.
+
+Classes, \`yield\`, \`with\` and other modules are not available.
+
+\`\`\`python
+while distance(1) > 80:
+    turnRight(30)
+print(f"found it at {distance(1):.0f} cm")
+forward(100)
+\`\`\`
+`),
+
+  P('code-portugol', 'code', 'translate', { pt: 'Portugol', en: 'Portugol', es: 'Portugol' }, `
+# Portugol
+
+No estilo do **Portugol Studio**. O programa fica dentro de \`programa { }\` e começa pela \`funcao inicio()\`.
+
+\`\`\`
+programa {
+  inclua biblioteca Matematica --> mat
+
+  funcao inteiro velocidade_curva(inteiro base) {
+    retorne base / 2
+  }
+
+  funcao inicio() {
+    inteiro base = 50
+    cadeia esq, dir
+    enquanto (verdadeiro) {
+      esq = cor(1)
+      dir = cor(2)
+      se (esq == "preto" e dir != "preto") {
+        motores(0, base)
+      } senao se (dir == "preto" e esq != "preto") {
+        motores(base, 0)
+      } senao {
+        frente(base)
+      }
+    }
+  }
+}
+\`\`\`
+
+## O que existe
+
+| Portugol | Significado |
+|---|---|
+| \`inteiro, real, cadeia, caracter, logico\` | tipos de variáveis |
+| \`se / senao\`, \`escolha / caso / caso contrario\` | decisões |
+| \`enquanto\`, \`faca ... enquanto\`, \`para\` | repetições |
+| \`e, ou, nao\`, \`verdadeiro, falso\` | lógica |
+| \`funcao\`, \`retorne\`, \`pare\` | funções e saída de laços |
+| \`inteiro v[5]\`, \`real m[2][3]\` | vetores e matrizes |
+| \`escreva(...)\`, \`limpa()\` | console |
+| \`inclua biblioteca Matematica, Util, Texto, Tipos\` | bibliotecas |
+
+Os comandos do robô (\`frente\`, \`distancia\`, \`cor\`, \`servo\`...) são chamados direto, sem biblioteca. \`leia\` não existe, porque o robô não tem teclado.
+
+> A divisão \`/\` dá resultado com vírgula. Para divisão inteira use \`Tipos.real_para_inteiro(a / b)\`.
+`, `
+# Portugol
+
+Portugol Studio style, in Portuguese. The program lives inside \`programa { }\` and starts at \`funcao inicio()\`. Types: \`inteiro, real, cadeia, caracter, logico\`. Control: \`se / senao\`, \`enquanto\`, \`faca ... enquanto\`, \`para\`, \`escolha / caso\`. Logic: \`e, ou, nao\`. Libraries: \`Matematica, Util, Texto, Tipos\`. Robot commands are called directly.
+
+\`\`\`
+programa {
+  funcao inicio() {
+    enquanto (verdadeiro) {
+      se (distancia(1) < 20) {
+        girarGraus(90)
+      } senao {
+        frente(50)
+      }
+    }
+  }
+}
+\`\`\`
+`),
+
+  P('competitions', 'compete', 'emoji_events', { pt: 'Competições e regras', en: 'Competitions and rules', es: 'Competiciones y reglas' }, `
+# Competições e regras
+
+![Sumô](./docs/sumo.gif)
+
+Os campos são de **treino**, inspirados nas regras públicas de cada evento. O professor pode mudar tempo, número de rounds e limites do robô ao criar um torneio.
+
+| Competição | Robôs | Como se ganha | Limites iniciais |
+|---|---|---|---|
+| Mini Sumô | 2 | Tirar o adversário do ringue de 77 cm. Melhor de 3 | 10 × 10 cm, 500 g |
+| Sumô 3 kg | 2 | Tirar o adversário do ringue de 154 cm. Melhor de 3 | 20 × 20 cm, 3 kg |
+| Combate | 2 | Derrubar o adversário num buraco ou deixá-lo parado 10 s | 30 × 30 × 25 cm, 1,36 kg |
+| RoboCup Jr Rescue Line | 1 | Pontos por ladrilhos, interseções, gap, obstáculo e vítimas | 25 × 25 × 25 cm |
+| RoboCup Jr Rescue Maze | 1 | Pontos por ladrilhos visitados, vítimas sinalizadas e saída | 25 × 25 × 25 cm |
+| OBR resgate | 1 | Pontos por percurso, desafios e vítimas resgatadas | 25 × 25 × 25 cm |
+| Corrida de seguidor | 1 | Completar uma volta no menor tempo | livre |
+| Fuga do labirinto | 1 | Chegar ao quadrado vermelho | livre |
+| Sala de resgate | 1 | Levar as bolinhas para a área verde | livre |
+
+## Resgate de linha (RoboCup Jr e OBR)
+
+![Resgate](./docs/rescue.gif)
+
+- Ladrilhos de 30 cm com linha preta de 2 cm.
+- **Marcadores verdes** antes das interseções mostram para que lado virar.
+- Um **gap** (linha interrompida) e um **obstáculo** sobre a linha.
+- A faixa **prateada** marca a entrada da sala. Lá dentro: vítimas **vivas (prateadas)** vão para o canto **verde** e **mortas (pretas)** para o canto **vermelho**. As mortas só contam depois das vivas.
+
+## Rescue Maze
+
+![Labirinto](./docs/maze.gif)
+
+- Ladrilhos de 30 cm, paredes de 15 cm.
+- Evite os **ladrilhos pretos** (perde pontos). O **azul** é só um ladrilho especial e os **prateados** são pontos de controle.
+- Vítimas são **quadrados coloridos nas paredes** (vermelho, amarelo, verde). Pare ao lado e chame \`sinalizarVitima()\`. Sinalizar onde não há vítima tira pontos.
+- Volte ao ladrilho inicial depois de explorar para ganhar o bônus de saída.
+`, `
+# Competitions and rules
+
+![Sumo](./docs/sumo.gif)
+
+Fields are **practice** fields inspired by the public rules of each event. Teachers can change time, rounds and robot limits when they create a tournament.
+
+| Competition | Robots | How to win | Default limits |
+|---|---|---|---|
+| Mini Sumo | 2 | Push the opponent out of the 77 cm ring. Best of 3 | 10 × 10 cm, 500 g |
+| Sumo 3 kg | 2 | Push the opponent out of the 154 cm ring. Best of 3 | 20 × 20 cm, 3 kg |
+| Robot combat | 2 | Knock the opponent into a pit or leave it still for 10 s | 30 × 30 × 25 cm, 1.36 kg |
+| RoboCup Jr Rescue Line | 1 | Points for tiles, intersections, gap, obstacle and victims | 25 × 25 × 25 cm |
+| RoboCup Jr Rescue Maze | 1 | Points for visited tiles, reported victims and exit | 25 × 25 × 25 cm |
+| OBR rescue | 1 | Points for the course, challenges and rescued victims | 25 × 25 × 25 cm |
+
+## Line rescue (RoboCup Jr and OBR)
+
+![Rescue](./docs/rescue.gif)
+
+- 30 cm tiles with a 2 cm black line. **Green markers** before intersections show which way to turn. There is a **gap** and an **obstacle**.
+- The **silver** strip marks the room entrance. **Live (silver)** victims go to the **green** corner and **dead (black)** ones to the **red** corner.
+
+## Rescue Maze
+
+![Maze](./docs/maze.gif)
+
+- Avoid **black tiles**. Victims are **coloured squares on the walls**: stop next to one and call \`reportVictim()\`.
+`),
+
+  P('teams', 'school', 'groups', { pt: 'Equipes: trabalhar juntos', en: 'Teams: working together', es: 'Equipos' }, `
+# Equipes: trabalhar juntos
+
+1. Entre com sua conta Google (botão **Entrar**) e escolha **Aluno(a)**.
+2. Em **Equipe**, clique em **Criar equipe**. Você recebe um **código de 6 letras**.
+3. Os colegas entram em **Equipe** e digitam o código em **Entrar numa equipe**.
+4. Clique em **Trabalhar no robô**. Todos que estiverem online editam **o mesmo robô e os mesmos programas ao mesmo tempo**.
+
+- No código, cada colega aparece com um **cursor colorido** e o nome.
+- As peças do robô mudam na tela de todos na hora.
+- As bolinhas no topo mostram quem está online.
+- Tudo fica salvo na nuvem e continua lá na próxima aula.
+
+> Dica: combinem quem cuida de qual parte (um no robô, outro no código) para evitar mexer na mesma peça ao mesmo tempo.
+`, `
+# Teams: working together
+
+1. Sign in with Google and choose **Student**.
+2. In **Team**, click **Create team**. You get a **6-letter code**.
+3. Teammates open **Team** and type the code in **Join a team**.
+4. Click **Work on the robot**. Everyone online edits **the same robot and programs at the same time**, with coloured cursors and names in the code.
+`),
+
+  P('tournaments', 'school', 'emoji_events', { pt: 'Torneios (professor e alunos)', en: 'Tournaments (teachers and students)', es: 'Torneos' }, `
+# Torneios
+
+## Para o professor
+
+1. Entre e escolha **Professor(a)**.
+2. Em **Torneios**, clique em **Novo torneio**: escolha a competição, o tempo, os rounds e os limites do robô.
+3. Os pedidos de inscrição aparecem no **Painel do professor**. Para cada equipe você vê tamanho e massa do robô e se está dentro dos limites. Clique em **Testar** para ver o robô rodando antes de aprovar.
+4. **Aprovar** ou **Recusar**. Só equipes aprovadas jogam.
+5. Mude a situação para **Inscrições encerradas** e clique em **Montar as chaves** (competições de 2 robôs) ou **Montar a ordem das rodadas** (1 robô).
+6. Clique em **Jogar** em cada partida. Use **Transmitir ao vivo**: os alunos veem o botão **Assistir ao vivo** na página do torneio. Depois clique em **Salvar resultado**. Os vencedores avançam sozinhos nas chaves.
+
+## Para os alunos
+
+1. Abra o robô da equipe.
+2. Em **Torneios**, abra um torneio com **Inscrições abertas** e clique em **Inscrever equipe**.
+3. A inscrição fica **Aguardando aprovação** até o professor decidir.
+4. Enquanto as inscrições estiverem abertas, **Enviar nova versão do robô** atualiza o robô e o programa enviados.
+5. No dia, acompanhe pela página do torneio e clique em **Assistir ao vivo**.
+
+> O robô e o programa enviados ficam guardados no torneio. Mudanças depois disso não valem para as partidas.
+`, `
+# Tournaments
+
+## For teachers
+
+1. Sign in and choose **Teacher**.
+2. In **Tournaments**, click **New tournament**: pick the competition, time, rounds and robot limits.
+3. Requests appear in the **Teacher panel** with robot size, mass and limit check. **Test** runs the robot before you decide.
+4. **Approve** or **Reject**. Only approved teams play.
+5. Close registration and click **Make the bracket** (2-robot competitions) or **Make the run order** (1 robot).
+6. Click **Play** on each match. **Broadcast live** lets students watch from the tournament page. Then **Save result**; winners advance automatically.
+
+## For students
+
+1. Open your team robot. 2. Open a tournament with **Registration open** and click **Register team**. 3. Wait for approval. 4. While registration is open, **Send new robot version** updates what you sent. 5. Watch live on match day.
+`),
+
+  P('faq', 'school', 'help', { pt: 'Perguntas frequentes', en: 'FAQ', es: 'Preguntas frecuentes' }, `
+# Perguntas frequentes
+
+**Preciso de internet?** Para montar, programar e testar, só na primeira vez que abrir o site (ou depois de instalar o app). Contas, equipes e torneios usam internet.
+
+**O robô não anda.** Confira se as rodas tocam o chão, se há rodas dos dois lados (+X e −X) e se o programa manda velocidade diferente de zero.
+
+**O robô anda para trás.** Deixe o sentido de giro das rodas em **Automático**.
+
+**O sensor de cor só vê "nenhuma".** Ele está alto demais ou apontado para cima. Deixe a 1–3 cm do chão, apontado para baixo (rotação X = 90).
+
+**O programa parou de responder.** Um laço muito grande sem comandos do robô pode travar. Coloque um \`esperar(10)\` dentro dele.
+
+**A transmissão ao vivo não abre.** Ela usa conexão direta entre computadores (WebRTC). Algumas redes de escola bloqueiam: tente pelo celular com dados móveis.
+`, `
+# FAQ
+
+**Do I need internet?** Only the first time you open the site (or after installing the app). Accounts, teams and tournaments need internet.
+
+**The robot does not move.** Check that the wheels touch the floor, that there are wheels on both sides (+X and −X) and that the program sets a speed.
+
+**The robot drives backwards.** Set the wheels turning direction to **Automatic**.
+
+**The colour sensor only sees "none".** It is too high or pointing up. Keep it 1–3 cm above the floor, pointing down (rotation X = 90).
+
+**The live broadcast does not open.** It uses direct WebRTC connections; some school networks block them.
+`)
+];

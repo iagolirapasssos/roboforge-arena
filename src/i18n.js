@@ -1,0 +1,258 @@
+// Interface text in English, Portuguese and Spanish. English is the default when the
+// browser language is neither Portuguese nor Spanish.
+export const LANGS = [{ id: 'en', label: 'EN' }, { id: 'pt', label: 'PT' }, { id: 'es', label: 'ES' }];
+
+let lang = (() => {
+  try {
+    const saved = localStorage.getItem('rf:lang');
+    if (saved) return saved;
+  } catch { /* no storage */ }
+  const n = (typeof navigator !== 'undefined' ? navigator.language : 'en').toLowerCase();
+  return n.startsWith('pt') ? 'pt' : n.startsWith('es') ? 'es' : 'en';
+})();
+
+export function getLang() { return lang; }
+export function setLang(l) { lang = l; try { localStorage.setItem('rf:lang', l); } catch { /* */ } }
+export function applyStatic() { document.documentElement.lang = lang === 'pt' ? 'pt-BR' : lang; }
+
+const D = {
+  // general
+  ok: ['OK', 'OK', 'OK'], cancel: ['Cancel', 'Cancelar', 'Cancelar'], close: ['Close', 'Fechar', 'Cerrar'], confirm: ['Please confirm', 'Confirme', 'Confirma'],
+  save: ['Save', 'Salvar', 'Guardar'], saved: ['Saved', 'Salvo', 'Guardado'], create: ['Create', 'Criar', 'Crear'], edit: ['Edit', 'Editar', 'Editar'],
+  delete: ['Delete', 'Excluir', 'Eliminar'], rename: ['Rename', 'Renomear', 'Renombrar'], loading: ['Loading…', 'Carregando…', 'Cargando…'],
+  copy: ['Copy', 'Copiar', 'Copiar'], copied: ['Copied', 'Copiado', 'Copiado'], name: ['Name', 'Nome', 'Nombre'], color: ['Colour', 'Cor', 'Color'],
+  start: ['Start', 'Iniciar', 'Iniciar'], test: ['Test', 'Testar', 'Probar'], play: ['Play', 'Jogar', 'Jugar'], done: ['Done', 'Concluída', 'Hecho'],
+  not_found: ['Not found.', 'Não encontrado.', 'No encontrado.'], none_yet: ['None yet.', 'Nenhuma ainda.', 'Ninguna aún.'], by: ['by', 'por', 'por'],
+  language: ['Language', 'Idioma', 'Idioma'], install_app: ['Install app', 'Instalar app', 'Instalar app'], update_ready: ['A new version is ready. Reload to use it.', 'Há uma versão nova. Recarregue para usar.', 'Hay una versión nueva. Recarga para usarla.'],
+  bad_file: ['This file is not a RoboForge project.', 'Este arquivo não é um projeto do RoboForge.', 'Este archivo no es un proyecto de RoboForge.'],
+  imported: ['Project imported', 'Projeto importado', 'Proyecto importado'], line: ['Line', 'Linha', 'Línea'], points: ['points', 'pontos', 'puntos'],
+  // nav
+  nav_build: ['Build', 'Montar', 'Construir'], nav_program: ['Program & test', 'Programar e testar', 'Programar y probar'], nav_tournaments: ['Tournaments', 'Torneios', 'Torneos'],
+  nav_team: ['Team', 'Equipe', 'Equipo'], nav_docs: ['Docs', 'Documentação', 'Documentación'],
+  sign_in: ['Sign in', 'Entrar', 'Entrar'], sign_out: ['Sign out', 'Sair', 'Salir'], sign_in_google: ['Sign in with Google', 'Entrar com Google', 'Entrar con Google'],
+  sign_in_title: ['Sign in to continue', 'Entre para continuar', 'Inicia sesión para continuar'], sign_in_failed: ['Could not sign in.', 'Não foi possível entrar.', 'No se pudo entrar.'],
+  offline_note: ['Building, programming and testing robots work without an account, even offline.', 'Montar, programar e testar robôs funciona sem conta, até sem internet.', 'Construir, programar y probar robots funciona sin cuenta, incluso sin internet.'],
+  // projects
+  projects: ['Projects', 'Projetos', 'Proyectos'], new_project: ['New project', 'Novo projeto', 'Nuevo proyecto'], my_robot: ['My robot', 'Meu robô', 'Mi robot'],
+  export_file: ['Save file', 'Salvar arquivo', 'Guardar archivo'], import_file: ['Open file', 'Abrir arquivo', 'Abrir archivo'],
+  projects_in_browser: ['Saved in this browser', 'Salvos neste navegador', 'Guardados en este navegador'], no_projects: ['No projects yet.', 'Nenhum projeto ainda.', 'Aún no hay proyectos.'],
+  delete_project_q: ['Delete "{name}" from this browser?', 'Excluir "{name}" deste navegador?', '¿Eliminar "{name}" de este navegador?'],
+  team_project_open: ['You are editing your team robot. Changes are shared with your teammates.', 'Você está editando o robô da equipe. As mudanças aparecem para os colegas.', 'Estás editando el robot del equipo. Los cambios se comparten con tus compañeros.'],
+  start_from: ['Start from', 'Começar com', 'Empezar con'], start_from_preset: ['Start from a ready robot…', 'Começar de um robô pronto…', 'Empezar con un robot listo…'],
+  preset_line: ['Line follower', 'Seguidor de linha', 'Seguidor de línea'], preset_sumo: ['Sumo 3 kg', 'Sumô 3 kg', 'Sumo 3 kg'], preset_minisumo: ['Mini sumo', 'Mini sumô', 'Minisumo'],
+  preset_gripper: ['Rescue with gripper', 'Resgate com garra', 'Rescate con garra'], preset_empty: ['Empty', 'Vazio', 'Vacío'],
+  project_too_big: ['The project is too big to sync (large 3D models). Use smaller models.', 'O projeto ficou grande demais para sincronizar (modelos 3D pesados). Use modelos menores.', 'El proyecto es demasiado grande para sincronizar. Usa modelos más pequeños.'],
+  save_failed: ['Could not save to the cloud. Trying again…', 'Não foi possível salvar na nuvem. Tentando de novo…', 'No se pudo guardar en la nube. Reintentando…'],
+  team_project_opened: ['Team robot "{name}" opened. Everyone online edits together.', 'Robô da equipe "{name}" aberto. Quem estiver online edita junto.', 'Robot del equipo "{name}" abierto. Todos los conectados editan juntos.'],
+  // builder
+  parts: ['Parts', 'Peças', 'Piezas'], robot_parts: ['Robot parts', 'Peças do robô', 'Piezas del robot'], robot: ['Robot', 'Robô', 'Robot'],
+  part_block: ['Block', 'Bloco', 'Bloque'], part_plate: ['Plate', 'Placa', 'Placa'], part_cylinder: ['Cylinder', 'Cilindro', 'Cilindro'], part_sphere: ['Sphere', 'Esfera', 'Esfera'],
+  part_wheel: ['Wheel', 'Roda', 'Rueda'], part_caster: ['Caster ball', 'Roda boba', 'Rueda loca'], part_distance: ['Distance sensor', 'Sensor de distância', 'Sensor de distancia'],
+  part_color: ['Colour sensor', 'Sensor de cor', 'Sensor de color'], part_touch: ['Touch sensor', 'Sensor de toque', 'Sensor de tacto'], part_servo: ['Servo motor', 'Servo motor', 'Servomotor'],
+  part_led: ['LED', 'LED', 'LED'], part_model: ['3D model', 'Modelo 3D', 'Modelo 3D'],
+  add_claw: ['Ready gripper', 'Garra pronta', 'Garra lista'], import_model: ['Import 3D model', 'Importar modelo 3D', 'Importar modelo 3D'],
+  replace_robot_q: ['Replace the current robot with this one?', 'Trocar o robô atual por este?', '¿Reemplazar el robot actual por este?'],
+  empty_robot: ['No parts yet. Add a block, wheels and sensors, or start from a ready robot.', 'Nenhuma peça ainda. Adicione um bloco, rodas e sensores, ou comece de um robô pronto.', 'Sin piezas. Añade un bloque, ruedas y sensores, o empieza con un robot listo.'],
+  move: ['Move (W)', 'Mover (W)', 'Mover (W)'], rotate: ['Rotate (E)', 'Girar (E)', 'Rotar (E)'], snap: ['Snap to grid', 'Encaixar na grade', 'Ajustar a la cuadrícula'],
+  duplicate: ['Duplicate', 'Duplicar', 'Duplicar'], mirror: ['Mirror to the other side', 'Espelhar para o outro lado', 'Reflejar al otro lado'], undo: ['Undo', 'Desfazer', 'Deshacer'], redo: ['Redo', 'Refazer', 'Rehacer'],
+  test_wheels: ['Show how wheels turn when driving forward', 'Mostrar como as rodas giram para frente', 'Mostrar cómo giran las ruedas al avanzar'], reset_view: ['Reset view', 'Centralizar visão', 'Centrar vista'],
+  check_rules: ['Check against rules…', 'Conferir com as regras…', 'Comprobar con las reglas…'], fits_rules: ['Fits the rules', 'Dentro das regras', 'Dentro de las reglas'],
+  limit_width: ['Width', 'Largura', 'Ancho'], limit_length: ['Length', 'Comprimento', 'Largo'], limit_height: ['Height', 'Altura', 'Altura'], limit_mass: ['Mass', 'Massa', 'Masa'],
+  wheels_one_side: ['Wheels only on one side: put wheels on the left (+X) and right (−X).', 'Rodas só de um lado: coloque rodas na esquerda (+X) e na direita (−X).', 'Ruedas solo de un lado: pon ruedas a la izquierda (+X) y derecha (−X).'],
+  builder_help: ['Click a part to select it, drag the arrows to move it and the rings to rotate it. The green arrow on the floor shows the front of the robot. Parts attached to a servo move with it: that is how you build your own grippers and arms.', 'Clique numa peça para selecionar, arraste as setas para mover e os anéis para girar. A seta verde no chão mostra a frente do robô. Peças presas a um servo se movem com ele: é assim que você monta suas próprias garras e braços.', 'Haz clic en una pieza para seleccionarla, arrastra las flechas para moverla y los anillos para rotarla. La flecha verde en el suelo muestra el frente. Las piezas sujetas a un servo se mueven con él: así construyes tus propias garras y brazos.'],
+  parts_count: ['Parts', 'Peças', 'Piezas'], attached_to: ['Attached to', 'Preso em', 'Sujeto a'], main_body: ['Main body', 'Corpo principal', 'Cuerpo principal'],
+  position_cm: ['Position X / Y / Z (cm)', 'Posição X / Y / Z (cm)', 'Posición X / Y / Z (cm)'], rotation_deg: ['Rotation X / Y / Z (degrees)', 'Rotação X / Y / Z (graus)', 'Rotación X / Y / Z (grados)'],
+  size_cm: ['Size X / Y / Z (cm)', 'Tamanho X / Y / Z (cm)', 'Tamaño X / Y / Z (cm)'], mass_g: ['Mass (g)', 'Massa (g)', 'Masa (g)'], port: ['Port', 'Porta', 'Puerto'],
+  radius_cm: ['Radius (cm)', 'Raio (cm)', 'Radio (cm)'], width_cm: ['Width (cm)', 'Largura (cm)', 'Ancho (cm)'], range_cm: ['Range (cm)', 'Alcance (cm)', 'Alcance (cm)'],
+  wheel_direction: ['Turning direction', 'Sentido de giro', 'Sentido de giro'], dir_auto: ['Automatic (forward is forward)', 'Automático (frente é frente)', 'Automático (adelante es adelante)'],
+  dir_normal: ['Normal', 'Normal', 'Normal'], dir_inverted: ['Inverted', 'Invertido', 'Invertido'], wheel_side: ['Side', 'Lado', 'Lado'],
+  side_auto: ['Automatic', 'Automático', 'Automático'], side_left: ['Left', 'Esquerda', 'Izquierda'], side_right: ['Right', 'Direita', 'Derecha'], side_none: ['Centre', 'Centro', 'Centro'],
+  max_rpm: ['Top speed (rpm)', 'Velocidade máxima (rpm)', 'Velocidad máxima (rpm)'], torque: ['Torque (N·m)', 'Torque (N·m)', 'Par (N·m)'], grip: ['Grip', 'Aderência', 'Agarre'],
+  wheel_help: ['The wheel spins around its red X axis. "Automatic" makes positive speeds always drive the robot forward, whatever way you rotated the wheel. Left wheels go on +X, right wheels on −X.', 'A roda gira em torno do seu eixo X (vermelho). "Automático" faz velocidades positivas sempre levarem o robô para frente, não importa como você girou a roda. Rodas da esquerda ficam em +X e da direita em −X.', 'La rueda gira alrededor de su eje X (rojo). "Automático" hace que las velocidades positivas siempre lleven el robot hacia adelante. Las ruedas izquierdas van en +X y las derechas en −X.'],
+  distance_help: ['Measures along its local Z axis (blue arrow) up to the range.', 'Mede ao longo do seu eixo Z (seta azul) até o alcance.', 'Mide a lo largo de su eje Z (flecha azul) hasta el alcance.'],
+  color_help: ['Looks along its local Z axis. Point it down, 1–3 cm above the floor, to read lines.', 'Olha ao longo do seu eixo Z. Aponte para baixo, a 1–3 cm do chão, para ler linhas.', 'Mira a lo largo de su eje Z. Apúntalo hacia abajo, a 1–3 cm del suelo, para leer líneas.'],
+  servo_min: ['Minimum angle', 'Ângulo mínimo', 'Ángulo mínimo'], servo_max: ['Maximum angle', 'Ângulo máximo', 'Ángulo máximo'], servo_start: ['Start angle', 'Ângulo inicial', 'Ángulo inicial'],
+  servo_help: ['Parts attached to this servo rotate with it around its red X axis. Use it for arms, lifts and claw fingers.', 'Peças presas a este servo giram com ele em torno do eixo X (vermelho). Use para braços, elevadores e dedos de garra.', 'Las piezas sujetas a este servo giran con él alrededor de su eje X (rojo). Úsalo para brazos, elevadores y dedos de garra.'],
+  scale: ['Scale', 'Escala', 'Escala'], collider: ['Collision shape', 'Forma de colisão', 'Forma de colisión'], collider_box: ['Box', 'Caixa', 'Caja'], collider_hull: ['Wrapped shape', 'Forma envolvente', 'Forma envolvente'], collider_none: ['Decoration only', 'Só enfeite', 'Solo decoración'],
+  model_size: ['Size', 'Tamanho', 'Tamaño'], model_imported: ['Model imported', 'Modelo importado', 'Modelo importado'], model_too_big: ['File too big (max 1.5 MB).', 'Arquivo grande demais (máx. 1,5 MB).', 'Archivo demasiado grande (máx. 1,5 MB).'],
+  model_failed: ['Could not read this model (use GLB, STL or OBJ).', 'Não foi possível ler o modelo (use GLB, STL ou OBJ).', 'No se pudo leer el modelo (usa GLB, STL u OBJ).'],
+  claw_lift: ['Lift', 'Elevador', 'Elevador'], claw_left: ['Claw left', 'Garra esquerda', 'Garra izquierda'], claw_right: ['Claw right', 'Garra direita', 'Garra derecha'],
+  claw_arm: ['Arm', 'Braço', 'Brazo'], claw_finger: ['Finger', 'Dedo', 'Dedo'],
+  claw_added: ['Gripper added: {a} lifts (positive = up), {b} and {c} open the fingers (positive = open).', 'Garra adicionada: {a} levanta (positivo = sobe), {b} e {c} abrem os dedos (positivo = abre).', 'Garra añadida: {a} levanta (positivo = sube), {b} y {c} abren los dedos (positivo = abre).'],
+  // program view
+  lang_blocks: ['Blocks', 'Blocos', 'Bloques'], console: ['Console', 'Console', 'Consola'], clear: ['Clear', 'Limpar', 'Limpiar'], drag_resize: ['Drag to resize', 'Arraste para redimensionar', 'Arrastra para cambiar el tamaño'],
+  examples: ['Examples…', 'Exemplos…', 'Ejemplos…'], commands: ['Commands', 'Comandos', 'Comandos'], see_code: ['See code', 'Ver código', 'Ver código'],
+  replace_code_q: ['Replace your code with this example?', 'Trocar seu código por este exemplo?', '¿Reemplazar tu código por este ejemplo?'],
+  code_from_blocks: ['Code made by your blocks', 'Código gerado pelos blocos', 'Código generado por los bloques'], copy_to: ['Copy to', 'Copiar para', 'Copiar a'],
+  api_move: ['Movement', 'Movimento', 'Movimiento'], api_sense: ['Sensors', 'Sensores', 'Sensores'], api_arm: ['Servos and grippers', 'Servos e garras', 'Servos y garras'], api_control: ['Control', 'Controle', 'Control'],
+  api_ports_help: ['Sensors can be named by number (1 = first sensor of that kind) or by port ("D1", "C2"…). Every command has a Portuguese, English and Spanish name.', 'Sensores podem ser chamados pelo número (1 = primeiro sensor daquele tipo) ou pela porta ("D1", "C2"…). Todo comando tem nome em português, inglês e espanhol.', 'Los sensores se pueden llamar por número (1 = primer sensor de ese tipo) o por puerto ("D1", "C2"…). Cada comando tiene nombre en portugués, inglés y español.'],
+  opp_example: ['Opponent: example robot', 'Adversário: robô de exemplo', 'Rival: robot de ejemplo'], opp_none: ['No opponent', 'Sem adversário', 'Sin rival'], opp_file: ['Opponent from file…', 'Adversário de um arquivo…', 'Rival desde archivo…'],
+  opponent_bot: ['Rival bot', 'Robô rival', 'Robot rival'], run: ['Run', 'Rodar', 'Ejecutar'], run_again: ['Run again', 'Rodar de novo', 'Ejecutar otra vez'], running: ['Running', 'Rodando', 'Ejecutando'],
+  stop: ['Stop', 'Parar', 'Detener'], pause: ['Pause', 'Pausar', 'Pausar'], speed: ['Simulation speed', 'Velocidade da simulação', 'Velocidad de simulación'], camera: ['Camera', 'Câmera', 'Cámara'],
+  cam_free: ['Free camera', 'Câmera livre', 'Cámara libre'], cam_follow: ['Follow robot', 'Seguir robô', 'Seguir robot'], cam_top: ['Top view', 'Vista de cima', 'Vista superior'],
+  sensor_beams: ['Show sensor beams', 'Mostrar feixes dos sensores', 'Mostrar haces de sensores'], record_video: ['Record video', 'Gravar vídeo', 'Grabar video'], recording: ['Recording… press again to stop and download.', 'Gravando… toque de novo para parar e baixar.', 'Grabando… pulsa otra vez para detener y descargar.'],
+  rules: ['Rules', 'Regras', 'Reglas'], rules_editable_note: ['Teachers can change time, rounds and robot limits when they create a tournament.', 'O professor pode mudar tempo, rounds e limites do robô ao criar um torneio.', 'El profesor puede cambiar tiempo, rondas y límites al crear un torneo.'],
+  started: ['Program started.', 'Programa iniciado.', 'Programa iniciado.'], program_finished: ['Program finished.', 'Programa terminou.', 'Programa terminado.'],
+  pressed: ['pressed', 'apertado', 'presionado'], released: ['free', 'solto', 'libre'], gyro: ['Gyro', 'Giroscópio', 'Giroscopio'],
+  ev_challenge: ['Challenge passed', 'Desafio vencido', 'Desafío superado'], ev_victim: ['Victim found', 'Vítima encontrada', 'Víctima encontrada'], ev_room: ['Entered the rescue room', 'Entrou na sala de resgate', 'Entró en la sala de rescate'],
+  ev_wrong_victim: ['No victim here (−5)', 'Nenhuma vítima aqui (−5)', 'No hay víctima aquí (−5)'], ev_black_tile: ['Black tile (−10)', 'Ladrilho preto (−10)', 'Baldosa negra (−10)'],
+  ch_intersection: ['intersection', 'interseção', 'intersección'], ch_gap: ['gap', 'gap', 'hueco'], ch_obstacle: ['obstacle', 'obstáculo', 'obstáculo'],
+  ch_red: ['red', 'vermelha', 'roja'], ch_yellow: ['yellow', 'amarela', 'amarilla'], ch_green: ['green', 'verde', 'verde'],
+  winner_is: ['{name} wins!', '{name} venceu!', '¡{name} gana!'], draw: ['Draw', 'Empate', 'Empate'], finished: ['Finished', 'Fim', 'Fin'],
+  reason_ring_out: ['A robot left the ring.', 'Um robô saiu do ringue.', 'Un robot salió del ring.'], reason_pit: ['A robot fell into a pit.', 'Um robô caiu no buraco.', 'Un robot cayó al pozo.'],
+  reason_immobile: ['A robot stayed still for too long.', 'Um robô ficou parado tempo demais.', 'Un robot quedó inmóvil demasiado tiempo.'], reason_time: ['Time is up.', 'O tempo acabou.', 'Se acabó el tiempo.'],
+  reason_lap: ['Lap complete!', 'Volta completa!', '¡Vuelta completa!'], reason_fell: ['The robot fell off the field.', 'O robô caiu do campo.', 'El robot cayó del campo.'], reason_goal: ['Goal reached!', 'Chegou ao objetivo!', '¡Llegó a la meta!'],
+  reason_all_rescued: ['All victims rescued!', 'Todas as vítimas resgatadas!', '¡Todas las víctimas rescatadas!'], reason_exit: ['Back at the start: exit bonus!', 'Voltou ao início: bônus de saída!', 'De vuelta al inicio: ¡bono de salida!'], reason_stopped: ['Stopped.', 'Parado.', 'Detenido.'],
+  note_alive: ['Live victims', 'Vítimas vivas', 'Víctimas vivas'], note_dead: ['Dead victims', 'Vítimas mortas', 'Víctimas muertas'], note_victims: ['Victims', 'Vítimas', 'Víctimas'], note_tiles: ['Tiles', 'Ladrilhos', 'Baldosas'],
+  note_lap_time: ['Lap time', 'Tempo da volta', 'Tiempo de vuelta'], note_time: ['Time', 'Tempo', 'Tiempo'],
+  color_preto: ['black', 'preto', 'negro'], color_branco: ['white', 'branco', 'blanco'], color_cinza: ['gray', 'cinza', 'gris'], color_vermelho: ['red', 'vermelho', 'rojo'],
+  color_laranja: ['orange', 'laranja', 'naranja'], color_amarelo: ['yellow', 'amarelo', 'amarillo'], color_verde: ['green', 'verde', 'verde'], color_azul: ['blue', 'azul', 'azul'],
+  color_roxo: ['purple', 'roxo', 'morado'], color_nenhuma: ['none', 'nenhuma', 'ninguno'],
+  // blocks
+  cat_move: ['Movement', 'Movimento', 'Movimiento'], cat_sense: ['Sensors', 'Sensores', 'Sensores'], cat_arm: ['Servos', 'Servos', 'Servos'], cat_control: ['Control', 'Controle', 'Control'],
+  cat_logic: ['Logic', 'Lógica', 'Lógica'], cat_loops: ['Loops', 'Repetição', 'Bucles'], cat_math: ['Math', 'Matemática', 'Matemáticas'], cat_text: ['Text', 'Texto', 'Texto'],
+  cat_variables: ['Variables', 'Variáveis', 'Variables'], cat_functions: ['Functions', 'Funções', 'Funciones'],
+  blk_forever: ['repeat forever', 'repetir para sempre', 'repetir siempre'], blk_forward: ['drive forward, speed', 'andar para frente, velocidade', 'avanzar, velocidad'],
+  blk_backward: ['drive backward, speed', 'andar para trás, velocidade', 'retroceder, velocidad'], blk_turn_left: ['spin left, speed', 'girar à esquerda, velocidade', 'girar a la izquierda, velocidad'],
+  blk_turn_right: ['spin right, speed', 'girar à direita, velocidade', 'girar a la derecha, velocidad'], blk_stop: ['stop motors', 'parar motores', 'detener motores'],
+  blk_motors_left: ['motors: left', 'motores: esquerda', 'motores: izquierda'], blk_motors_right: ['right', 'direita', 'derecha'], blk_motor: ['motor', 'motor', 'motor'], blk_speed: ['speed', 'velocidade', 'velocidad'],
+  blk_turn_degrees: ['turn degrees', 'girar graus', 'girar grados'], blk_turn_degrees_tip: ['Positive turns right, negative turns left.', 'Positivo vira à direita, negativo à esquerda.', 'Positivo gira a la derecha, negativo a la izquierda.'],
+  blk_drive_cm: ['drive cm', 'andar cm', 'avanzar cm'], blk_servo: ['servo', 'servo', 'servo'], blk_angle: ['to angle', 'para o ângulo', 'al ángulo'],
+  blk_distance: ['distance (cm) of sensor', 'distância (cm) do sensor', 'distancia (cm) del sensor'], blk_color: ['colour of sensor', 'cor do sensor', 'color del sensor'],
+  blk_color_sensor: ['colour sensor', 'sensor de cor', 'sensor de color'], blk_sees: ['sees', 'vê', 've'], blk_light: ['brightness of sensor', 'claridade do sensor', 'brillo del sensor'],
+  blk_touch: ['touch sensor pressed', 'sensor de toque apertado', 'sensor de tacto presionado'], blk_gyro: ['gyro (degrees)', 'giroscópio (graus)', 'giroscopio (grados)'],
+  blk_encoder: ['encoder (degrees) of motor', 'encoder (graus) do motor', 'encoder (grados) del motor'], blk_reset_encoders: ['reset encoders', 'zerar encoders', 'reiniciar encoders'],
+  blk_time: ['time (s)', 'tempo (s)', 'tiempo (s)'], blk_wait: ['wait', 'esperar', 'esperar'], blk_print: ['print', 'escrever', 'escribir'], blk_beep: ['beep', 'bip', 'pitido'],
+  blk_led: ['LED colour', 'cor do LED', 'color del LED'], blk_report_victim: ['report victim', 'sinalizar vítima', 'reportar víctima'],
+  // tournaments
+  tournaments: ['Tournaments', 'Torneios', 'Torneos'], new_tournament: ['New tournament', 'Novo torneio', 'Nuevo torneo'], edit_tournament: ['Edit tournament', 'Editar torneio', 'Editar torneo'],
+  tour_signin_why: ['Tournaments are created by teachers. Students register their team with their accounts.', 'Os torneios são criados pelos professores. Os alunos inscrevem a equipe com suas contas.', 'Los torneos los crean los profesores. Los alumnos inscriben su equipo con sus cuentas.'],
+  tour_teacher_lead: ['Create tournaments, approve the teams that register and run the matches live.', 'Crie torneios, aprove as equipes que se inscreverem e rode as partidas ao vivo.', 'Crea torneos, aprueba a los equipos inscritos y juega las partidas en vivo.'],
+  tour_student_lead: ['Register your team in an open tournament. Your teacher approves the teams that take part.', 'Inscreva sua equipe num torneio aberto. O professor aprova as equipes que vão participar.', 'Inscribe a tu equipo en un torneo abierto. El profesor aprueba a los equipos que participan.'],
+  my_tournaments: ['My tournaments', 'Meus torneios', 'Mis torneos'], open_tournaments: ['Tournaments', 'Torneios', 'Torneos'], no_tournaments_yet: ['You have not created a tournament yet.', 'Você ainda não criou nenhum torneio.', 'Aún no creaste ningún torneo.'],
+  no_open_tournaments: ['No tournaments yet.', 'Nenhum torneio por enquanto.', 'No hay torneos por ahora.'], live_now: ['Live', 'Ao vivo', 'En vivo'],
+  status: ['Status', 'Situação', 'Estado'], status_open: ['Registration open', 'Inscrições abertas', 'Inscripción abierta'], status_closed: ['Registration closed', 'Inscrições encerradas', 'Inscripción cerrada'],
+  status_running: ['In progress', 'Em andamento', 'En curso'], status_finished: ['Finished', 'Encerrado', 'Terminado'], status_pending: ['Waiting for approval', 'Aguardando aprovação', 'Esperando aprobación'],
+  status_approved: ['Approved', 'Aprovada', 'Aprobado'], status_rejected: ['Not approved', 'Não aprovada', 'No aprobado'], status_draft: ['Draft', 'Rascunho', 'Borrador'],
+  title: ['Title', 'Título', 'Título'], description: ['Description', 'Descrição', 'Descripción'], competition: ['Competition', 'Competição', 'Competición'],
+  tour_title_ph: ['e.g. School sumo cup 2027', 'ex.: Copa de sumô da escola 2027', 'ej.: Copa de sumo escolar 2027'], duration_s: ['Match time (s)', 'Tempo da partida (s)', 'Tiempo de partida (s)'],
+  rounds: ['Rounds', 'Rounds', 'Rondas'], round: ['Round', 'Round', 'Ronda'], max_teams: ['Max. teams', 'Máx. equipes', 'Máx. equipos'], registration_until: ['Registration until', 'Inscrições até', 'Inscripción hasta'],
+  robot_limits: ['Robot limits', 'Limites do robô', 'Límites del robot'], limits_note: ['Leave empty for no limit. Values come from the rules of the chosen competition and can be changed.', 'Deixe vazio para não limitar. Os valores vêm das regras da competição escolhida e podem ser alterados.', 'Deja vacío para no limitar. Los valores vienen de las reglas y se pueden cambiar.'],
+  duration: ['Time', 'Tempo', 'Tiempo'], watch_live: ['Watch live', 'Assistir ao vivo', 'Ver en vivo'], teacher_panel: ['Teacher panel', 'Painel do professor', 'Panel del profesor'],
+  requests: ['Registration requests', 'Pedidos de inscrição', 'Solicitudes de inscripción'], no_requests: ['No requests waiting.', 'Nenhum pedido aguardando.', 'No hay solicitudes pendientes.'],
+  approved_teams: ['Approved teams', 'Equipes aprovadas', 'Equipos aprobados'], rejected_teams: ['Teams not approved', 'Equipes não aprovadas', 'Equipos no aprobados'],
+  approve: ['Approve', 'Aprovar', 'Aprobar'], reject: ['Reject', 'Recusar', 'Rechazar'], outside_limits: ['outside the limits', 'fora dos limites', 'fuera de los límites'],
+  make_bracket: ['Make the bracket', 'Montar as chaves', 'Armar las llaves'], make_runs: ['Make the run order', 'Montar a ordem das rodadas', 'Armar el orden'],
+  schedule_q: ['Create the matches now? Existing matches will be replaced.', 'Criar as partidas agora? As partidas atuais serão substituídas.', '¿Crear las partidas ahora? Las actuales se reemplazarán.'],
+  delete_tournament_q: ['Delete this tournament for everyone?', 'Excluir este torneio para todos?', '¿Eliminar este torneo para todos?'],
+  your_team: ['Your team', 'Sua equipe', 'Tu equipo'], need_team: ['You need a team to register. Create one or join with your teammates code.', 'Você precisa de uma equipe para se inscrever. Crie uma ou entre com o código dos colegas.', 'Necesitas un equipo para inscribirte. Crea uno o únete con el código de tus compañeros.'],
+  create_or_join_team: ['Create or join a team', 'Criar ou entrar numa equipe', 'Crear o unirse a un equipo'], not_registered: ['Not registered', 'Não inscrita', 'No inscrito'],
+  open_team_robot: ['Open team robot', 'Abrir robô da equipe', 'Abrir robot del equipo'], register_team: ['Register team', 'Inscrever equipe', 'Inscribir equipo'],
+  send_new_version: ['Send new robot version', 'Enviar nova versão do robô', 'Enviar nueva versión'], withdraw: ['Cancel request', 'Cancelar pedido', 'Cancelar solicitud'],
+  request_sent: ['Request sent. Your teacher will review it.', 'Pedido enviado. O professor vai analisar.', 'Solicitud enviada. Tu profesor la revisará.'], robot_updated: ['Robot version sent.', 'Nova versão do robô enviada.', 'Versión del robot enviada.'],
+  outside_limits_q: ['Your robot is outside the limits of this tournament. Send anyway?', 'Seu robô está fora dos limites deste torneio. Enviar mesmo assim?', 'Tu robot está fuera de los límites. ¿Enviar igualmente?'],
+  registration_closed: ['Registration is closed for this tournament.', 'As inscrições deste torneio estão encerradas.', 'La inscripción de este torneo está cerrada.'],
+  approval_note: ['The robot and program you send are frozen for the tournament. While registration is open you can send a new version.', 'O robô e o programa enviados ficam guardados para o torneio. Enquanto as inscrições estiverem abertas você pode enviar uma nova versão.', 'El robot y el programa enviados quedan guardados. Mientras la inscripción esté abierta puedes enviar otra versión.'],
+  bye: ['(bye)', '(folga)', '(libre)'], bracket: ['Bracket', 'Chaves', 'Llaves'], runs: ['Runs', 'Rodadas', 'Rondas'], ranking: ['Ranking', 'Classificação', 'Clasificación'],
+  final: ['Final', 'Final', 'Final'], semifinal: ['Semifinal', 'Semifinal', 'Semifinal'], quarterfinal: ['Quarterfinal', 'Quartas de final', 'Cuartos de final'],
+  broadcast: ['Broadcast live', 'Transmitir ao vivo', 'Transmitir en vivo'], viewers: ['watching', 'assistindo', 'viendo'],
+  live_started: ['Live! The link was copied. Students see "Watch live" on the tournament page.', 'Ao vivo! O link foi copiado. Os alunos veem "Assistir ao vivo" na página do torneio.', '¡En vivo! El enlace se copió. Los alumnos ven "Ver en vivo" en el torneo.'],
+  live_failed: ['Could not start the broadcast.', 'Não foi possível iniciar a transmissão.', 'No se pudo iniciar la transmisión.'], next_round: ['Next round', 'Próximo round', 'Siguiente ronda'],
+  save_result: ['Save result', 'Salvar resultado', 'Guardar resultado'], result_saved: ['Result saved', 'Resultado salvo', 'Resultado guardado'], need_winner: ['Play until there is a winner.', 'Jogue até haver um vencedor.', 'Juega hasta que haya un ganador.'],
+  one_robot: ['1 robot', '1 robô', '1 robot'], two_robots: ['2 robots', '2 robôs', '2 robots'],
+  who_are_you: ['Who are you?', 'Quem é você?', '¿Quién eres?'], role_note: ['You can change this later in your account.', 'Você pode mudar isso depois na sua conta.', 'Puedes cambiarlo después en tu cuenta.'],
+  role: ['Role', 'Perfil', 'Perfil'], role_student: ['Student', 'Aluno(a)', 'Alumno(a)'], role_teacher: ['Teacher', 'Professor(a)', 'Profesor(a)'],
+  role_student_desc: ['Build robots with my team and join tournaments.', 'Montar robôs com minha equipe e participar de torneios.', 'Construir robots con mi equipo y participar en torneos.'],
+  role_teacher_desc: ['Create tournaments and approve teams.', 'Criar torneios e aprovar equipes.', 'Crear torneos y aprobar equipos.'],
+  switch_role: ['Change role', 'Trocar perfil', 'Cambiar perfil'], switch_role_q: ['Change your role to {role}?', 'Trocar seu perfil para {role}?', '¿Cambiar tu perfil a {role}?'],
+  err_permission: ['You do not have permission for this.', 'Você não tem permissão para isso.', 'No tienes permiso para esto.'],
+  err_db_missing: ['The online database is not ready yet. Ask the site owner to finish the setup.', 'O banco online ainda não está pronto. Peça ao responsável pelo site para concluir a configuração.', 'La base de datos en línea aún no está lista.'],
+  err_offline: ['No connection. Try again when you are online.', 'Sem conexão. Tente de novo quando estiver online.', 'Sin conexión. Inténtalo cuando estés en línea.'],
+  err_invalid_code: ['This team code does not exist.', 'Este código de equipe não existe.', 'Este código de equipo no existe.'], err_generic: ['Something went wrong.', 'Algo deu errado.', 'Algo salió mal.'],
+  // team
+  my_teams: ['My teams', 'Minhas equipes', 'Mis equipos'], your_teams: ['Your teams', 'Suas equipes', 'Tus equipos'],
+  team_signin_why: ['Sign in to create a team and build the same robot together, at the same time.', 'Entre para criar uma equipe e montar o mesmo robô juntos, ao mesmo tempo.', 'Entra para crear un equipo y construir el mismo robot juntos, al mismo tiempo.'],
+  team_lead: ['Everyone in the team edits the same robot and the same program. Changes appear on the others screens as they happen, with each person cursor in the code.', 'Todos da equipe editam o mesmo robô e o mesmo programa. As mudanças aparecem na tela dos outros na hora, com o cursor de cada um no código.', 'Todos en el equipo editan el mismo robot y programa. Los cambios aparecen al instante, con el cursor de cada persona.'],
+  create_team: ['Create team', 'Criar equipe', 'Crear equipo'], create_team_note: ['You get a code to share with your teammates.', 'Você recebe um código para passar aos colegas.', 'Recibes un código para compartir.'],
+  team_name: ['Team name', 'Nome da equipe', 'Nombre del equipo'], team_created: ['Team created', 'Equipe criada', 'Equipo creado'], join_team: ['Join a team', 'Entrar numa equipe', 'Unirse a un equipo'],
+  join_team_note: ['Type the 6-letter code your teammate shared.', 'Digite o código de 6 letras que seu colega passou.', 'Escribe el código de 6 letras de tu compañero.'], join: ['Join', 'Entrar', 'Unirse'],
+  joined_team: ['You joined the team', 'Você entrou na equipe', 'Te uniste al equipo'], invite_code: ['Invite code', 'Código de convite', 'Código de invitación'],
+  open_now: ['Open now', 'Aberto agora', 'Abierto ahora'], work_on_robot: ['Work on the robot', 'Trabalhar no robô', 'Trabajar en el robot'], leave: ['Leave', 'Sair', 'Salir'],
+  leave_team_q: ['Leave this team?', 'Sair desta equipe?', '¿Salir de este equipo?'], no_teams: ['You are not in a team yet.', 'Você ainda não está em nenhuma equipe.', 'Aún no estás en ningún equipo.'],
+  // live
+  live: ['Live', 'Ao vivo', 'En vivo'], live_match: ['Live match', 'Partida ao vivo', 'Partida en vivo'], connecting: ['Connecting…', 'Conectando…', 'Conectando…'],
+  live_connecting: ['Connecting…', 'Conectando…', 'Conectando…'], live_connected: ['Connected', 'Conectado', 'Conectado'], live_not_found: ['This broadcast is not on right now.', 'Esta transmissão não está no ar agora.', 'Esta transmisión no está activa.'],
+  live_ended: ['Broadcast ended or paused. Reconnecting…', 'Transmissão encerrada ou pausada. Reconectando…', 'Transmisión terminada o en pausa. Reconectando…'], live_error: ['Connection problem.', 'Problema de conexão.', 'Problema de conexión.'],
+  // docs
+  docs_start: ['Getting started', 'Começando', 'Primeros pasos'], docs_build: ['Building robots', 'Montando robôs', 'Construir robots'], docs_code: ['Programming', 'Programação', 'Programación'],
+  docs_compete: ['Competitions', 'Competições', 'Competiciones'], docs_school: ['Teams and tournaments', 'Equipes e torneios', 'Equipos y torneos'],
+  // home
+  home_kicker: ['Robotics in the browser', 'Robótica no navegador', 'Robótica en el navegador'],
+  home_title_1: ['Build, program and', 'Monte, programe e', 'Construye, programa y'], home_title_2: ['compete with 3D robots', 'dispute com robôs 3D', 'compite con robots 3D'],
+  home_lead: ['A free robot competition platform that opens in seconds on any computer or phone. Design your robot, write the program in blocks, JavaScript, Python or Portugol, and face sumo, combat, RoboCup Junior and OBR style challenges.', 'Uma plataforma gratuita de competição de robôs que abre em segundos em qualquer computador ou celular. Monte seu robô, escreva o programa em blocos, JavaScript, Python ou Portugol e enfrente desafios de sumô, combate, RoboCup Junior e OBR.', 'Una plataforma gratuita de competición de robots que abre en segundos en cualquier computadora o celular. Diseña tu robot, prográmalo en bloques, JavaScript, Python o Portugol y enfrenta retos de sumo, combate, RoboCup Junior y OBR.'],
+  home_cta_start: ['Build my robot', 'Montar meu robô', 'Construir mi robot'], home_cta_tournaments: ['Tournaments', 'Torneios', 'Torneos'],
+  home_stat_langs: ['languages', 'linguagens', 'lenguajes'], home_stat_modes: ['competition modes', 'modos de competição', 'modos de competición'], home_stat_free: ['free, no install', 'grátis, sem instalar', 'gratis, sin instalar'],
+  home_how_title: ['How it works', 'Como funciona', 'Cómo funciona'],
+  home_step1: ['Build', 'Monte', 'Construye'], home_step1_desc: ['Put blocks, wheels, sensors and servos together in 3D, or import your own models.', 'Junte blocos, rodas, sensores e servos em 3D, ou importe seus próprios modelos.', 'Une bloques, ruedas, sensores y servos en 3D, o importa tus modelos.'],
+  home_step2: ['Program', 'Programe', 'Programa'], home_step2_desc: ['Use blocks or write code. Autocomplete and error checking help as you type.', 'Use blocos ou escreva código. O autocompletar e a checagem de erros ajudam enquanto você digita.', 'Usa bloques o escribe código. El autocompletado y la revisión de errores te ayudan.'],
+  home_step3: ['Test', 'Teste', 'Prueba'], home_step3_desc: ['Run it in the arena with real physics, see the sensors and the line being executed.', 'Rode na arena com física real, veja os sensores e a linha que está sendo executada.', 'Ejecútalo con física real, mira los sensores y la línea que se ejecuta.'],
+  home_step4: ['Compete', 'Dispute', 'Compite'], home_step4_desc: ['Join your teacher tournaments and watch the matches live.', 'Participe dos torneios do seu professor e assista às partidas ao vivo.', 'Participa en los torneos de tu profesor y mira las partidas en vivo.'],
+  home_comp_title: ['Competitions ready to play', 'Competições prontas para jogar', 'Competiciones listas para jugar'],
+  home_comp_lead: ['Practice fields inspired by the most popular school robotics events. Teachers adjust time, rounds and robot limits.', 'Campos de treino inspirados nos eventos de robótica escolar mais conhecidos. O professor ajusta tempo, rounds e limites do robô.', 'Campos de práctica inspirados en los eventos de robótica escolar más conocidos. El profesor ajusta tiempo, rondas y límites.'],
+  home_lang_title: ['Four ways to program', 'Quatro jeitos de programar', 'Cuatro formas de programar'],
+  home_lang_lead: ['The same robot commands work in every language, so students can start with blocks and grow into text code.', 'Os mesmos comandos do robô funcionam em todas as linguagens: dá para começar com blocos e evoluir para código.', 'Los mismos comandos funcionan en todos los lenguajes: empieza con bloques y avanza al código.'],
+  home_blocks_desc: ['Blockly 13 with robot blocks. Great to start.', 'Blockly 13 com blocos de robô. Ótimo para começar.', 'Blockly 13 con bloques de robot. Ideal para empezar.'],
+  home_js_desc: ['The language of the web, with autocomplete.', 'A linguagem da web, com autocompletar.', 'El lenguaje de la web, con autocompletado.'],
+  home_py_desc: ['Python for robots: lists, functions, f-strings, math.', 'Python para robôs: listas, funções, f-strings, math.', 'Python para robots: listas, funciones, f-strings, math.'],
+  home_pg_desc: ['Portugol Studio style, in Portuguese.', 'No estilo do Portugol Studio, em português.', 'Estilo Portugol Studio, en portugués.'],
+  home_same_robot: ['Every program here makes the robot avoid walls.', 'Todos estes programas fazem o robô desviar de paredes.', 'Todos estos programas hacen que el robot esquive paredes.'],
+  home_feat_title: ['Made for classrooms', 'Feito para a sala de aula', 'Hecho para el aula'],
+  feat_build: ['Free 3D building', 'Montagem 3D livre', 'Construcción 3D libre'], feat_build_desc: ['Any shape, any size. Import GLB, STL and OBJ models.', 'Qualquer forma e tamanho. Importe modelos GLB, STL e OBJ.', 'Cualquier forma y tamaño. Importa GLB, STL y OBJ.'],
+  feat_sensors: ['Real sensors', 'Sensores de verdade', 'Sensores reales'], feat_sensors_desc: ['Distance, colour and line, touch, gyro and encoders.', 'Distância, cor e linha, toque, giroscópio e encoders.', 'Distancia, color y línea, tacto, giroscopio y encoders.'],
+  feat_claws: ['Grippers and arms', 'Garras e braços', 'Garras y brazos'], feat_claws_desc: ['Use the ready gripper or build your own with servos.', 'Use a garra pronta ou monte a sua com servos.', 'Usa la garra lista o construye la tuya con servos.'],
+  feat_fast: ['Fast', 'Rápido', 'Rápido'], feat_fast_desc: ['All in JavaScript: opens in seconds, runs on school computers.', 'Tudo em JavaScript: abre em segundos e roda em computadores da escola.', 'Todo en JavaScript: abre en segundos y funciona en computadoras escolares.'],
+  feat_team: ['Team editing', 'Edição em equipe', 'Edición en equipo'], feat_team_desc: ['Teammates edit the same robot and code at the same time.', 'Colegas editam o mesmo robô e código ao mesmo tempo.', 'Los compañeros editan el mismo robot y código a la vez.'],
+  feat_live: ['Live matches', 'Partidas ao vivo', 'Partidas en vivo'], feat_live_desc: ['The teacher broadcasts; everyone watches with a link.', 'O professor transmite e todos assistem por um link.', 'El profesor transmite y todos miran con un enlace.'],
+  feat_pwa: ['Installable app', 'App instalável', 'App instalable'], feat_pwa_desc: ['Install it and keep practising offline.', 'Instale e continue treinando sem internet.', 'Instálala y practica sin internet.'],
+  feat_safe: ['Safe code', 'Código seguro', 'Código seguro'], feat_safe_desc: ['Each program runs isolated, without access to the page or the internet.', 'Cada programa roda isolado, sem acesso à página nem à internet.', 'Cada programa corre aislado, sin acceso a la página ni a internet.'],
+  home_teacher_title: ['For teachers', 'Para professores', 'Para profesores'], home_student_title: ['For students', 'Para alunos', 'Para alumnos'],
+  home_teacher_1: ['Create tournaments with the rules of each competition.', 'Crie torneios com as regras de cada competição.', 'Crea torneos con las reglas de cada competición.'],
+  home_teacher_2: ['Approve or reject the teams that register.', 'Aprove ou recuse as equipes que se inscreverem.', 'Aprueba o rechaza a los equipos inscritos.'],
+  home_teacher_3: ['Generate brackets and rankings automatically.', 'Gere chaves e classificação automaticamente.', 'Genera llaves y clasificación automáticamente.'],
+  home_teacher_4: ['Broadcast the matches live to the class.', 'Transmita as partidas ao vivo para a turma.', 'Transmite las partidas en vivo a la clase.'],
+  home_student_1: ['Sign in with Google and create your team.', 'Entre com Google e crie sua equipe.', 'Entra con Google y crea tu equipo.'],
+  home_student_2: ['Build and program together, at the same time.', 'Montem e programem juntos, ao mesmo tempo.', 'Construyan y programen juntos, a la vez.'],
+  home_student_3: ['Register in open tournaments.', 'Inscrevam-se nos torneios abertos.', 'Inscríbanse en torneos abiertos.'],
+  home_student_4: ['Follow the matches and the ranking live.', 'Acompanhem as partidas e a classificação ao vivo.', 'Sigan las partidas y la clasificación en vivo.'],
+  home_cta_team: ['Create my team', 'Criar minha equipe', 'Crear mi equipo'], home_cta_teacher: ['I am a teacher', 'Sou professor(a)', 'Soy profesor(a)'],
+  home_footer: ['Robot competition platform for schools.', 'Plataforma de competição de robôs para escolas.', 'Plataforma de competición de robots para escuelas.'],
+  license_short: ['Free for non-commercial use', 'Grátis para uso não comercial', 'Gratis para uso no comercial'],
+  // errors from translators and runtime
+  e_expected: ['Expected', 'Esperava', 'Se esperaba'], e_unexpected: ['Unexpected', 'Inesperado', 'Inesperado'],
+  e_indentation: ['Indentation does not match the lines above', 'A indentação não combina com as linhas de cima', 'La sangría no coincide con las líneas de arriba'],
+  e_expected_indent: ['Indent the block after ":"', 'Indente o bloco depois do ":"', 'Sangra el bloque después de ":"'],
+  e_unterminated_string: ['Text not closed: missing quote', 'Texto sem fechar: falta uma aspa', 'Texto sin cerrar: falta una comilla'], e_unterminated_comment: ['Comment not closed', 'Comentário sem fechar', 'Comentario sin cerrar'],
+  e_unexpected_char: ['Invalid character', 'Caractere inválido', 'Carácter inválido'], e_unsupported: ['Not available for robots', 'Não disponível para robôs', 'No disponible para robots'],
+  e_bad_assign: ['Can not assign to this', 'Não dá para atribuir a isso', 'No se puede asignar a esto'], e_bad_fstring: ['Problem in the f-string', 'Problema na f-string', 'Problema en la f-string'],
+  e_name_not_defined: ['Name not defined (check spelling)', 'Nome não definido (confira a escrita)', 'Nombre no definido (revisa la escritura)'],
+  e_recursion_too_deep: ['A function called itself too many times', 'Uma função chamou a si mesma vezes demais', 'Una función se llamó a sí misma demasiadas veces'],
+  e_program_stalled: ['The program stopped answering. Do loops call a command or wait?', 'O programa parou de responder. Os laços chamam algum comando ou esperar?', 'El programa dejó de responder. ¿Los bucles llaman a algún comando o esperan?']
+};
+
+const IDX = { en: 0, pt: 1, es: 2 };
+
+export function t(key, vars) {
+  const row = D[key];
+  let s = row ? (row[IDX[lang]] ?? row[0]) : key;
+  if (vars) for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, v);
+  return s;
+}
+
+// Turns "key: detail" errors from the translators into friendly text.
+export function translateError(msg) {
+  const m = /^([a-z_]+)(?::\s*(.*))?$/.exec(String(msg));
+  if (m && D['e_' + m[1]]) return t('e_' + m[1]) + (m[2] ? ': ' + m[2] : '');
+  return String(msg);
+}
+
+export const DICT = D;
