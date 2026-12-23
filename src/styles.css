@@ -205,7 +205,7 @@ input[type=color].input { padding: 2px; height: 34px; width: 60px; }
 .role:hover { border-color: #4c6ef5; }
 .role span { color: var(--muted); font-size: 13px; }
 .team-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-.code-input { text-transform: uppercase; letter-spacing: 3px; font-family: monospace; width: 140px; }
+.code-input { text-transform: uppercase; letter-spacing: 2px; font-family: monospace; width: 200px; }
 .back { display: inline-flex; align-items: center; gap: 4px; text-decoration: none; color: var(--muted); }
 .proj-list { display: flex; flex-direction: column; gap: 4px; }
 .proj-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; background: var(--panel); }
