@@ -1,0 +1,21 @@
+home: ok
+builder: ok
+program-line-blocks: ok
+program-sumo-python: ok
+program-portugol-maze: ok
+program-js-rescue: ok
+program-remote-blocks: ok
+sensors: ok
+docs: ok
+tournaments-signed-out: ok
+account-and-team: ok
+builder-align: ok
+arena-editor: ok
+arena-copy-obr: ok
+program-obr-2026: ok
+remote-page: ok
+remote-fits: ok
+broadcast-camera: ok
+mobile: ok
+
+errors:
