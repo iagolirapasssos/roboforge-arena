@@ -354,7 +354,8 @@ export class ArenaEditorView {
       el('div', { class: 'row-btns' },
         el('button', { class: 'btn', onclick: async () => { const txt = await readFileText('.json'); if (!txt) return; try { const d = JSON.parse(txt); if (!Array.isArray(d.pieces)) throw 0; d.id = uid() + uid(); saveArenaDoc(d); close(); location.hash = '#/arenas/' + d.id; } catch { toast(t('bad_file'), 'error'); } } }, ic('upload_file'), t('import_file'))));
     const p = modal(t('ae_arenas'), body, [{ label: t('close'), value: null, cls: 'primary' }]);
-    close = () => { unsub(); document.querySelector('.modal-back')?.remove(); };
+    // closing through the dialog's own button also ends the dialog's promise
+    close = () => { unsub(); const b = [...document.querySelectorAll('.modal-back')].pop(); b?.querySelector('header .icon-btn')?.click(); };
     await p;
     unsub();
   }

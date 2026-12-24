@@ -228,7 +228,7 @@ await step('arena-editor', async () => {
 
 await step('arena-copy-obr', async () => {
   await go('#/arenas/new', 2500);
-  await page.evaluate(() => window.__rfa.views.arenas.openMenu());
+  await page.evaluate(() => { window.__rfa.views.arenas.openMenu(); });
   await page.waitForSelector('.ae-templates .btn', { timeout: 10000 });
   const btn = page.locator('.modal .ae-templates').nth(1).locator('.btn', { hasText: 'OBR' }).nth(2);
   await btn.click();
