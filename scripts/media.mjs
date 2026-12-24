@@ -29,7 +29,7 @@ async function gif(name, sel, seconds, during, slow = 1) {
   if (during) await during();
   if (shotsOnly) { await page.waitForTimeout(seconds * 1000); return shot(name, sel); }
   await page.waitForFunction((s) => [...document.querySelectorAll((s || 'body') + ' canvas')].some(c => c.width > 200), sel, { timeout: 20000 }).catch(() => {});
-  const b64 = await page.evaluate(async ({ sel, seconds }) => {
+  const record = () => page.evaluate(async ({ sel, seconds }) => {
     const canvases = [...document.querySelectorAll((sel || 'body') + ' canvas')].filter(c => c.width > 200 && c.getBoundingClientRect().width > 100 && (!c.checkVisibility || c.checkVisibility()));
     const all = [...document.querySelectorAll((sel || 'body') + ' canvas')].filter(c => c.width > 200);
     const big = (l) => l.sort((a, b) => b.width * b.height - a.width * a.height)[0];
@@ -49,6 +49,9 @@ async function gif(name, sel, seconds, during, slow = 1) {
     for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
     return btoa(bin);
   }, { sel, seconds: seconds * slow });
+  // a recording sometimes comes back empty while a page is still starting: try once more
+  let b64 = await record();
+  if (!b64) { await page.waitForTimeout(2000); b64 = await record(); }
   if (!b64) throw new Error('no canvas for ' + name);
   const webm = join(out, '.' + name + '.webm');
   writeFileSync(webm, Buffer.from(b64, 'base64'));
