@@ -122,8 +122,24 @@ export class TournamentsView {
       dropBox.checked = !!s.dropWorst;
       fillArenas(existing.customArena ? existing.customArena.id : s.arena === 'rotate' ? 'rotate' : s.arena ? 'a:' + s.arena : null);
     }
+    // Draft of the form kept in this browser, so a reload or a closed tab does not lose it.
+    const draftKey = 'rf:tourDraft:' + (existing?.id || 'new');
+    const readForm = () => ({ v: Object.fromEntries(Object.entries(f).map(([k, i]) => [k, i.value])), desc: desc.value, comp: comp.value, arena: arenaSel.value, priv: privateBox.checked, drop: dropBox.checked });
+    try {
+      const d = JSON.parse(localStorage.getItem(draftKey) || 'null');
+      if (d && Date.now() - d.at < 7 * 864e5) {
+        if (!existing && d.comp && d.comp !== comp.value) { comp.value = d.comp; applyDefaults(); }
+        for (const [k, v] of Object.entries(d.form.v || {})) if (f[k]) f[k].value = v;
+        desc.value = d.form.desc ?? desc.value; privateBox.checked = !!d.form.priv; dropBox.checked = !!d.form.drop;
+        if ([...arenaSel.options].some(o => o.value === d.form.arena)) arenaSel.value = d.form.arena;
+        toast(t('draft_restored'), 'info');
+      }
+    } catch {}
+    const saveDraft = () => { try { localStorage.setItem(draftKey, JSON.stringify({ at: Date.now(), form: readForm() })); } catch {} };
+    body.addEventListener('input', saveDraft); body.addEventListener('change', saveDraft);
     const ok = await modal(existing ? t('edit_tournament') : t('new_tournament'), body, [
       { label: t('cancel'), value: false }, { label: existing ? t('save') : t('create'), value: true, cls: 'primary', icon: 'check' }]);
+    if (ok === false) localStorage.removeItem(draftKey);
     if (!ok) return;
     const n = (v, k = 1) => (v.value === '' ? null : Number(v.value) / k);
     const data = {
@@ -144,6 +160,7 @@ export class TournamentsView {
     try {
       if (existing) { await cloud.updateTournament(existing.id, data); toast(t('saved'), 'ok'); }
       else { const id = await cloud.createTournament(this.app.user, data); location.hash = '#/tournament/' + id; }
+      localStorage.removeItem(draftKey);
     } catch (e) { toast(cloudErrorText(e), 'error'); }
     void lang;
   }

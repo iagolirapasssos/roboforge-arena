@@ -25,12 +25,15 @@ export function ic(name, cls = '') {
 }
 
 let toastBox;
-export function toast(msg, kind = 'info', ms = 3200) {
+export function toast(msg, kind = 'info', ms = 3200, action = null) {
   if (!toastBox) { toastBox = el('div', { class: 'toasts' }); document.body.append(toastBox); }
   const icon = kind === 'error' ? 'error' : kind === 'ok' ? 'check_circle' : 'info';
   const n = el('div', { class: 'toast ' + kind }, ic(icon), el('span', {}, msg));
+  const drop = () => { n.classList.add('out'); setTimeout(() => n.remove(), 300); };
+  if (action) n.append(el('button', { class: 'btn small primary', onclick: () => { drop(); action.run(); } }, action.icon ? ic(action.icon) : '', action.label),
+    el('button', { class: 'icon-btn', title: t('close'), onclick: drop }, ic('close')));
   toastBox.append(n);
-  setTimeout(() => { n.classList.add('out'); setTimeout(() => n.remove(), 300); }, ms);
+  if (ms > 0) setTimeout(drop, ms);
 }
 
 export function modal(title, body, buttons = []) {

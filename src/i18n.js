@@ -170,7 +170,7 @@ const D = {
   copy: ['Copy', 'Copiar', 'Copiar'], copied: ['Copied', 'Copiado', 'Copiado'], name: ['Name', 'Nome', 'Nombre'], color: ['Colour', 'Cor', 'Color'],
   start: ['Start', 'Iniciar', 'Iniciar'], test: ['Test', 'Testar', 'Probar'], play: ['Play', 'Jogar', 'Jugar'], done: ['Done', 'Concluída', 'Hecho'],
   not_found: ['Not found.', 'Não encontrado.', 'No encontrado.'], none_yet: ['None yet.', 'Nenhuma ainda.', 'Ninguna aún.'], by: ['by', 'por', 'por'],
-  language: ['Language', 'Idioma', 'Idioma'], install_app: ['Install app', 'Instalar app', 'Instalar app'], update_ready: ['A new version is ready. Reload to use it.', 'Há uma versão nova. Recarregue para usar.', 'Hay una versión nueva. Recarga para usarla.'],
+  language: ['Language', 'Idioma', 'Idioma'], install_app: ['Install app', 'Instalar app', 'Instalar app'], update_ready: ['A new version is ready. Your work is saved before it updates.', 'Há uma versão nova. Seu trabalho é salvo antes de atualizar.', 'Hay una versión nueva. Tu trabajo se guarda antes de actualizar.'], update_now: ['Update now', 'Atualizar agora', 'Actualizar ahora'], draft_restored: ['Unsaved tournament form restored.', 'O formulário do torneio que não foi salvo voltou.', 'Se recuperó el formulario del torneo sin guardar.'],
   bad_file: ['This file is not a RoboForge project.', 'Este arquivo não é um projeto do RoboForge.', 'Este archivo no es un proyecto de RoboForge.'],
   imported: ['Project imported', 'Projeto importado', 'Proyecto importado'], line: ['Line', 'Linha', 'Línea'], points: ['points', 'pontos', 'puntos'],
   // nav

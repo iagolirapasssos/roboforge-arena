@@ -7,7 +7,7 @@ export default defineConfig({
   worker: { format: 'es' },
   plugins: [
     VitePWA({
-      registerType: 'autoUpdate',
+      registerType: 'prompt',
       includeAssets: ['icons/*', 'docs/*'],
       manifest: {
         name: 'RoboForge Arena',

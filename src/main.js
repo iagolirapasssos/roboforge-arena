@@ -221,5 +221,12 @@ window.addEventListener('hashchange', route);
   p.saveLocal();
   route();
   watchAuth().catch((e) => console.warn('cloud unavailable', e));
-  registerSW({ immediate: true, onNeedRefresh() { toast(t('update_ready'), 'info', 6000); } });
+  // A new version never reloads the page by itself (that would lose open work):
+  // it waits for the user's click, and saves the open project first.
+  const updateSW = registerSW({ immediate: true, onNeedRefresh() {
+    toast(t('update_ready'), 'info', 0, { label: t('update_now'), icon: 'refresh', run: () => { try { app.project?.saveLocal(); } catch {} updateSW(true); } });
+  } });
+  const flush = () => { try { app.project?.saveLocal(); } catch {} };
+  addEventListener('pagehide', flush); addEventListener('beforeunload', flush);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); });
 })();
