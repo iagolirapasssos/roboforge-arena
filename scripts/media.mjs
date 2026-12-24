@@ -12,7 +12,7 @@ const shotsOnly = process.env.SHOTS_ONLY === '1';
 mkdirSync(out, { recursive: true });
 
 const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'] });
-const page = await browser.newPage({ viewport: { width: 1280, height: 760 }, deviceScaleFactor: 1, locale: process.env.LOCALE || 'pt-BR' });
+let page = await browser.newPage({ viewport: { width: 1280, height: 760 }, deviceScaleFactor: 1, locale: process.env.LOCALE || 'pt-BR' });
 const errors = [];
 page.on('pageerror', (e) => errors.push('pageerror: ' + e.message + ' ' + String(e.stack || '').split('\n').slice(0, 4).join(' | ')));
 page.on('console', (m) => { if (m.type() === 'error' && !/WebSocket|wss:|relay|ERR_|net::|peerjs|Failed to load resource/i.test(m.text())) errors.push('console: ' + m.text()); });
@@ -64,7 +64,21 @@ const steps = [];
 const only = process.env.ONLY ? process.env.ONLY.split(',') : null;
 const step = async (name, fn) => {
   if (only && !only.includes(name)) return;
-  try { await fn(); steps.push(name + ': ok'); } catch (e) { steps.push(name + ': FAIL ' + e.message); errors.push(name + ': ' + e.message); }
+  const t0 = Date.now();
+  console.log('step ' + name + '...');
+  let timer;
+  try {
+    // a step that hangs (for example a page stuck in a loop) fails after 4 minutes instead of blocking the rest
+    await Promise.race([fn(), new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('timed out after 240 s')), 240000); })]);
+    steps.push(name + ': ok');
+  } catch (e) {
+    steps.push(name + ': FAIL ' + e.message); errors.push(name + ': ' + e.message);
+    if (/timed out after/.test(e.message)) {
+      try { await page.close({ runBeforeUnload: false }); } catch { /* */ }
+      page = await browser.newPage({ viewport: { width: 1280, height: 760 }, deviceScaleFactor: 1, locale: process.env.LOCALE || 'pt-BR' });
+      page.on('pageerror', (er) => errors.push('pageerror: ' + er.message));
+    }
+  } finally { clearTimeout(timer); console.log(`step ${name}: ${((Date.now() - t0) / 1000).toFixed(1)} s`); }
 };
 
 await step('home', async () => {
