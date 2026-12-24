@@ -3,6 +3,7 @@
 import * as cloud from '../cloud/store.js';
 import { COMPETITIONS, getCompetition, checkLimits, withArena } from '../core/competitions.js';
 import { listArenas, customComp } from '../core/custom-arenas.js';
+import { rcjRanking } from '../core/scoring.js';
 import { getArena } from '../core/arenas.js';
 import { robotStats, normalizeDesign } from '../core/robot.js';
 import { ArenaRunner, fmtTime } from './arenarun.js';
@@ -187,6 +188,7 @@ export class TournamentsView {
     if (s.rounds) c.rounds = s.rounds;
     c.arenaPlan = tour.customArena?.pieces ? 1 : s.arena || 1;
     if (s.dropWorst != null) c.dropWorst = s.dropWorst;
+    if (c.profile === 'rcj' || ['rcj_line', 'rcj_maze'].includes(tour.competitionId)) c.rcjFinal = true;
     if (s.limits) c.limits = s.limits;
     c.pointsToWin = Math.floor((c.rounds || 1) / 2) + 1;
     return c;
@@ -256,6 +258,40 @@ export class TournamentsView {
     return box;
   }
 
+  // RoboCup Junior: each round compared with the best score of that round, worst round left out,
+  // plus the judges' rubrics (TDP, video, poster) and technical challenge.
+  _rcjRanking(tour, matches, name, isOwner, entries) {
+    const done = matches.filter(m => m.status === 'done' && m.a);
+    const teams = done.map(m => ({ id: m.a, rounds: (m.rounds?.length ? m.rounds : [m.score]).map(Number) }));
+    const judged = tour.judged || {};
+    const { rows, hasJudges } = rcjRanking(teams, judged);
+    const n = Math.max(0, ...teams.map(x => x.rounds.length));
+    const head = [t('team'), ...Array.from({ length: n }, (_, i) => `${t('round')} ${i + 1}`), t('rcj_field'), ...(hasJudges ? [t('rcj_rubrics'), t('rcj_tc')] : []), t('rcj_total')];
+    const table = el('table', { class: 'rank-table' },
+      el('thead', {}, el('tr', {}, ...head.map(h => el('th', {}, h)))),
+      el('tbody', {}, ...rows.map((r, i) => el('tr', {},
+        el('td', {}, el('b', {}, `${i + 1}. ${name(r.id)}`)),
+        ...r.norm.map((v, k) => el('td', { title: String(teams.find(x => x.id === r.id).rounds[k] ?? '') }, v.toFixed(1))),
+        el('td', {}, r.field.toFixed(1)), ...(hasJudges ? [el('td', {}, r.rubrics.toFixed(1)), el('td', {}, r.tc.toFixed(1))] : []),
+        el('td', {}, el('b', {}, r.total.toFixed(1)))))));
+    const box = el('div', {}, el('h3', {}, t('ranking')), el('p', { class: 'muted small' }, t(hasJudges ? 'rcj_rank_help' : 'rcj_rank_help_field')), table);
+    if (isOwner) {
+      const ids = [...new Set([...entries.filter(e => e.status === 'approved').map(e => e.id), ...done.map(m => m.a)])];
+      const inputs = {};
+      const num = (id, k) => { const i = el('input', { class: 'input', type: 'number', min: 0, step: 0.5, value: judged[id]?.[k] ?? '' }); (inputs[id] ||= {})[k] = i; return i; };
+      box.append(el('details', { class: 'judges' }, el('summary', {}, ic('rate_review'), t('rcj_judges')),
+        el('p', { class: 'muted small' }, t('rcj_judges_help')),
+        el('table', { class: 'rank-table' }, el('thead', {}, el('tr', {}, ...[t('team'), 'TDP', t('rcj_video'), t('rcj_poster'), t('rcj_tc')].map(h => el('th', {}, h)))),
+          el('tbody', {}, ...ids.map(id => el('tr', {}, el('td', {}, name(id)), ...['tdp', 'video', 'poster', 'tc'].map(k => el('td', {}, num(id, k))))))),
+        el('button', { class: 'btn primary', onclick: async () => {
+          const out = {};
+          for (const [id, ks] of Object.entries(inputs)) for (const [k, i] of Object.entries(ks)) if (i.value !== '') (out[id] ||= {})[k] = Number(i.value);
+          try { await cloud.updateTournament(tour.id, { judged: out }); toast(t('saved'), 'ok'); } catch (e) { toast(cloudErrorText(e), 'error'); }
+        } }, ic('save'), t('save'))));
+    }
+    return box;
+  }
+
   resultsPanel(tour, entries, matches, comp) {
     if (!matches.length) return '';
     const isOwner = tour.ownerUid === this.app.user.uid;
@@ -267,8 +303,8 @@ export class TournamentsView {
         ? el('span', { class: 'vs' }, el('b', { class: m.winner === m.a ? 'win' : '' }, name(m.a)), ` ${m.scoreA ?? ''} × ${m.scoreB ?? ''} `, el('b', { class: m.winner === m.b ? 'win' : '' }, name(m.b)))
         : el('span', { class: 'vs' }, el('b', {}, name(m.a)), m.status === 'done' ? ` · ${m.score} ${t('points')}${m.rounds?.length > 1 ? ' (' + m.rounds.join(' / ') + ')' : ''} · ${fmtTime(m.time)}` : ''),
       m.status === 'done' ? el('span', { class: 'chip ok' }, ic('check'), t('done')) : isOwner && m.a && (comp.robots === 1 || m.b) ? el('button', { class: 'btn small primary', onclick: () => this.playMatch(tour, comp, m, byId, matches) }, ic('play_arrow'), t('play')) : ''));
-    const ranking = comp.robots === 1 ? el('div', {}, el('h3', {}, t('ranking')), el('ol', { class: 'ranking' },
-      ...matches.filter(m => m.status === 'done').sort((a, b) => (b.score - a.score) || (a.time - b.time)).map(m => el('li', {}, el('b', {}, name(m.a)), ` ${m.score} ${t('points')} · ${fmtTime(m.time)}`)))) : '';
+    const ranking = comp.robots === 1 ? (comp.rcjFinal ? this._rcjRanking(tour, matches, name, isOwner, entries) : el('div', {}, el('h3', {}, t('ranking')), el('ol', { class: 'ranking' },
+      ...matches.filter(m => m.status === 'done').sort((a, b) => (b.score - a.score) || (a.time - b.time)).map(m => el('li', {}, el('b', {}, name(m.a)), ` ${m.score} ${t('points')} · ${fmtTime(m.time)}`))))) : '';
     return el('section', { class: 'panel-box' }, el('h2', {}, ic('scoreboard'), comp.robots > 1 ? t('bracket') : t('runs')), el('div', { class: 'matches' }, ...rows), ranking);
   }
 

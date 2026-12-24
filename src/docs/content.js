@@ -734,6 +734,8 @@ Cada competição tem várias arenas: escolha o número ao lado da competição 
 
 **Pontuação = (percurso + chegada) × multiplicadores.** Um elemento conta quando o robô chega ao ladrilho seguinte.
 
+**Nota final da RoboCup (torneio):** cada rodada é dividida pela melhor nota daquela rodada entre todas as equipes, a pior rodada sai e a média vale 60%. As rubricas (TDP 60%, vídeo 20%, pôster 20%) valem 20% e o desafio técnico 20%, cada um comparado com a melhor equipe. O professor digita as notas dos juízes em **Juízes: rubricas e desafio técnico**, na página do torneio. Sem notas dos juízes, a classificação usa só a pista. Na OBR, a nota é a soma das rodadas sem a pior.
+
 **Falha de progresso**: o botão **Falha de progresso** (em Programar e testar e no torneio) devolve o robô ao último checkpoint e começa uma nova tentativa. Ela também acontece sozinha quando o robô cai ou sai do campo e, na OBR, quando fica 10 s parado.
 
 ## Rescue Maze
@@ -767,6 +769,7 @@ Fields are **practice** fields inspired by the public rules of each event. Teach
 - Every competition has several arenas: pick the number next to the competition in **Program & test**. Sumo has one ring because its rules fix the size.
 - 2026 scoring: 5/3/1/0 points per tile by attempt since the last checkpoint; 10 per gap, speed bump, debris, intersection, dead end and ramp tile; 20 per obstacle and seesaw; victims multiply the score (RoboCup ×1.4, OBR ×1.3, OBR wrong corner ×1.1); exit bonus 60 − 5 per lack of progress after stopping 5 s on the red goal tile.
 - **Lack of progress** puts the robot back on the last checkpoint (button in Program & test and in tournaments; automatic when it falls, and after 10 s stopped in OBR).
+- **RoboCup final ranking (tournaments):** each round is divided by the best score of that round, the worst round is left out and the mean is 60%; rubrics (TDP 60%, video 20%, poster 20%) are 20% and the technical challenge 20%, each compared with the best team. Teachers type the judges' scores under **Judges: rubrics and technical challenge**. OBR adds the rounds without the worst one.
 
 ## Rescue Maze
 

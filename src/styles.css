@@ -459,3 +459,9 @@ body.transparent, body.transparent main, body.transparent .view-root { backgroun
 .field.compact span { font-size: 11px; }
 .ae-scoring { border: 1px solid var(--line); border-radius: 10px; padding: 8px; margin: 8px 0; }
 .ae-scoring h4 { margin: 2px 0 8px; display: flex; gap: 6px; align-items: center; }
+
+.rank-table { width: 100%; border-collapse: collapse; font-size: 13px; margin: 6px 0; }
+.rank-table th, .rank-table td { padding: 5px 8px; border-bottom: 1px solid var(--line); text-align: left; }
+.rank-table td .input { width: 80px; padding: 4px 6px; }
+details.judges { margin-top: 10px; }
+details.judges summary { cursor: pointer; display: flex; gap: 6px; align-items: center; font-weight: 600; }

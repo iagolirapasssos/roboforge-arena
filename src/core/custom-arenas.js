@@ -26,7 +26,7 @@ export function customComp(doc) {
     name: { en: doc.name, pt: doc.name, es: doc.name },
     info: { en: doc.description || base.info.en, pt: doc.description || base.info.pt, es: doc.description || base.info.es },
     limits: doc.limits || base.limits,
-    arenaCount: 1, profile: arena.profile || base.profile, scoring: doc.scoring || null
+    arenaCount: 1, profile: arena.profile || base.profile, scoring: doc.scoring || null, rcjFinal: (arena.profile || base.profile) === 'rcj'
   };
 }
 

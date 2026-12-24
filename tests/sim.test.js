@@ -218,3 +218,21 @@ describe('2026 rescue scoring and arena variants', () => {
     }
   });
 });
+
+describe('RoboCup final ranking (2026)', () => {
+  it('normalises each round by its best score, drops the worst round and adds judge scores', async () => {
+    const { rcjRanking } = await import('../src/core/scoring.js');
+    const teams = [{ id: 'A', rounds: [100, 50, 80] }, { id: 'B', rounds: [50, 100, 40] }];
+    const f = rcjRanking(teams);
+    // A: 1, 0.5, 1 -> drop 0.5 -> 1.0 ; B: 0.5, 1, 0.5 -> drop 0.5 -> 0.75
+    expect(f.rows[0]).toMatchObject({ id: 'A', field: 100, total: 100 });
+    expect(f.rows[1]).toMatchObject({ id: 'B', field: 75 });
+    const g = rcjRanking(teams, { A: { tdp: 50, video: 10, poster: 10, tc: 20 }, B: { tdp: 100, video: 10, poster: 10, tc: 40 } });
+    // rubrics: A 0.6*0.5+0.2+0.2 = 0.7, B 1.0 -> A 0.7 normalised
+    // A: 0.6*1 + 0.2*0.7 + 0.2*0.5 = 0.84 ; B: 0.6*0.75 + 0.2*1 + 0.2*1 = 0.85
+    expect(g.hasJudges).toBe(true);
+    expect(g.rows.map(r => r.id)).toEqual(['B', 'A']);
+    expect(g.rows[0].total).toBeCloseTo(85, 1);
+    expect(g.rows[1].total).toBeCloseTo(84, 1);
+  });
+});
