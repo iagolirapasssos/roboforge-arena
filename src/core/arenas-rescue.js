@@ -163,7 +163,8 @@ export function tileLine(variant = 'rcj', n = 1) {
 
   const r = rng((variant === 'obr' ? 2024 : 2025) + k * 31);
   const objects = [];
-  const sets = variant === 'obr' ? [[1, 1, 0, 1], [1, 0, 1], [1, 1, 1, 0, 0], [1, 1, 0], [1, 0, 1, 1], [1, 1, 1, 0]] : [[1, 1, 1, 0], [1, 1, 0], [1, 0, 1, 1, 0], [1, 1, 1], [1, 1, 0, 0], [1, 0, 1]];
+  // 2026 rules (OBR and RoboCup): exactly two live victims and one dead victim
+  const sets = [[1, 1, 0], [1, 0, 1], [0, 1, 1], [1, 1, 0], [1, 0, 1], [0, 1, 1]];
   sets[k].forEach((alive, i) => objects.push({
     type: 'ball', r: 0.025, mass: 0.04, alive: !!alive,
     color: alive ? COLORS.silver : COLORS.black,
