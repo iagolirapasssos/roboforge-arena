@@ -54,7 +54,7 @@ Building, programming and testing robots work offline, without an account.
 | `src/views/` | home, builder, program & test, tournaments, team, live viewer, docs |
 | `src/cloud/` | Accounts, teams and tournaments on Nostr relays, live team sync |
 | `src/net/` | live match broadcast |
-| `scripts/media.mjs` | browser test + documentation GIFs |
+| `scripts/media.velo` | browser test + documentation GIFs |
 
 ## Apps (work offline)
 

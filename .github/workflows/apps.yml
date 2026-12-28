@@ -49,7 +49,7 @@ jobs:
       - run: npm ci
       - run: npm test
       - name: Documentation GIFs from the published site (they work offline in the apps)
-        run: node scripts/fetch-doc-media.mjs
+        run: npx velo run scripts/fetch-doc-media.velo
       - run: npm run build
       - uses: actions/upload-artifact@v4
         with:
@@ -74,7 +74,7 @@ jobs:
         with:
           name: web-dist
           path: dist
-      - run: npx cap add android && npx cap sync android && node scripts/patch-native.mjs
+      - run: npx cap add android && npx cap sync android && npx velo run scripts/patch-native.velo
       - name: Build APK
         working-directory: android
         env:
@@ -109,7 +109,7 @@ jobs:
         with:
           name: web-dist
           path: dist
-      - run: npx cap add ios && npx cap sync ios && node scripts/patch-native.mjs
+      - run: npx cap add ios && npx cap sync ios && npx velo run scripts/patch-native.velo
       - name: Build (unsigned)
         env:
           V: ${{ needs.version.outputs.version }}
@@ -144,6 +144,7 @@ jobs:
         with:
           name: web-dist
           path: dist
+      - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Build installers
         working-directory: desktop
         shell: bash
@@ -153,6 +154,10 @@ jobs:
           npm pkg set version=${{ needs.version.outputs.version }}
           npm install --no-audit --no-fund
           npm run dist
+      - name: The program opens (Linux)
+        if: runner.os == 'Linux'
+        working-directory: desktop
+        run: timeout 90 xvfb-run -a npx electron . --no-sandbox --smoke
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-${{ matrix.os }}

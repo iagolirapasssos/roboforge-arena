@@ -8,9 +8,9 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "icons": "node scripts/icons.mjs",
-    "icons:png": "node scripts/icons-png.mjs",
-    "cap:sync": "vite build && cap sync && node scripts/patch-native.mjs",
+    "icons": "velo run scripts/icons.velo",
+    "icons:png": "velo run scripts/icons-png.velo",
+    "cap:sync": "vite build && cap sync && velo run scripts/patch-native.velo",
     "desktop": "npm run build && cd desktop && npm install && npm start"
   },
   "keywords": [],

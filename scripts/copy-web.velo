@@ -1,0 +1,26 @@
+# Copies the built web app (dist/) into desktop/app for Electron.
+use js "node:fs" { cpSync, rmSync, existsSync }
+use js "vite" { build }
+use js "velo-lang/vite" { default as velo }
+use js "node:path" { default as path }
+
+let root = path.resolve(process.cwd(), existsSync("desktop") ? "." : "..")
+let dist = path.join(root, "dist")
+let target = path.join(root, "desktop", "app")
+if not existsSync(path.join(dist, "index.html")) { throw Error('Run "npm run build" first.') }
+rmSync(target, { recursive: true, force: true })
+cpSync(dist, target, { recursive: true })
+# the installed app has everything inside; no service worker
+for f in ["sw.js", "registerSW.js"] { rmSync(path.join(target, f), { force: true }) }
+print("web app copied to desktop/app")
+
+# The Electron program is written in VelloScript too (desktop/main.velo): Electron opens JavaScript, so compile it.
+await build(to_js({
+  configFile: false, root, logLevel: "warn", plugins: [velo()],
+  ssr: { noExternal: true, external: ["electron"] },
+  build: {
+    ssr: path.join(root, "desktop", "main.velo"), outDir: path.join(root, "desktop"), emptyOutDir: false, copyPublicDir: false, target: "node22",
+    rollupOptions: { external: ["electron"], output: { format: "cjs", entryFileNames: "main.cjs" } }
+  }
+}))
+print("desktop/main.cjs built")

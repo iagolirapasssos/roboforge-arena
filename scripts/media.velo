@@ -1,0 +1,367 @@
+# End-to-end check + documentation media. Opens the built site in Chromium (software
+# WebGL), fails on page errors, and records GIFs/PNGs of the app into an output folder.
+#   npx velo run scripts/media.velo http://localhost:4173/ out-dir
+use js "playwright" { chromium }
+use js "node:fs" { mkdirSync, rmSync, writeFileSync }
+use js "node:child_process" { execFileSync }
+use js "node:path" { join }
+use js "vite" { build }
+
+let base = argv?.[0] or "http://localhost:4173/"
+let out = argv?.[1] or "media-out"
+let shotsOnly = process.env.SHOTS_ONLY == "1"
+mkdirSync(out, { recursive: true })
+
+let browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist", "--autoplay-policy=no-user-gesture-required"] })
+# The functions given to page.evaluate run inside the page, so the page needs the VelloScript runtime under the
+# name that compiled code uses. The app keeps its own, separate from this one.
+let [runtime] = await build(to_js({
+  configFile: false, publicDir: false, logLevel: "warn",
+  build: { write: false, lib: { entry: "node_modules/velo-lang/src/runtime/esm.js", formats: ["iife"], name: "VelloRuntime" } }
+}))
+let velloInPage = runtime.output[0].code + "\nglobalThis.__v = VelloRuntime.__v; delete globalThis.__velo;"
+let newPage = async options => {
+  let p = await browser.newPage(options)
+  await p.addInitScript({ content: velloInPage })
+  return p
+}
+var page = await newPage({ viewport: { width: 1280, height: 760 }, deviceScaleFactor: 1, locale: process.env.LOCALE or "pt-BR" })
+let errors = []
+let hints = []
+page.on("console", m => { if m.text().startsWith("[convert]") { hints.push(m.text()); print(m.text()) } })
+page.on("pageerror", e => errors.push("pageerror: " + e.message + " " + String(e.stack or "").split("\n").slice(0, 4).join(" | ")))
+page.on("console", m => {
+  if m.type() == "error" and not RegExp(r"WebSocket|wss:|relay|ERR_|net::|peerjs|Failed to load resource", "i").test(m.text()) { errors.push("console: " + m.text()) }
+})
+
+var nav = 0
+let go = async (hash, wait = 2500) => { nav += 1; await page.goto(base + "?n=" + nav + hash); await page.waitForTimeout(wait) }
+let shot = async (name, sel) => {
+  let el = sel ? await page["$"](sel) : nil
+  await (el or page).screenshot({ path: join(out, name + ".png"), timeout: 90000 })
+}
+
+# Records the 3D canvas inside `sel` with MediaRecorder and turns it into a GIF.
+async fn gif(name, sel, seconds, during, slow = 1) {
+  if during { await during() }
+  if shotsOnly { await page.waitForTimeout(seconds * 1000); return shot(name, sel) }
+  await page.waitForFunction(s => [...document.querySelectorAll((s or "body") + " canvas")].some(c => c.width > 200), sel, { timeout: 20000 }).catch(() => {})
+  let record = () => page.evaluate(async ({ sel, seconds }) => {
+    let canvases = [...document.querySelectorAll((sel or "body") + " canvas")].filter(c => c.width > 200 and c.getBoundingClientRect().width > 100 and (not c.checkVisibility or c.checkVisibility()))
+    let all = [...document.querySelectorAll((sel or "body") + " canvas")].filter(c => c.width > 200)
+    let big = l => l.sort((a, b) => b.width * b.height - a.width * a.height)[0]
+    let c = big(canvases) or big(all)
+    if not c { return nil }
+    let stream = c.captureStream(15)
+    let rec = MediaRecorder(stream, { mimeType: "video/webm;codecs=vp8", videoBitsPerSecond: 6e6 })
+    let chunks = []
+    rec.ondataavailable = e => e.data.size and chunks.push(e.data)
+    let done = Promise(r => { rec.onstop = r })
+    rec.start(250)
+    await Promise(r => setTimeout(r, seconds * 1000))
+    rec.stop()
+    await done
+    let buf = Uint8Array(await Blob(chunks, { type: "video/webm" }).arrayBuffer())
+    var bin = ""
+    for i in 0..buf.length step 0x8000 { bin += String.fromCharCode(...buf.subarray(i, i + 0x8000)) }
+    return btoa(bin)
+  }, { sel, seconds: seconds * slow })
+  # a recording sometimes comes back empty while a page is still starting: try once more
+  var b64 = await record()
+  if not b64 { await page.waitForTimeout(2000); b64 = await record() }
+  if not b64 { throw Error("no canvas for " + name) }
+  let webm = join(out, "." + name + ".webm")
+  writeFileSync(webm, Buffer.from(b64, "base64"))
+  execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", webm,
+    "-vf", "setpts=PTS/{slow},fps=10,scale=720:-1:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=160[p];[s1][p]paletteuse=dither=bayer:bayer_scale=4", join(out, name + ".gif")])
+  let frames = execFileSync("ffprobe", ["-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", join(out, name + ".gif")]).toString().trim()
+  rmSync(webm, { force: true })
+  print("{name}.gif: {frames} frames")
+  if Number(frames) < 5 { throw Error(name + ".gif has only " + frames + " frames") }
+}
+
+let steps = []
+let only = process.env.ONLY ? process.env.ONLY.split(",") : nil
+let step = async (name, fn_) => {
+  if only != nil and not only.includes(name) { return }
+  let t0 = Date.now()
+  print("step " + name + "...")
+  var timer = nil
+  try {
+    # a step that hangs (for example a page stuck in a loop) fails after 4 minutes instead of blocking the rest
+    await Promise.race([fn_(), Promise((_, rej) => { timer = setTimeout(() => rej(Error("timed out after 240 s")), 240000) })])
+    steps.push(name + ": ok")
+  } catch e {
+    steps.push(name + ": FAIL " + e.message)
+    errors.push(name + ": " + e.message)
+    if RegExp(r"timed out after").test(e.message) {
+      try { await page.close({ runBeforeUnload: false }) } catch {
+        #
+      }
+      page = await newPage({ viewport: { width: 1280, height: 760 }, deviceScaleFactor: 1, locale: process.env.LOCALE or "pt-BR" })
+      page.on("pageerror", er => errors.push("pageerror: " + er.message))
+    }
+  } finally { clearTimeout(timer); print("step {name}: {((Date.now() - t0) / 1000).toFixed(1)} s") }
+}
+
+await step("home", async () => {
+  await go("#/", 6000)
+  await shot("home")
+  await gif("overview", ".hero", 5)
+})
+
+await step("builder", async () => {
+  await go("#/build", 3000)
+  await page.evaluate(() => { let v = window.__rfa.views.build; v.vp.controls.autoRotate = true; v.vp.controls.autoRotateSpeed = 6 })
+  await shot("builder")
+  await gif("builder", ".view.builder", 4)
+  await page.evaluate(() => { let v = window.__rfa.views.build; v.vp.controls.autoRotateSpeed = 2; v.spinning = true; v.vp.camera.position.set(0.25, 0.12, 0.25) })
+  await gif("wheels", ".view.builder", 3)
+  await page.evaluate(() => { let v = window.__rfa.views.build; v.spinning = false; v.addClaw(); v.vp.controls.autoRotate = true; v.vp.camera.position.set(0.35, 0.22, 0.35) })
+  await page.waitForTimeout(800)
+  await gif("claw", ".view.builder", 4)
+  let parts = await page.evaluate(() => window.__rfa.project.design.parts.length)
+  if parts < 10 { throw Error("claw not added") }
+  await page.evaluate(() => document.activeElement?.blur())
+  await page.keyboard.press("Control+z")
+  await page.waitForTimeout(300)
+  let afterUndo = await page.evaluate(() => window.__rfa.project.design.parts.length)
+  if afterUndo >= parts { throw Error("Ctrl+Z did not undo (" + parts + " -> " + afterUndo + ")") }
+  await page.keyboard.press("Control+y")
+  await page.waitForTimeout(300)
+  if await page.evaluate(() => window.__rfa.project.design.parts.length) != parts { throw Error("Ctrl+Y did not redo") }
+  await page.keyboard.press("Control+z")
+})
+
+async fn runIn(comp, lang, exampleId, seconds, gifName, preset, before) {
+  await go("#/program", 3500)
+  if before { await page.evaluate(before) }
+  if preset { await page.evaluate(k => { window.__rfa.project.setDesign(window.__rfa.presets[k]()) }, preset) }
+  await page.evaluate(async ({ comp, lang, exampleId }) => {
+    let v = window.__rfa.views.program
+    v.compSel.value = comp
+    v.compSel.dispatchEvent(Event("change"))
+    v.setLang(lang)
+  }, { comp, lang, exampleId })
+  if exampleId {
+    let sel = await page["$"](".editor-tools select")
+    if sel {
+      await sel.selectOption(exampleId)
+      await page.waitForTimeout(300)
+      let ok = await page["$"](".modal button.primary")
+      if ok { await ok.click() }
+    }
+  }
+  await page.waitForTimeout(700)
+  await page.click(".run-bar .btn.primary")
+  await page.evaluate(() => { window.__rfa.views.program.runner.speed = 0.25 })
+  await gif(gifName, ".view.program", seconds, nil, 4)
+  let logText = await page["$eval"](".console", e => e.textContent)
+  let st = await page.evaluate(() => { let m = window.__rfa.views.program.runner.match; return m ? { t: m.sim.t, ...m.sim.rules.status } : nil })
+  if not st or st.t < 1 { throw Error("simulation did not advance: " + JSON.stringify(st) + " log=" + logText) }
+  let bad = await page["$$eval"](".console .log.error", els => els.map(e => e.textContent))
+  if bad.length { throw Error("program error: " + bad.join(" | ").slice(0, 300)) }
+  return st
+}
+
+await step("program-line-blocks", async () => { await runIn("line_race", "blocks", nil, 6, "program"); await shot("blocks", ".blocks-host") })
+await step("program-sumo-python", async () => { await runIn("sumo_3kg", "python", "sumo", 7, "sumo", "sumo") })
+await step("program-portugol-maze", async () => { await runIn("rcj_maze", "portugol", "maze", 6, "maze", "gripper") })
+await step("program-js-rescue", async () => { await runIn("obr", "javascript", "line", 6, "rescue", "line") })
+await step("program-remote-blocks", async () => {
+  # a pretend phone: joystick forward-right, claw button A held
+  let st = await runIn("free", "blocks", "remote", 4, "remote", nil, () => { window.__rfa.remote = { state: { on: true, x: 35, y: 80, b: { A: true }, v: { speed: 70 } }, close: () => {} } })
+  let moved = await page.evaluate(() => { let m = window.__rfa.views.program.runner.match; let p = m.sim.chassisPos(0); return Math.hypot(p.x, p.z) })
+  if not (moved > 0.05) { throw Error("remote example did not drive: " + moved + " " + JSON.stringify(st)) }
+  await shot("remote-blocks", ".blocks-host")
+})
+await step("sensors", async () => { await runIn("line_race", "python", "line", 4, "sensors", "line") })
+await step("docs", async () => { await go("#/docs/code-basics", 1500); await shot("docs") })
+await step("tournaments-signed-out", async () => { await go("#/tournaments", 1500); await shot("tournaments") })
+await step("sign-in-help", async () => {
+  await go("#/team", 1500)
+  await page.click(".center-card .row-btns .btn:nth-child(1)")
+  await page.click(".lost-code summary")
+  await shot("sign-in", ".modal")
+})
+await step("account-and-team", async () => {
+  await go("#/team", 1500)
+  await page.click(".center-card .row-btns .btn:nth-child(2)")
+  await page.fill(".account-flow form input", "ci-student-" + Date.now().toString(36))
+  await page.click(".account-flow form button[type=submit]")
+  await page.waitForSelector(".big-code", { timeout: 30000 })
+  await shot("account-code", ".modal")
+  let mail = await page.getAttribute('.acct-code a[href^="mailto:"]', "href")
+  let shown = (await page.textContent(".big-code")).trim()
+  if not decodeURIComponent(mail).includes(shown) { throw Error("the e-mail link does not carry the code") }
+  if not await page.locator(".acct-code .btn", { hasText: "password" }).count() { throw Error("no button to save in the browser") }
+  await page.check(".acct-code label.check input")
+  await page.click(".acct-code .btn.primary")
+  await page.waitForSelector(".team-actions", { timeout: 30000 })
+  await page.click(".team-actions .panel-box:first-child .btn.primary")
+  await page.fill(".modal input", "CI Team")
+  await page.click(".modal .btn.primary")
+  await page.waitForSelector(".card.team", { timeout: 40000 })
+  await shot("team")
+})
+
+await step("builder-align", async () => {
+  await go("#/build", 3000)
+  let r = await page.evaluate(() => {
+    let v = window.__rfa.views.build
+    let parts = window.__rfa.project.design.parts
+    let a = parts.find(p => p.type == "wheel")
+    let b = parts.find(p => p.type != "wheel" and p.id != a.id and not p.parent)
+    v.select(a.id)
+    v.toggleMulti(b.id)
+    return { a: a.id, b: b.id, handles: v.handles.children.length }
+  })
+  if r.handles != 10 { throw Error("align handles: " + r.handles) }
+  await page.waitForTimeout(500)
+  await shot("align", ".view.builder")
+  let ok = await page.evaluate(({ a, b }) => {
+    let v = window.__rfa.views.build
+    let before = JSON.stringify(window.__rfa.project.getPart(a).pos)
+    v.align("y_min")
+    # the first part never moves
+    return JSON.stringify(window.__rfa.project.getPart(a).pos) == before and bool(window.__rfa.project.getPart(b))
+  }, r)
+  if not ok { throw Error("align failed") }
+})
+
+await step("arena-editor", async () => {
+  await go("#/arenas/new", 3000)
+  await page.waitForSelector(".arena-editor .tile", { timeout: 20000 })
+  # build an arena from the OBR template, then add pieces the way a teacher would
+  await page.evaluate(() => { window.__rfa.views.arenas.openMenu() })
+  await page.waitForSelector(".ae-templates .btn", { timeout: 10000 })
+  await shot("arena-menu", ".modal")
+  await page.locator(".ae-templates .btn").nth(4).click()
+  await page.waitForTimeout(800)
+  await page.locator(".ae-cats .chip-btn").nth(7).click()
+  await page.waitForTimeout(300)
+  await page.evaluate(() => {
+    let v = window.__rfa.views.arenas
+    v._placeAt("victim_group", 0.45, 0.3)
+    v.change(d => { d.rules = "free"; d.size = [1.6, 1.2] })
+  })
+  await page.waitForTimeout(1200)
+  let n = await page.evaluate(() => window.__rfa.views.arenas.doc.pieces.length)
+  if n < 9 { throw Error("pieces not placed: " + n) }
+  await gif("arena-editor", ".arena-editor .stage", 4, async () => {
+    await page.evaluate(() => { let v = window.__rfa.views.arenas; v.select(v.doc.pieces[v.doc.pieces.length - 1].id) })
+  })
+  await shot("arena-editor")
+  await page.locator(".ae-top .btn.primary").click()
+  await page.waitForTimeout(3500)
+  let comp = await page.evaluate(() => window.__rfa.views.program.compId)
+  if not String(comp).startsWith("custom:") { throw Error("test did not open the custom arena: " + comp) }
+  await page.evaluate(() => window.__rfa.views.program.run())
+  await page.waitForTimeout(3000)
+  await shot("arena-test")
+  await page.evaluate(() => window.__rfa.views.program.stopRun())
+})
+
+await step("arena-copy-obr", async () => {
+  await go("#/arenas/new", 2500)
+  await page.evaluate(() => { window.__rfa.views.arenas.openMenu() })
+  await page.waitForSelector(".ae-templates .btn", { timeout: 10000 })
+  let btn = page.locator(".modal .ae-templates").nth(1).locator(".btn", { hasText: "OBR" }).nth(2)
+  await btn.click()
+  await page.waitForTimeout(1500)
+  let info = await page.evaluate(() => { let v = window.__rfa.views.arenas; return { n: v.doc.pieces.length, rules: v.doc.rules, tiles: v.arena?.course?.tiles?.length or 0 } })
+  if info.rules != "rescue_line" or info.tiles < 8 or info.n < 30 { throw Error("copy failed " + JSON.stringify(info)) }
+  # remove one wall like a teacher would
+  await page.evaluate(() => { let v = window.__rfa.views.arenas; let w = v.doc.pieces.find(p => p.kind == "raw_wall"); v.select(w.id); v.remove() })
+  await page.waitForTimeout(800)
+  await shot("arena-copy")
+})
+
+await step("program-obr-2026", async () => {
+  await go("#/program", 3000)
+  await page.evaluate(() => {
+    let v = window.__rfa.views.program
+    v.compSel.value = "obr"
+    v.compSel.dispatchEvent(Event("change"))
+    v.arenaSel.value = "3"
+    v.arenaSel.dispatchEvent(Event("change"))
+    v.setLang("javascript")
+    let ex = (window.__rfa.examples ?? []).find?.(e => e.id == "line")
+    ex
+  })
+  await page.waitForTimeout(1500)
+  let n = await page.evaluate(() => window.__rfa.views.program.arenaSel.options.length)
+  if n < 3 { throw Error("OBR has only " + n + " arenas") }
+  await page.evaluate(() => window.__rfa.views.program.run())
+  await page.waitForTimeout(3000)
+  let lopVisible = await page.evaluate(() => not window.__rfa.views.program.lopBtn.hidden)
+  if not lopVisible { throw Error("lack of progress button hidden") }
+  await page.evaluate(() => window.__rfa.views.program.lopBtn.click())
+  await page.waitForTimeout(1500)
+  let notes = await page.evaluate(() => window.__rfa.views.program.runner.match?.sim?.rules.status.notes ?? [])
+  if not notes.some(x => x.key == "lop" and x.value == "1") { throw Error("lack of progress not counted " + JSON.stringify(notes)) }
+  await shot("obr-2026")
+  await page.evaluate(() => window.__rfa.views.program.stopRun())
+})
+
+await step("remote-page", async () => { await go("#/remote/123456", 2500); await shot("remote") })
+# The CapForge app shows this page in a WebViewer below its own controls: every button must fit
+# on screen at phone-browser size, in a short WebViewer, and in landscape.
+await step("remote-fits", async () => {
+  for [w, h, inApp] in [[390, 844, false], [360, 430, true], [360, 330, true], [740, 360, false]] {
+    let p2 = await newPage({ viewport: { width: w, height: h } })
+    p2.on("pageerror", e => errors.push("remote pageerror: " + e.message))
+    if inApp { await p2.addInitScript(() => { window.AppInventor = { getWebViewString: () => '\{"light":30}', setWebViewString: () => {} } }) }
+    await p2.goto(base + "#/remote/123456")
+    await p2.waitForSelector(".rm-btn", { timeout: 15000 })
+    await p2.waitForTimeout(800)
+    let bad = await p2.evaluate(() => [...document.querySelectorAll(".rm-btn, .rm-pad, .rm-speed, .rm-foot .btn")].filter(e => {
+      let r = e.getBoundingClientRect()
+      return r.left < -1 or r.top < -1 or r.right > globalThis.innerWidth + 1 or r.bottom > globalThis.innerHeight + 1
+    }).map(e => e.className))
+    await p2.screenshot({ path: join(out, "remote-{w}x{h}.png") })
+    await p2.close()
+    if bad.length { throw Error("{w}x{h}: off screen {bad.join(", ")}") }
+  }
+})
+
+await step("broadcast-camera", async () => {
+  await go("#/program", 3500)
+  let key = "CI" + Date.now().toString(36).toUpperCase()
+  await page.evaluate(async (key) => {
+    let { LiveHost, streamPeerId } = await window.__rfa.mods.live()
+    let v = window.__rfa.views.program
+    v.compSel.value = "sumo_mini"
+    v.compSel.dispatchEvent(Event("change"))
+    let host = new LiveHost({ id: await streamPeerId(key), title: "CI" })
+    await host.open()
+    window.__host = host
+    v.runner.listeners = { onSetup: s => host.setup(s), onFrame: (tf, st) => host.frame(tf, st) }
+  }, key)
+  let cam = await newPage({ viewport: { width: 1280, height: 720 } })
+  cam.on("pageerror", e => errors.push("cam pageerror: " + e.message))
+  await cam.goto(base + "#/cam/" + key + "/wide")
+  await page.evaluate(() => window.__rfa.views.program.run())
+  await cam.waitForSelector(".cam-board:not([hidden])", { timeout: 30000 })
+  await cam.waitForTimeout(4000)
+  await cam.screenshot({ path: join(out, "camera-wide.png") })
+  await cam.goto(base + "#/cam/" + key + "/robot1?n=2")
+  await cam.waitForSelector(".cam-board:not([hidden])", { timeout: 30000 })
+  await cam.waitForTimeout(3000)
+  await cam.screenshot({ path: join(out, "camera-robot1.png") })
+  await cam.close()
+  await page.evaluate(() => { window.__rfa.views.program.stopRun(); window.__host?.close() })
+})
+
+await step("mobile", async () => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await go("#/", 4000)
+  await shot("mobile-home")
+  await go("#/program", 3000)
+  await shot("mobile-program")
+})
+
+writeFileSync(join(out, "report.txt"), steps.join("\n") + "\n\nerrors:\n" + errors.join("\n") + "\n\nhints:\n" + hints.join("\n"))
+print(steps.join("\n"))
+await browser.close()
+if errors.length { console.error("ERRORS:\n" + errors.join("\n")); process.exit(1) }

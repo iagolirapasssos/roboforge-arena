@@ -1,0 +1,25 @@
+# Downloads a Material Symbols Rounded font with only the icons this app uses.
+# Run: npm run icons   (scans src/ for icon names)
+use js "node:fs" { readFileSync, writeFileSync, readdirSync, statSync }
+use js "node:path" { join }
+let known = Set(readFileSync("scripts/data/material-symbols.codepoints", "utf8").split("\n").map(l => l.split(" ")[0]).filter(Boolean))
+let files = []
+let walk = d => {
+  for f in readdirSync(d) { let p = join(d, f); if statSync(p).isDirectory() { walk(p) } else if RegExp(r"\.(velo|js|css|html)$").test(f) { files.push(p) } }
+}
+walk("src")
+let used = Set()
+for f in files {
+  let s = readFileSync(f, "utf8")
+  for m in s.matchAll(RegExp(r"""(?<=['"`:\s(])([a-z0-9][a-z0-9_]{1,40})(?=['"`:\s)])""", "g")) { if known.has(m[1]) { used.add(m[1]) } }
+}
+# words that are icon names but are also used as plain text keys are harmless extras
+let names = [...used].sort()
+if process.env.DEBUG { print(names.join(" ")) }
+let url = "https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,400,0..1,0&icon_names={names.join(",")}&display=block"
+let css = await (await fetch(url, { headers: { "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/124 Safari/537.36" } })).text()
+let font = RegExp(r"url\((https:[^)]+)\)").exec(css)?.[1]
+if not font { console.error(css.slice(0, 400)); process.exit(1) }
+let buf = Buffer.from(await (await fetch(font)).arrayBuffer())
+writeFileSync("src/fonts/material-symbols.woff2", buf)
+print("{names.length} icons, {Math.round(buf.length / 1024)} KB")

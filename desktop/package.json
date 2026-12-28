@@ -11,7 +11,7 @@
   "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "scripts": {
-    "prepare-app": "node ../scripts/copy-web.mjs",
+    "prepare-app": "node ../node_modules/velo-lang/src/cli/velo.js run ../scripts/copy-web.velo",
     "start": "npm run prepare-app && electron .",
     "dist": "npm run prepare-app && electron-builder --publish never"
   },

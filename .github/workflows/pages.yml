@@ -31,7 +31,7 @@ jobs:
       - name: Unit tests (languages, physics, rules)
         run: npm test
       - name: Public relays (accounts, teams, tournaments)
-        run: timeout 240 node scripts/relay-smoke.mjs
+        run: timeout 240 npx velo run scripts/relay-smoke.velo
       - run: npm run build
       - name: Install Chromium and ffmpeg
         run: |
@@ -41,7 +41,7 @@ jobs:
         run: |
           npx vite preview --port 4173 --strictPort &
           sleep 4
-          node scripts/media.mjs http://localhost:4173/ public/docs
+          npx velo run scripts/media.velo http://localhost:4173/ public/docs
       - name: Rebuild with the documentation media
         run: npm run build
       - name: Keep screenshots on the ci-shots branch

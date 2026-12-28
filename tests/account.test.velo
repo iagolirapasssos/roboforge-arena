@@ -1,0 +1,40 @@
+# @vitest-environment jsdom
+use js "vitest" { describe, it, expect }
+use "../src/views/account" { codeMailLink, codeCard, openSignIn }
+use "../src/i18n" { setLang }
+
+class PasswordCredential {
+  fn init(o) { Object.assign(self, o) }
+}
+
+describe("keeping a copy of the code", () => {
+  it("writes the name and code in an e-mail with no recipient", () => {
+    setLang("pt")
+    let u = URL(codeMailLink("Ana & Zé?", "ABCD-EFGH-JKMN-PQRS", "http://localhost/"))
+    expect(u.protocol).toBe("mailto:")
+    expect(u.pathname).toBe("")
+    let body = u.searchParams.get("body")
+    expect(body).toContain("Ana & Zé?")
+    expect(body).toContain("ABCD-EFGH-JKMN-PQRS")
+    expect(body).toContain("https://iagolirapasssos.github.io/roboforge-arena/")
+    expect(u.searchParams.get("subject")).toBe("Meu código do RoboForge Arena")
+  })
+  it("shows the browser button only where the browser can save", () => {
+    expect(codeCard("Ana", "X", nil).textContent).not.toContain("Salvar no navegador")
+    window.PasswordCredential = PasswordCredential
+    let saved = []
+    Object.defineProperty(navigator, "credentials", { value: { store: async (c) => saved.push(c) }, configurable: true })
+    let card = codeCard("Ana", "X-1", nil)
+    [...card.querySelectorAll("button")].find(b => b.textContent.includes("Salvar no navegador")).click()
+    expect(saved[0]).toMatchObject({ id: "Ana", password: "X-1" })
+    Reflect.deleteProperty(window, "PasswordCredential")
+  })
+  it("hides the typed code until the person asks to see it", () => {
+    openSignIn({}, "signin")
+    let code = document.querySelector("input[autocomplete=current-password]")
+    expect(code.type).toBe("password")
+    code.closest(".code-row").querySelector("button").click()
+    expect(code.type).toBe("text")
+    expect(document.querySelector(".lost-code").textContent).toContain("Perdi meu código")
+  })
+})

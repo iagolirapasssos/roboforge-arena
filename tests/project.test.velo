@@ -1,0 +1,23 @@
+use js "vitest" { describe, it, expect }
+let mem = {}
+globalThis.localStorage = globalThis.localStorage ?? { getItem: k => mem?.[k] ?? nil, setItem: (k, v) => { mem[k] = String(v) }, removeItem: k => { Reflect.deleteProperty(mem, k) } }
+let { createProject } = await use "../src/project"
+
+describe("builder history", () => {
+  it("undoes and redoes part changes", async () => {
+    let p = createProject("Test", "line")
+    p.undo.clear()
+    let before = p.design.parts.length
+    let first = p.design.parts[0]
+    p.setPart({ ...first, id: "extra", pos: [0, 0.1, 0] })
+    expect(p.design.parts.length).toBe(before + 1)
+    await Promise(r => setTimeout(r, 450))
+    p.setPart({ ...p.getPart(first.id), color: "#ff0000" })
+    p.undo.undo()
+    expect(p.getPart(first.id).color).not.toBe("#ff0000")
+    p.undo.undo()
+    expect(p.design.parts.length).toBe(before)
+    p.undo.redo()
+    expect(p.design.parts.length).toBe(before + 1)
+  })
+})
