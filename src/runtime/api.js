@@ -156,7 +156,8 @@ export function createRobotApi(ctx) {
       let guard = 0;
       // keep a running count so turns larger than 180 degrees work
       let total = 0, last = 0;
-      while (total < target - 1 && guard++ < 6000) {
+      while (total < target - 1 && guard < 6000) {
+        guard++;
         const remain = target - total;
         const speed = Math.max(12, Math.min(v, remain * 1.2));
         deg >= 0 ? motors(speed, -speed) : motors(-speed, speed);
@@ -171,7 +172,8 @@ export function createRobotApi(ctx) {
       cm = num(cm, 10); v = Math.abs(num(v, 50));
       const start = odo();
       let guard = 0;
-      while (Math.abs(odo() - start) < Math.abs(cm) - 0.3 && guard++ < 12000) {
+      while (Math.abs(odo() - start) < Math.abs(cm) - 0.3 && guard < 12000) {
+        guard++;
         const remain = Math.abs(cm) - Math.abs(odo() - start);
         const s = Math.max(15, Math.min(v, remain * 6));
         cm >= 0 ? motors(s, s) : motors(-s, -s);

@@ -1,5 +1,6 @@
 // RoboForge Arena: app shell, routing, projects, accounts and team sync.
 import './styles.css';
+import './runtime/browser-worker.js';
 import { t, getLang, setLang, LANGS, applyStatic } from './i18n.js';
 import { el, ic, toast, modal, pick, downloadJson, readFileText, confirmDialog } from './ui/dom.js';
 import { Project, createProject, listLocal, openLocal, deleteLocal } from './project.js';

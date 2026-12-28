@@ -1,5 +1,5 @@
 // Match rules: decide progress, points, winners and the end of a match.
-import { shapeContains } from './arenas.js';
+import { shapeContains } from './arena-shapes.js';
 
 export function createRules(sim) {
   const kind = sim.comp?.rules || sim.arena.rules || 'free';
@@ -11,27 +11,32 @@ export function createRules(sim) {
   const duration = sim.comp?.duration ?? sim.arena.duration ?? 0;
   const ctx = { sim, st, duration, points: sim.comp?.points || {}, comp: sim.comp || {} };
   R.init?.(ctx);
-  return {
-    get status() {
-      return {
-        ...st, t: sim.t, duration,
-        timeLeft: duration ? Math.max(0, duration - sim.t) : null,
-        scores: st.scores.slice(), progress: st.progress.slice(), notes: st.notes.slice()
-      };
-    },
-    update() {
-      if (st.state !== 'running') return;
-      R.update?.(ctx);
-      if (st.state === 'running' && duration && sim.t >= duration) {
-        st.state = 'finished';
-        st.reason = 'time';
-        R.onTime?.(ctx);
-      }
-    },
-    report(index, what) { if (st.state === 'running') R.report?.(ctx, index, what); },
-    stop(reason = 'stopped') { if (st.state === 'running') { st.state = 'finished'; st.reason = reason; } },
-    takeEvents() { const e = st.events; st.events = []; return e; }
-  };
+  return new Rules(ctx, R);
+}
+
+class Rules {
+  constructor(ctx, kind) { this.ctx = ctx; this.kind = kind; }
+  get status() {
+    const { st, sim, duration } = this.ctx;
+    return {
+      ...st, t: sim.t, duration,
+      timeLeft: duration ? Math.max(0, duration - sim.t) : null,
+      scores: st.scores.slice(), progress: st.progress.slice(), notes: st.notes.slice()
+    };
+  }
+  update() {
+    const { st, sim, duration } = this.ctx;
+    if (st.state !== 'running') return;
+    this.kind.update?.(this.ctx);
+    if (st.state === 'running' && duration && sim.t >= duration) {
+      st.state = 'finished';
+      st.reason = 'time';
+      this.kind.onTime?.(this.ctx);
+    }
+  }
+  report(index, what) { if (this.ctx.st.state === 'running') this.kind.report?.(this.ctx, index, what); }
+  stop(reason = 'stopped') { const { st } = this.ctx; if (st.state === 'running') { st.state = 'finished'; st.reason = reason; } }
+  takeEvents() { const { st } = this.ctx; const e = st.events; st.events = []; return e; }
 }
 
 const TILE = 0.3;

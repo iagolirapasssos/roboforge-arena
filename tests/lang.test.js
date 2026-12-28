@@ -11,7 +11,7 @@ async function runProgram(lang, source, seconds = 1, comp = 'free') {
   const logs = [], errors = [];
   const m = new Match({ comp: getCompetition(comp), transport: makeInlineTransport, robots: [{ design: PRESETS.line(), program: { lang, source } }],
     events: { onLog: (i, t) => logs.push(t), onError: (i, e) => errors.push(e) } });
-  await m.init();
+  await m.prepare();
   await m.runFor(seconds);
   m.dispose();
   return { logs, errors };
@@ -116,7 +116,7 @@ describe('examples drive robots', () => {
     it(`line follower completes a lap in ${lang}`, async () => {
       const ex = EXAMPLES.find(e => e.id === 'line');
       const m = new Match({ comp: getCompetition('line_race'), transport: makeInlineTransport, robots: [{ design: PRESETS.line(), program: { lang, source: ex.code[lang] } }] });
-      await m.init();
+      await m.prepare();
       const st = await m.runFor(60);
       m.dispose();
       expect(st.reason).toBe('lap');

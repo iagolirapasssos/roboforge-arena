@@ -295,14 +295,14 @@ export class TournamentsView {
     if (isOwner) {
       const ids = [...new Set([...entries.filter(e => e.status === 'approved').map(e => e.id), ...done.map(m => m.a)])];
       const inputs = {};
-      const num = (id, k) => { const i = el('input', { class: 'input', type: 'number', min: 0, step: 0.5, value: judged[id]?.[k] ?? '' }); (inputs[id] ||= {})[k] = i; return i; };
+      const num = (id, k) => { const i = el('input', { class: 'input', type: 'number', min: 0, step: 0.5, value: judged[id]?.[k] ?? '' }); inputs[id] ??= {}; inputs[id][k] = i; return i; };
       box.append(el('details', { class: 'judges' }, el('summary', {}, ic('rate_review'), t('rcj_judges')),
         el('p', { class: 'muted small' }, t('rcj_judges_help')),
         el('table', { class: 'rank-table' }, el('thead', {}, el('tr', {}, ...[t('team'), 'TDP', t('rcj_video'), t('rcj_poster'), t('rcj_tc')].map(h => el('th', {}, h)))),
           el('tbody', {}, ...ids.map(id => el('tr', {}, el('td', {}, name(id)), ...['tdp', 'video', 'poster', 'tc'].map(k => el('td', {}, num(id, k))))))),
         el('button', { class: 'btn primary', onclick: async () => {
           const out = {};
-          for (const [id, ks] of Object.entries(inputs)) for (const [k, i] of Object.entries(ks)) if (i.value !== '') (out[id] ||= {})[k] = Number(i.value);
+          for (const [id, ks] of Object.entries(inputs)) for (const [k, i] of Object.entries(ks)) if (i.value !== '') { out[id] ??= {}; out[id][k] = Number(i.value); }
           try { await cloud.updateTournament(tour.id, { judged: out }); toast(t('saved'), 'ok'); } catch (e) { toast(cloudErrorText(e), 'error'); }
         } }, ic('save'), t('save'))));
     }

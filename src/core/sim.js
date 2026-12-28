@@ -2,7 +2,8 @@
 // Runs the same way in the browser and in Node (tests and match hosts).
 import RAPIER from '@dimforge/rapier3d-compat';
 import { Quaternion, Vector3, Euler } from 'three';
-import { getArena, floorColorAt, hexToRgb } from './arenas.js';
+import { getArena } from './arenas.js';
+import { floorColorAt, hexToRgb } from './arena-shapes.js';
 import { normalizeDesign, wheelSide } from './robot.js';
 import { createRules } from './rules.js';
 
@@ -30,12 +31,11 @@ const toV = (v) => ({ x: v.x, y: v.y, z: v.z });
 const DEFAULT_MASS = { wheel: 0.04, caster: 0.01, distance: 0.015, color: 0.008, touch: 0.01, servo: 0.045, led: 0.003 };
 
 // ---------- colour names ----------
-const COLOR_NAMES = {
+export const COLOR_NAMES = {
   en: { none: 'none', black: 'black', white: 'white', gray: 'gray', red: 'red', orange: 'orange', yellow: 'yellow', green: 'green', blue: 'blue', purple: 'purple' },
   pt: { none: 'nenhuma', black: 'preto', white: 'branco', gray: 'cinza', red: 'vermelho', orange: 'laranja', yellow: 'amarelo', green: 'verde', blue: 'azul', purple: 'roxo' },
   es: { none: 'ninguno', black: 'negro', white: 'blanco', gray: 'gris', red: 'rojo', orange: 'naranja', yellow: 'amarillo', green: 'verde', blue: 'azul', purple: 'morado' }
 };
-export { COLOR_NAMES };
 
 export function classifyColor([r, g, b]) {
   const max = Math.max(r, g, b) / 255, min = Math.min(r, g, b) / 255;
@@ -193,7 +193,8 @@ export class Simulation {
     const servos = design.parts.filter(p => p.type === 'servo');
     const pending = new Set(servos.map(s => s.id));
     let guard = 0;
-    while (pending.size && guard++ < 300) {
+    while (pending.size && guard < 300) {
+      guard++;
       for (const s of servos) {
         if (!pending.has(s.id)) continue;
         const ok = ownerKey(s);
@@ -219,12 +220,11 @@ export class Simulation {
         case 'caster': desc = RAPIER.ColliderDesc.ball(p.radius); break;
         case 'wheel': desc = RAPIER.ColliderDesc.cylinder(p.width / 2, p.radius); q = q.clone().multiply(qZ90); break;
         case 'model': {
-          if (p.collider === 'none') break;
           if (p.collider === 'hull' && Array.isArray(p.hull) && p.hull.length >= 12) {
             const s = p.scale || 1;
             desc = RAPIER.ColliderDesc.convexHull(new Float32Array(p.hull.map(v => v * s)));
           }
-          if (!desc) {
+          if (!desc && p.collider !== 'none') {
             const sz = (p.size || [0.05, 0.05, 0.05]).map(v => v * (p.scale || 1) / 2);
             desc = RAPIER.ColliderDesc.cuboid(Math.max(sz[0], 0.002), Math.max(sz[1], 0.002), Math.max(sz[2], 0.002));
           }
@@ -348,7 +348,7 @@ export class Simulation {
 
   _ray(robot, origin, dir, maxToi) {
     const ray = new RAPIER.Ray(toV(origin), toV(dir));
-    return this.world.castRay(ray, maxToi, true, undefined, groups(0xffff, 0xffff & ~robot.bit));
+    return this.world.castRay(ray, maxToi, true, null, groups(0xffff, 0xffff & ~robot.bit));
   }
 
   readSensors(index) {
@@ -390,7 +390,7 @@ export class Simulation {
         const shape = new RAPIER.Cuboid(half.x, half.y, half.z);
         let touched = false;
         this.world.intersectionsWithShape(toV(pos), toR(q), shape, () => { touched = true; return false; },
-          undefined, groups(0xffff, 0xffff & ~robot.bit & ~G_FLOOR));
+          null, groups(0xffff, 0xffff & ~robot.bit & ~G_FLOOR));
         out[p.port] = touched;
       }
     }

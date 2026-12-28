@@ -196,7 +196,7 @@ export function createPyRuntime({ print, wait, nextTick, time, random }) {
     find: (s, x) => s.indexOf(x),
     index: (s, x) => { const i = s.indexOf(x); if (i < 0) throw pyErr('ValueError', 'substring not found'); return i; },
     count: (s, x) => x === '' ? s.length + 1 : s.split(x).length - 1,
-    format: (s, ...a) => { let k = 0; return s.replace(/\{(\w*)(?::([^}]*))?\}/g, (m, key, spec) => fmtSpec(key === '' ? a[k++] : a[+key], spec || '')); },
+    format: (s, ...a) => { let k = -1; return s.replace(/\{(\w*)(?::([^}]*))?\}/g, (m, key, spec) => { if (key === '') k++; return fmtSpec(key === '' ? a[k] : a[+key], spec || ''); }); },
     isdigit: s => /^\d+$/.test(s), isalpha: s => /^[\p{L}]+$/u.test(s),
     title: s => s.replace(/\b\w/g, c => c.toUpperCase()), capitalize: s => s.charAt(0).toUpperCase() + s.slice(1).toLowerCase(),
     zfill: (s, w) => s.padStart(w, '0')

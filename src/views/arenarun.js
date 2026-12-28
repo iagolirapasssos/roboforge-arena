@@ -86,7 +86,7 @@ export class ArenaRunner {
         onEnd: (s) => { this._ended(s); }
       }
     });
-    await m.init();
+    await m.prepare();
     this.match = m;
     this._load(comp, robots, m.sim);
     this.scene.apply(m.sim.transforms());

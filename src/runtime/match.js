@@ -3,9 +3,13 @@ import { initPhysics, Simulation } from '../core/sim.js';
 import { compile } from './compile.js';
 import { createRunner } from './runner-core.js';
 
+// The page gives the function that starts the Web Worker (see browser-worker.js); without it, programs run inline.
+let startWorker = null;
+export function useWorker(start) { startWorker = start; }
+
 // Runs a program in a Web Worker (browser) or inline (tests, fallback).
 export function makeWorkerTransport(onMessage) {
-  const w = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+  const w = startWorker();
   w.onmessage = (e) => onMessage(e.data);
   w.onerror = (e) => { e.preventDefault?.(); onMessage({ type: 'error', message: e.message || 'worker error', line: null }); };
   return { send: (m) => w.postMessage(m), terminate: () => w.terminate() };
@@ -85,14 +89,14 @@ export class Match {
   constructor(opts) {
     this.opts = opts;
     this.events = opts.events || {};
-    this.transport = opts.transport || (typeof Worker !== 'undefined' ? makeWorkerTransport : makeInlineTransport);
+    this.transport = opts.transport || (startWorker ? makeWorkerTransport : makeInlineTransport);
     this.timeoutMs = opts.timeoutMs ?? 250;
     this.handles = [];
     this.sim = null;
     this.running = false;
   }
 
-  async init() {
+  async prepare() {
     await initPhysics();
     const { arena, comp, robots, lang } = this.opts;
     this.sim = new Simulation(arena || comp?.arena, robots.map(r => ({ design: r.design, name: r.name })), { comp, lang, noise: this.opts.noise ?? 0 });

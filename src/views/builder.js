@@ -7,7 +7,7 @@ import { buildPartMesh, importModelFile } from '../render/meshes.js';
 import { makePart, PRESETS, robotStats, wheelSide, partMass } from '../core/robot.js';
 import { COMPETITIONS, checkLimits } from '../core/competitions.js';
 import { t, getLang } from '../i18n.js';
-import { ic, el, toast, confirmDialog, pick } from '../ui/dom.js';
+import { ic, el, toast, confirmDialog } from '../ui/dom.js';
 
 const DEG = Math.PI / 180;
 const PALETTE = [
@@ -553,18 +553,16 @@ function isDescendant(design, id, ancestor) {
   return false;
 }
 
-function field(label, control) { return el('label', { class: 'field' }, el('span', {}, label), control); }
-function input(type, value, onchange, attrs = {}) {
+export function field(label, control) { return el('label', { class: 'field' }, el('span', {}, label), control); }
+export function input(type, value, onchange, attrs = {}) {
   const i = el('input', { type, class: 'input', ...attrs });
   i.value = value ?? '';
   i.addEventListener('change', () => onchange(type === 'checkbox' ? i.checked : i.value));
   return i;
 }
-function select(options, value, onchange) {
+export function select(options, value, onchange) {
   const s = el('select', { class: 'select' }, ...options.map(([v, l]) => el('option', { value: v }, l)));
   s.value = value;
   s.addEventListener('change', () => onchange(s.value));
   return s;
 }
-export { field, input, select };
-void pick;

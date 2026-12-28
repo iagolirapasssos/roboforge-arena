@@ -1,7 +1,7 @@
 // Tile-based rescue arenas inspired by RoboCup Junior Rescue Line / Rescue Maze and OBR.
 // These are practice fields that follow the spirit of the rules (30 cm tiles, black line,
 // green markers, gaps, obstacle, evacuation room with victims), not official copies.
-import { COLORS, rng, borderWalls } from './arenas.js';
+import { COLORS, rng, borderWalls } from './arena-shapes.js';
 
 const T = 0.30;
 

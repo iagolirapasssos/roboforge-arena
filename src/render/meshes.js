@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
-import { shapeContains } from '../core/arenas.js';
+import { shapeContains } from '../core/arena-shapes.js';
 
 const DEG = Math.PI / 180;
 const matCache = new Map();
@@ -310,4 +310,3 @@ export function buildRobotBodies(design) {
   return groups;
 }
 
-export { shapeContains };

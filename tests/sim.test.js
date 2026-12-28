@@ -84,7 +84,7 @@ describe('competitions', () => {
     for (const c of COMPETITIONS) {
       const robots = Array.from({ length: c.robots }, () => ({ design: PRESETS.sumo(), program: { lang: 'python', source: sumo } }));
       const m = new Match({ comp: getCompetition(c.id), transport: makeInlineTransport, robots });
-      await m.init();
+      await m.prepare();
       await m.runFor(2);
       expect(m.sim.t).toBeGreaterThan(0.5);
       m.dispose();
@@ -94,7 +94,7 @@ describe('competitions', () => {
     const sumo = EXAMPLES.find(e => e.id === 'sumo').code;
     const m = new Match({ comp: getCompetition('sumo_3kg'), transport: makeInlineTransport, robots: [
       { design: PRESETS.sumo(), program: { lang: 'python', source: sumo.python } }, { design: PRESETS.sumo(), program: null }] });
-    await m.init();
+    await m.prepare();
     const st = await m.runFor(40);
     m.dispose();
     expect(st.state).toBe('finished');
@@ -118,7 +118,7 @@ describe('phone remote example', () => {
       let remote = { on: true, x: 0, y: 100, b: { A: true }, v: { speed: 60 } };
       const m = new Match({ comp: getCompetition('free'), transport: makeInlineTransport, remote: () => remote,
         robots: [{ design: PRESETS.gripper(), program: { lang, source: ex.code[lang] } }] });
-      await m.init();
+      await m.prepare();
       const a = m.sim.chassisPos(0);
       await m.runFor(2);
       const b = m.sim.chassisPos(0);
@@ -158,7 +158,7 @@ describe('custom arenas', () => {
       const comp = customComp(doc);
       const robots = Array.from({ length: comp.robots }, () => ({ design: PRESETS.sumo(), program: null }));
       const m = new Match({ comp, transport: makeInlineTransport, robots });
-      await m.init();
+      await m.prepare();
       await m.runFor(1);
       expect(m.sim.t).toBeGreaterThan(0.5);
       m.dispose();
@@ -166,7 +166,7 @@ describe('custom arenas', () => {
   }, 60000);
   it('a turned tile keeps its line under the turned piece', async () => {
     const { compileArena, newArenaDoc } = await import('../src/core/arena-pieces.js');
-    const { floorColorAt } = await import('../src/core/arenas.js');
+    const { floorColorAt } = await import('../src/core/arena-shapes.js');
     const doc = newArenaDoc();
     doc.base = '#ffffff';
     doc.pieces = [{ id: 'a', kind: 'line_straight', x: 0.5, z: 0, rot: 90, p: { len: 0.4 } }];

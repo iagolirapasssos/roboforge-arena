@@ -5,7 +5,7 @@
 // Units: metres and degrees. A piece is { id, kind, x, z, rot, p: {params} }.
 // Pieces are built in their own coordinates (+Z forward) and then turned by rot around Y.
 import { Euler, Quaternion, Vector3 } from 'three';
-import { COLORS, borderWalls, pathLength, checkpointsAlong } from './arenas.js';
+import { COLORS, borderWalls, pathLength, checkpointsAlong } from './arena-shapes.js';
 
 const DEG = Math.PI / 180;
 const T = 0.30; // RoboCup / OBR tile
