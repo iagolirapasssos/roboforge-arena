@@ -1,0 +1,72 @@
+# Talks to public Nostr relays. Relays only keep signed events; everything private
+# (team projects, entries, team lists) is encrypted before it leaves the browser.
+use js "nostr-tools/pool" { SimplePool }
+
+pub let DEFAULT_RELAYS = [
+  "wss://relay.damus.io",
+  "wss://nos.lol",
+  "wss://relay.primal.net",
+  "wss://nostr.mom"
+]
+
+pub class RelayNet {
+  fn init(relays = DEFAULT_RELAYS) {
+    self.relays = [...relays]
+    self.pool = new SimplePool({ enablePing: true, enableReconnect: true })
+  }
+
+  # Resolves with how many relays accepted the event; throws if none did.
+  async fn publish(event) {
+    let res = await Promise.allSettled(self.pool.publish(self.relays, event, { maxWait: 8000 }))
+    let ok = res.filter(r => r.status == "fulfilled").length
+    if not ok { throw Error("relays_unreachable") }
+    return ok
+  }
+
+  fn query(filter, maxWait = 5000) { return self.pool.querySync(self.relays, filter, { maxWait }) }
+
+  # Live subscription. Returns a function that closes it.
+  fn subscribe(filter, onevent, oneose) {
+    let s = self.pool.subscribeMany(self.relays, filter, { onevent, oneose })
+    return () => {
+      try { s.close() } catch {
+        # closed
+      }
+    }
+  }
+}
+
+# In-memory relay for tests and offline demos. Behaves like a relay for the filters we use.
+pub class MemoryNet {
+  fn init() { self.events = []; self.subs = Set() }
+  async fn publish(ev) {
+    if ev.kind >= 20000 and ev.kind < 30000 { for s in self.subs { if match_(s.f, ev) { s.cb(ev) } }; return 1 }
+    if ev.kind >= 30000 and ev.kind < 40000 {
+      let d = tag(ev, "d")
+      self.events = self.events.filter(e => not (e.kind == ev.kind and e.pubkey == ev.pubkey and tag(e, "d") == d and e.created_at <= ev.created_at))
+    }
+    self.events.push(ev)
+    for s in self.subs { if match_(s.f, ev) { s.cb(ev) } }
+    return 1
+  }
+  async fn query(f) { let r = self.events.filter(e => match_(f, e)); return f.limit ? r.slice(-f.limit) : r }
+  fn subscribe(f, cb, oneose) {
+    let s = { f, cb }
+    self.subs.add(s)
+    queueMicrotask(() => { for e in self.events { if match_(f, e) { cb(e) } }; oneose?.() })
+    return () => self.subs.delete(s)
+  }
+}
+
+fn tag(ev, k) { return ev.tags.find(t => t?.[0] == k)?.[1] }
+fn match_(f, ev) {
+  if f.kinds and not f.kinds.includes(ev.kind) { return false }
+  if f.authors and not f.authors.includes(ev.pubkey) { return false }
+  if f.since and ev.created_at < f.since { return false }
+  for k in Object.keys(f) {
+    if k?.[0] != "#" { continue }
+    let vals = ev.tags.filter(t => t?.[0] == k.slice(1)).map(t => t[1])
+    if not f[k].some(v => vals.includes(v)) { return false }
+  }
+  return true
+}

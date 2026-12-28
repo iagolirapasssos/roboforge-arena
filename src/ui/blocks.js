@@ -6,7 +6,7 @@ import { pythonGenerator, Order as PyOrder } from 'blockly/python';
 import * as En from 'blockly/msg/en';
 import * as Pt from 'blockly/msg/pt-br';
 import * as Es from 'blockly/msg/es';
-import { t, getLang } from '../i18n.js';
+import { t, getLang } from '../i18n.velo';
 
 const COLORS = ['preto', 'branco', 'cinza', 'vermelho', 'laranja', 'amarelo', 'verde', 'azul', 'roxo'];
 const MOVE = '#4c6ef5', SENSE = '#12b886', ARM = '#f08c00', CTRL = '#ae3ec9', REMOTE = '#e8590c';

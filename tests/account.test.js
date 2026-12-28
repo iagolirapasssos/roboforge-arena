@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect } from 'vitest';
-import { codeMailLink, codeCard, openSignIn } from '../src/views/account.js';
-import { setLang } from '../src/i18n.js';
+import { codeMailLink, codeCard, openSignIn } from '../src/views/account.velo';
+import { setLang } from '../src/i18n.velo';
 
 describe('keeping a copy of the code', () => {
   it('writes the name and code in an e-mail with no recipient', () => {

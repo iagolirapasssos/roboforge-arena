@@ -1,0 +1,15 @@
+# Web Worker that runs one robot program, isolated from the page and the network.
+use "./runner-core" { createRunner }
+
+# Programs must not reach the network or the page.
+for k in ["fetch", "XMLHttpRequest", "WebSocket", "EventSource", "importScripts", "indexedDB", "caches", "BroadcastChannel", "Worker", "SharedWorker"] {
+  try { Object.defineProperty(globalThis, k, { value: nil, configurable: false, writable: false }) } catch {
+    # ignore
+  }
+}
+
+let runner = createRunner(globalThis.postMessage.bind(globalThis))
+globalThis.onmessage = ev => {
+  let m = ev.data
+  if m.type == "start" { runner.start(m) } else if m.type == "tick" { runner.onTick(m.n, m.snap) }
+}

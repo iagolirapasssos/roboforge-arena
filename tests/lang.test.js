@@ -1,11 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { compile } from '../src/runtime/compile.js';
-import { pythonToJs } from '../src/lang/python.js';
-import { portugolToJs } from '../src/lang/portugol.js';
-import { Match, makeInlineTransport } from '../src/runtime/match.js';
-import { PRESETS } from '../src/core/robot.js';
-import { getCompetition } from '../src/core/competitions.js';
-import { EXAMPLES } from '../src/examples.js';
+import { compile } from '../src/runtime/compile.velo';
+import { pythonToJs } from '../src/lang/python.velo';
+import { portugolToJs } from '../src/lang/portugol.velo';
+import { Match, makeInlineTransport } from '../src/runtime/match.velo';
+import { PRESETS } from '../src/core/robot.velo';
+import { getCompetition } from '../src/core/competitions.velo';
+import { EXAMPLES } from '../src/examples.velo';
 
 async function runProgram(lang, source, seconds = 1, comp = 'free') {
   const logs = [], errors = [];

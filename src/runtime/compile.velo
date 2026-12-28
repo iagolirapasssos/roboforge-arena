@@ -1,0 +1,19 @@
+# Turns a program in any supported language into runnable async JavaScript.
+use "../lang/asyncify" { asyncify, CodeError }
+use "../lang/python" { pythonToJs }
+use "../lang/portugol" { portugolToJs }
+
+pub let LANGS = ["blocks", "javascript", "python", "portugol"]
+
+pub fn compile(lang, source) {
+  let src = String(source ?? "")
+  try {
+    if lang == "python" { return { js: asyncify(pythonToJs(src), { lines: false }) } }
+    if lang == "portugol" { return { js: asyncify(portugolToJs(src), { lines: true }) } }
+    # javascript and blocks (Blockly generates JavaScript)
+    return { js: asyncify("\{" + src + "\n}", { lines: true }) }
+  } catch e {
+    if e is CodeError { return { error: { message: e.message, line: e.line } } }
+    return { error: { message: String(e.message or e), line: nil } }
+  }
+}

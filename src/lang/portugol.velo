@@ -1,0 +1,252 @@
+# Portugol (Portugol Studio style) -> JavaScript translator.
+# Keeps the original line structure so error lines and live highlighting match.
+#
+#   programa {
+#     inclua biblioteca Matematica --> mat
+#     funcao inicio() {
+#       inteiro v = 50
+#       enquanto (verdadeiro) {
+#         se (distancia(1) < 20) { girarDireita(v) } senao { frente(v) }
+#       }
+#     }
+#   }
+use "./asyncify" { CodeError }
+
+let TYPES = Set(["inteiro", "real", "cadeia", "caracter", "caractere", "logico", "vazio"])
+let DEFAULTS = { inteiro: "0", real: "0", cadeia: '""', caracter: '""', caractere: '""', logico: "false" }
+let KW = {
+  se: "if", senao: "else", enquanto: "while", faca: "do", para: "for", retorne: "return", pare: "break",
+  escolha: "switch", caso: "case", verdadeiro: "true", falso: "false", e: "&&", ou: "||", nao: "!"
+}
+let JS_RESERVED = Set(["new", "class", "var", "let", "function", "delete", "typeof", "this", "in", "of", "instanceof",
+  "void", "with", "yield", "await", "async", "static", "super", "import", "export", "extends", "debugger", "try", "catch",
+  "finally", "throw", "continue", "default", "null", "undefined", "true", "false", "if", "else", "while", "do", "for",
+  "return", "break", "switch", "case", "const", "enum", "implements", "interface", "package", "private", "protected", "public",
+  "arguments", "eval", "NaN", "Infinity"])
+let OPS = ["-->", "==", "!=", "<=", ">=", "++", "--", "+=", "-=", "*=", "/=", "%=", "<<", ">>", "&&", "||"]
+
+let err = (key, line, extra = "") => CodeError(key + (extra ? ": " + extra : ""), line)
+
+fn tokenize(src) {
+  let toks = []
+  var i = 0
+  var line = 1
+  let s = src.replace(RegExp(r"\r\n?", "g"), "\n")
+  while i < s.length {
+    let c = s[i]
+    if c == "\n" { toks.push({ t: "nl", v: "\n", line }); line += 1; i += 1; continue }
+    if c == " " or c == "\t" { i += 1; continue }
+    if c == "/" and s?.[i + 1] == "/" { while i < s.length and s?.[i] != "\n" { i += 1 }; continue }
+    if c == "/" and s?.[i + 1] == "*" {
+      let start = line
+      i += 2
+      while i < s.length and not (s?.[i] == "*" and s?.[i + 1] == "/") { if s?.[i] == "\n" { toks.push({ t: "nl", v: "\n", line }); line += 1 }; i += 1 }
+      if i >= s.length { throw err("unterminated_comment", start) }
+      i += 2
+      continue
+    }
+    if c == '"' or c == "'" {
+      var j = i + 1
+      var v = ""
+      while j < s.length and s?.[j] != c {
+        if s?.[j] == "\n" { throw err("unterminated_string", line) }
+        if s?.[j] == "\\" { v += s[j] + (s?.[j + 1] ?? ""); j += 2; continue }
+        v += s[j]
+        j += 1
+      }
+      if j >= s.length { throw err("unterminated_string", line) }
+      toks.push({ t: "str", v: JSON.stringify(v.replace(RegExp(r"\\(.)", "g"), (m, e) => ({ n: "\n", t: "\t", "\\": "\\", '"': '"', "'": "'" }?.[e] ?? e))), line })
+      i = j + 1
+      continue
+    }
+    if RegExp(r"[0-9]").test(c) {
+      let m = RegExp(r"^(0x[0-9a-fA-F]+|\d+(\.\d+)?([eE][+-]?\d+)?)").exec(s.slice(i))
+      toks.push({ t: "num", v: m[0], line })
+      i += m[0].length
+      continue
+    }
+    if RegExp(r"[A-Za-z_\u00C0-\u024F]").test(c) {
+      let m = RegExp(r"^[A-Za-z_\u00C0-\u024F][\w\u00C0-\u024F]*").exec(s.slice(i))
+      toks.push({ t: "id", v: m[0], line })
+      i += m[0].length
+      continue
+    }
+    let op = OPS.find(o => s.startsWith(o, i))
+    if op { toks.push({ t: "op", v: op, line }); i += op.length; continue }
+    if "+-*/%=<>!()\{}[],;:.&|^~?".includes(c) { toks.push({ t: "op", v: c, line }); i += 1; continue }
+    throw err("unexpected_char", line, c)
+  }
+  toks.push({ t: "eof", v: "", line })
+  return toks
+}
+
+pub fn portugolToJs(src) {
+  var toks = tokenize(src)
+  # strip "programa { ... }"
+  let pi = toks.findIndex(t => t.t == "id" and t.v == "programa")
+  if pi >= 0 {
+    var j = pi + 1
+    while toks[j].t == "nl" { j += 1 }
+    if toks[j].v != "\{" { throw err("expected", toks[j].line, "\{") }
+    var depth = 0
+    var k = j
+    while k < toks.length {
+      if toks[k].v == "\{" and toks[k].t == "op" { depth += 1 }
+      if toks[k].v == "}" and toks[k].t == "op" { depth -= 1; if not depth { break } }
+      k += 1
+    }
+    if depth { throw err("expected", toks[toks.length - 1].line, "} (fim do programa)") }
+    toks[pi] = { t: "skip", line: toks[pi].line }
+    toks[j] = { t: "skip", line: toks[j].line }
+    toks[k] = { t: "skip", line: toks[k].line }
+  }
+  toks = toks.filter(t => t.t != "skip")
+
+  let out = []
+  var i = 0
+  var hasInicio = false
+  let peek = (n = 0) => toks?.[i + n]
+  let atStmtStart = () => {
+    let prev = toks?.[i - 1]
+    return not prev or prev.t == "nl" or ["\{", "}", ";", "("].includes(prev.v) or prev.v == "const"
+  }
+  let ident = v => JS_RESERVED.has(v) ? "_pg_" + v : v
+
+  # converts an expression token range [a, b) (used in declarations)
+  fn exprTokens(a, b, braceToBracket) {
+    let parts = []
+    for k in a..b {
+      let t = toks[k]
+      if t.t == "nl" { parts.push("\n"); continue }
+      if t.t == "id" {
+        parts.push(KW?.[t.v] and not ["caso", "se", "senao", "enquanto", "faca", "para", "retorne", "pare", "escolha"].includes(t.v) ? KW[t.v] : ident(t.v))
+      } else if braceToBracket and t.v == "\{" { parts.push("[") } else if braceToBracket and t.v == "}" { parts.push("]") } else { parts.push(t.v) }
+    }
+    return parts.join(" ").replace(RegExp(r" \n ", "g"), "\n")
+  }
+
+  fn declaration(isConst) {
+    let type_ = toks[i].v
+    let line = toks[i].line
+    i += 1
+    let decls = []
+    loop {
+      let nameTok = toks[i]
+      if nameTok.t != "id" { throw err("expected", nameTok.line, "nome da variável") }
+      i += 1
+      let dims = []
+      while toks[i].v == "[" {
+        var depth = 0
+        let a = i + 1
+        var k = i
+        while k < toks.length { if toks[k].v == "[" { depth += 1 }; if toks[k].v == "]" { depth -= 1; if not depth { break } }; k += 1 }
+        dims.push(a == k ? "null" : exprTokens(a, k))
+        i = k + 1
+      }
+      var init = nil
+      if toks[i].v == "=" {
+        i += 1
+        var depth = 0
+        let a = i
+        while i < toks.length {
+          let t = toks[i]
+          if t.t == "eof" { break }
+          if "([\{".includes(t.v) and t.t == "op" { depth += 1 }
+          if ")]}".includes(t.v) and t.t == "op" { if not depth { break }; depth -= 1 }
+          if depth == 0 and (t.v == "," or t.v == ";" or t.t == "nl") { break }
+          i += 1
+        }
+        init = exprTokens(a, i, dims.length > 0)
+      }
+      let def = DEFAULTS?.[type_] ?? "0"
+      var value = nil
+      if dims.length { value = "__pg.arr([{dims.join(", ")}], {def}, {init ?? "null"})" } else { value = init ?? def }
+      decls.push("{ident(nameTok.v)} = {value}")
+      if toks[i].v == "," { i += 1; continue }
+      break
+    }
+    out.push("{isConst ? "const" : "let"} {decls.join(", ")}")
+    if toks[i].v == ";" and peek(-1) and out != nil { out.push(";"); i += 1 }
+    line
+  }
+
+  while i < toks.length {
+    let t = toks[i]
+    if t.t == "eof" { break }
+    if t.t == "nl" { out.push("\n"); i += 1; continue }
+    if t.t == "id" and t.v == "inclua" {
+      # inclua biblioteca Nome --> alias
+      let line = t.line
+      if peek(1)?.v != "biblioteca" or peek(2)?.t != "id" { throw err("expected", line, "inclua biblioteca Nome") }
+      let lib = peek(2).v
+      var alias = lib
+      i += 3
+      if toks[i].v == "-->" { alias = toks[i + 1].v; i += 2 }
+      out.push("const {ident(alias)} = __pg.lib({JSON.stringify(lib)});")
+      continue
+    }
+    if t.t == "id" and t.v == "funcao" {
+      i += 1
+      if toks[i].t == "id" and TYPES.has(toks[i].v) { i += 1 }
+      while toks[i].v == "[" { i += 1; if toks[i].v == "]" { i += 1 } }
+      if toks[i].v == "&" { i += 1 }
+      let name = toks[i]
+      if name.t != "id" { throw err("expected", name.line, "nome da função") }
+      if name.v == "inicio" { hasInicio = true }
+      i += 1
+      if toks[i].v != "(" { throw err("expected", toks[i].line, "(") }
+      i += 1
+      let params = []
+      while toks[i].v != ")" and toks[i].t != "eof" {
+        if toks[i].t == "id" and TYPES.has(toks[i].v) { i += 1; continue }
+        if toks[i].v == "&" or toks[i].v == "[" or toks[i].v == "]" or toks[i].v == "," or toks[i].t == "nl" { i += 1; continue }
+        if toks[i].t == "id" { params.push(ident(toks[i].v)); i += 1; continue }
+        if toks[i].t == "num" { i += 1; continue }
+        throw err("unexpected", toks[i].line, toks[i].v)
+      }
+      i += 1
+      out.push("function {ident(name.v)}({params.join(", ")})")
+      continue
+    }
+    if t.t == "id" and t.v == "const" and toks?.[i + 1]?.t == "id" and TYPES.has(toks[i + 1].v) {
+      i += 1
+      declaration(true)
+      continue
+    }
+    if t.t == "id" and TYPES.has(t.v) and t.v != "vazio" and toks?.[i + 1]?.t == "id" and atStmtStart() {
+      declaration(false)
+      continue
+    }
+    if t.t == "id" and t.v == "caso" and toks?.[i + 1]?.v == "contrario" { out.push("default"); i += 2; continue }
+    if t.t == "id" and t.v == "leia" { throw err("unsupported", t.line, "leia") }
+    if t.t == "id" and KW?.[t.v] { out.push(KW[t.v]); i += 1; continue }
+    if t.t == "id" { out.push(ident(t.v)); i += 1; continue }
+    out.push(t.v)
+    i += 1
+  }
+  # Join tokens; put ";" between two statements written on the same line
+  # (e.g. `caso 1: escreva("um") pare`), but never right after an if/while/for head.
+  var js = ""
+  let parens = []
+  var prev = nil
+  var prevHeadClose = false
+  let NO_SEMI_AFTER = Set(["return", "let", "const", "else", "do", "case", "function", "if", "while", "for", "switch", "default", "typeof", "new"])
+  for p in out {
+    if p == "\n" { js += "\n"; prev = nil; continue }
+    let isWord = RegExp(r"^[A-Za-z_\u00C0-\u024F]").test(p) and not RegExp(r"^(let |const |function )").test(p) ? true : RegExp(r"^(let|const|function) ").test(p)
+    if isWord and prev != nil {
+      let valueEnd = prev == ")" and not prevHeadClose or prev == "]" or RegExp(r"""^["'\d]""").test(prev) or prev == "++" or prev == "--" or
+        RegExp(r"^[A-Za-z_\u00C0-\u024F][\w\u00C0-\u024F]*$").test(prev) and not NO_SEMI_AFTER.has(prev)
+      if valueEnd and p != "else" { js += ";" }
+    }
+    if p == "(" { parens.push(["if", "while", "for", "switch"].includes(prev) ? "head" : "n") }
+    var closedHead = false
+    if p == ")" { closedHead = parens.pop() == "head" }
+    let needsSpace = js and not RegExp(r"[\s([{.!;]$").test(js) and not RegExp(r"^[)\]},.;:(\[]").test(p) and not (p == "++" or p == "--")
+    js += (needsSpace ? " " : "") + p
+    prev = p
+    prevHeadClose = closedHead
+  }
+  if hasInicio { js += ";inicio();" }
+  return "\{" + js + "\n}"
+}

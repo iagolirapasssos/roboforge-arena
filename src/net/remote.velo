@@ -1,0 +1,88 @@
+# Phone as a remote control / remote sensor. The computer that runs the simulation shows
+# a 6-digit code; the phone opens the remote page (in the browser or inside an app made
+# with CapForge Studio) and sends joystick, tilt, buttons and values about 20 times per
+# second, directly between the two devices (WebRTC through PeerJS).
+use js "peerjs" { Peer }
+
+let ID = code => "rfr-" + String(code).replace(RegExp(r"\D", "g"), "")
+pub let EMPTY = { on: false, x: 0, y: 0, b: {}, v: {} }
+
+pub fn remoteLink(code) {
+  let u = URL(location.href)
+  u.search = ""
+  u.hash = "#/remote/" + code
+  return u.toString()
+}
+
+pub class RemoteHost {
+  fn init({ onChange } = {}) {
+    self.onChange = onChange ?? (() => {})
+    self.state = { ...EMPTY }
+    self.conns = Set()
+  }
+  fn open() {
+    let tryOpen = n => Promise((resolve, reject) => {
+      let code = String(100000 + Math.floor(Math.random() * 900000))
+      let peer = new Peer(ID(code), { debug: 0 })
+      peer.on("open", () => { self.peer = peer; self.code = code; resolve(code) })
+      peer.on("error", e => {
+        if self.code { return }
+        peer.destroy()
+        if e?.type == "unavailable-id" and n < 5 { tryOpen(n + 1).then(resolve, reject) } else { reject(e) }
+      })
+      peer.on("connection", c => {
+        c.on("open", () => { self.conns.add(c); c.send({ t: "hello" }) })
+        c.on("data", m => self._data(m))
+        let drop = () => { self.conns.delete(c); if not self.conns.size { self.state = { ...EMPTY }; self.onChange(self.state) } }
+        c.on("close", drop)
+        c.on("error", drop)
+      })
+      peer.on("disconnected", () => { if not self.closed { setTimeout(() => peer.reconnect(), 1500) } })
+    })
+    return tryOpen(0)
+  }
+  fn _data(m) {
+    if not m or m.t != "s" { return }
+    let clamp = v => Math.max(-100, Math.min(100, Number(v) or 0))
+    let b = {}
+    for k in ["A", "B", "C", "D"] { b[k] = bool(m.b?.[k]) }
+    let v = {}
+    if m.v and is_object(m.v) { for [k, x] in Object.entries(m.v).slice(0, 24) { let n = Number(x); if Number.isFinite(n) { v[String(k).slice(0, 24)] = n } } }
+    self.state = { on: true, x: clamp(m.x), y: clamp(m.y), b, v, name: String(m.name or "").slice(0, 30) }
+    self.onChange(self.state)
+  }
+  # Lets the phone vibrate or show a message (e.g. when the robot sees something).
+  fn send(msg) { for c in self.conns { if c.open { c.send({ t: "msg", ...msg }) } } }
+  fn close() { self.closed = true; for c in self.conns { c.close() }; self.peer?.destroy() }
+}
+
+pub class RemoteClient {
+  fn init({ onStatus, onMessage } = {}) {
+    self.onStatus = onStatus ?? (() => {})
+    self.onMessage = onMessage ?? (() => {})
+  }
+  fn connect(code) {
+    self.close()
+    self.closed = false
+    self.onStatus("connecting")
+    self.peer = new Peer({ debug: 0 })
+    self.peer.on("open", () => {
+      let c = self.peer.connect(ID(code), { reliable: false })
+      self.conn = c
+      c.on("open", () => self.onStatus("connected"))
+      c.on("data", m => { if m?.t == "msg" { self.onMessage(m) } })
+      c.on("close", () => { if same(self.conn, c) { self.onStatus("closed") } })
+    })
+    self.peer.on("error", e => self.onStatus(e?.type == "peer-unavailable" ? "not_found" : "error"))
+  }
+  fn send(state) { if self.conn?.open { self.conn.send({ t: "s", ...state }) } }
+  fn close() {
+    self.closed = true
+    try { self.conn?.close() } catch {
+      #
+    }
+    self.peer?.destroy()
+    self.conn = nil
+    self.peer = nil
+  }
+}

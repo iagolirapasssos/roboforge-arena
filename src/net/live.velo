@@ -1,0 +1,120 @@
+# Live match broadcast over WebRTC (PeerJS). The computer that runs the match is the host;
+# viewers open a link and receive the arena, the robots and 20 frames per second.
+use js "peerjs" { Peer }
+
+let round = v => Math.round(v * 10000) / 10000
+
+# A stream key works like a YouTube stream key: it never changes during a tournament,
+# so camera links pasted in OBS or opened for Kastel keep working match after match.
+pub async fn streamPeerId(key) {
+  let k = String(key).toUpperCase().replace(RegExp(r"[^A-Z0-9]", "g"), "")
+  let h = Uint8Array(await crypto.subtle.digest("SHA-256", TextEncoder().encode("roboforge-stream/" + k)))
+  return "rfs-" + [...h.slice(0, 16)].map(x => x.toString(16).padStart(2, "0")).join("")
+}
+
+pub fn camLink(key, view, params = "") {
+  let u = URL(location.href)
+  u.search = ""
+  u.hash = "#/cam/" + String(key).replace(RegExp(r"[^A-Za-z0-9]", "g"), "") + "/" + view + (params ? "?" + params : "")
+  return u.toString()
+}
+
+pub fn liveLink(peerId) {
+  let u = URL(location.href)
+  u.search = ""
+  u.hash = "#/watch/" + encodeURIComponent(peerId)
+  return u.toString()
+}
+
+pub class LiveHost {
+  fn init({ title = "", onViewers, id = nil } = {}) {
+    self.title = title
+    self.fixedId = id
+    self.onViewers = onViewers ?? (() => {})
+    self.viewers = Set()
+    self.setupMsg = nil
+    self.last = nil
+  }
+  fn open() {
+    # a fixed id (from a stream key) may still be held for a few seconds by the last session
+    let tryOpen = attempt => Promise((resolve, reject) => {
+      let id = self.fixedId or "rfl-" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4)
+      let peer = new Peer(id, { debug: 0 })
+      peer.on("open", pid => { self.peer = peer; self.id = pid; resolve(pid) })
+      peer.on("error", e => {
+        if self.id { return }
+        peer.destroy()
+        if e?.type == "unavailable-id" and attempt < 10 { setTimeout(() => tryOpen(attempt + 1).then(resolve, reject), 3000) } else { reject(e) }
+      })
+      peer.on("connection", c => {
+        c.on("open", () => {
+          self.viewers.add(c)
+          self.onViewers(self.viewers.size)
+          if self.setupMsg { c.send(self.setupMsg); if self.last { c.send(self.last) } } else if self.idleMsg { c.send(self.idleMsg) }
+        })
+        c.on("close", () => { self.viewers.delete(c); self.onViewers(self.viewers.size) })
+        c.on("error", () => { self.viewers.delete(c); self.onViewers(self.viewers.size) })
+      })
+      peer.on("disconnected", () => { if not self.closed { setTimeout(() => peer.reconnect(), 1500) } })
+    })
+    return tryOpen(0)
+  }
+  # Between matches: viewers and cameras show a waiting screen.
+  fn idle(extra = {}) {
+    self.setupMsg = nil
+    self.last = nil
+    self.idleMsg = { t: "idle", title: self.title, ...extra }
+    self._send(self.idleMsg)
+  }
+  fn setup(setup, extra = {}) {
+    # designs may hold big 3D models; viewers get them once
+    self.setupMsg = { t: "setup", title: self.title, ...extra, setup: { arena: setup.arena, comp: { id: setup.comp.id, name: setup.comp.name, arena: setup.comp.arena }, robots: setup.robots, keys: setup.keys } }
+    self._send(self.setupMsg)
+  }
+  fn frame(tf, st) {
+    if not tf { return }
+    let msg = {
+      t: "frame", tf: Array.from(tf, round),
+      st: st ? { state: st.state, winner: st.winner, reason: st.reason, scores: st.scores, progress: st.progress, notes: st.notes, t: st.t, timeLeft: st.timeLeft } : nil
+    }
+    self.last = msg
+    self._send(msg)
+  }
+  fn info(extra) { self._send({ t: "info", ...extra }); if self.setupMsg { Object.assign(self.setupMsg, extra) } }
+  fn _send(m) {
+    for c in self.viewers {
+      if c.open {
+        try { c.send(m) } catch {
+          # viewer gone
+        }
+      }
+    }
+  }
+  fn close() { self.closed = true; for c in self.viewers { c.close() }; self.peer?.destroy() }
+}
+
+pub class LiveViewer {
+  fn init(peerId, { onSetup, onFrame, onInfo, onIdle, onStatus }) {
+    self.peerId = peerId
+    self.cb = { onSetup, onFrame, onInfo, onIdle, onStatus: onStatus ?? (() => {}) }
+  }
+  fn open() {
+    self.peer = new Peer({ debug: 0 })
+    self.peer.on("open", () => self._connect())
+    self.peer.on("error", e => {
+      self.cb.onStatus(e?.type == "peer-unavailable" ? "not_found" : "error")
+      if e?.type == "peer-unavailable" and not self.closed { setTimeout(() => self._connect(), 5000) }
+    })
+  }
+  fn _connect() {
+    self.cb.onStatus("connecting")
+    let c = self.peer.connect(self.peerId, { reliable: true })
+    self.conn = c
+    c.on("open", () => self.cb.onStatus("connected"))
+    c.on("data", m => {
+      if m?.t == "setup" { self.cb.onSetup?.(m) } else if m?.t == "frame" { self.cb.onFrame?.(Float32Array(m.tf), m.st) } else if m?.t == "info" { self.cb.onInfo?.(m) } else if m?.t == "idle" { self.cb.onIdle?.(m) }
+    })
+    c.on("close", () => { if not same(self.conn, c) { return }; self.cb.onStatus("ended"); if not self.closed { setTimeout(() => self._connect(), 3000) } })
+  }
+  fn close() { self.closed = true; self.peer?.destroy() }
+}

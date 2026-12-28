@@ -1,0 +1,169 @@
+# CodeMirror 6 editor with robot autocomplete, live error checking, running-line
+# highlight and optional real-time collaboration (Yjs).
+use js "@codemirror/view" { EditorView, keymap, Decoration }
+use js "@codemirror/state" { EditorState, Compartment, StateField, StateEffect }
+use js "codemirror" { basicSetup }
+use js "@codemirror/commands" { indentWithTab }
+use js "@codemirror/lang-javascript" { javascript }
+use js "@codemirror/lang-python" { python }
+use js "@codemirror/language" { StreamLanguage, indentUnit }
+use js "@codemirror/autocomplete" { autocompletion, snippetCompletion as snip }
+use js "@codemirror/lint" { linter, lintGutter }
+use js "@codemirror/theme-one-dark" { oneDark }
+use js "y-codemirror.next" { yCollab }
+use "../runtime/api" { API }
+use "../runtime/compile" { compile }
+use "../i18n" { getLang, t, translateError }
+
+let portugolLang = StreamLanguage.define({
+  name: "portugol",
+  startState: () => ({ comment: false }),
+  token: (stream, st) => {
+    if st.comment { if stream.match(RegExp(r".*?\*\/")) != nil { st.comment = false } else { stream.skipToEnd() }; return "comment" }
+    if stream.eatSpace() { return nil }
+    if stream.match("//") != nil { stream.skipToEnd(); return "comment" }
+    if stream.match("/*") != nil { st.comment = true; return "comment" }
+    if stream.match(RegExp(r'^"([^"\\]|\\.)*"?')) != nil or stream.match(RegExp(r"^'([^'\\]|\\.)*'?")) != nil { return "string" }
+    if stream.match(RegExp(r"^\d+(\.\d+)?")) != nil { return "number" }
+    let w = stream.match(RegExp(r"^[A-Za-z_\u00C0-\u024F][\w\u00C0-\u024F]*"))
+    if w != nil {
+      let s = w[0]
+      if RegExp(r"^(programa|funcao|se|senao|enquanto|faca|para|retorne|pare|escolha|caso|contrario|inclua|biblioteca|const)$").test(s) { return "keyword" }
+      if RegExp(r"^(inteiro|real|cadeia|caracter|caractere|logico|vazio)$").test(s) { return "typeName" }
+      if RegExp(r"^(verdadeiro|falso)$").test(s) { return "bool" }
+      if RegExp(r"^(e|ou|nao)$").test(s) { return "operatorKeyword" }
+      return "variableName"
+    }
+    stream.next()
+    return "operator"
+  },
+  languageData: { commentTokens: { line: "//", block: { open: "/*", close: "*/" } }, closeBrackets: { brackets: ["(", "[", "\{", '"', "'"] } }
+})
+
+fn apiCompletions(lang) {
+  let ui = getLang()
+  let out = []
+  for a in API {
+    let names = [...Set([a.pt, a.en, a.es])]
+    for n in names {
+      let args = a.args.map((x, i) => "$\{{i + 1}:{x.split("=")?.[1] ?? x}}").join(", ")
+      out.push(snip("{n}({args})", { label: n, type: "function", detail: a.args.join(", "), info: a.doc?.[ui] or a.doc.en, boost: n == a?.[ui] ? 2 : 0 }))
+    }
+  }
+  if lang == "python" {
+    out.push(
+      snip("while True:\n\t$\{}", { label: "while True", type: "keyword" }),
+      snip("for $\{i} in range($\{10}):\n\t$\{}", { label: "for … in range", type: "keyword" }),
+      snip("def $\{nome}($\{}):\n\t$\{}", { label: "def", type: "keyword" }),
+      snip("if $\{condicao}:\n\t$\{}\nelse:\n\t$\{}", { label: "if / else", type: "keyword" })
+    )
+  } else if lang == "portugol" {
+    out.push(
+      snip("programa \{\n\tfuncao inicio() \{\n\t\t$\{}\n\t}\n}", { label: "programa", type: "keyword" }),
+      snip("se ($\{condicao}) \{\n\t$\{}\n}", { label: "se", type: "keyword" }),
+      snip("se ($\{condicao}) \{\n\t$\{}\n} senao \{\n\t$\{}\n}", { label: "se / senao", type: "keyword" }),
+      snip("enquanto ($\{verdadeiro}) \{\n\t$\{}\n}", { label: "enquanto", type: "keyword" }),
+      snip("para (inteiro $\{i} = 0; $\{i} < $\{10}; $\{i}++) \{\n\t$\{}\n}", { label: "para", type: "keyword" }),
+      snip("funcao $\{nome}() \{\n\t$\{}\n}", { label: "funcao", type: "keyword" }),
+      ...["inteiro", "real", "cadeia", "logico", "verdadeiro", "falso", "escreva", "retorne", "pare"].map(k => ({ label: k, type: "keyword" }))
+    )
+  } else {
+    out.push(
+      snip("while (true) \{\n\t$\{}\n}", { label: "while (true)", type: "keyword" }),
+      snip("for (let $\{i} = 0; $\{i} < $\{10}; $\{i}++) \{\n\t$\{}\n}", { label: "for", type: "keyword" }),
+      snip("function $\{nome}($\{}) \{\n\t$\{}\n}", { label: "function", type: "keyword" }),
+      snip("if ($\{condicao}) \{\n\t$\{}\n} else \{\n\t$\{}\n}", { label: "if / else", type: "keyword" })
+    )
+  }
+  return out
+}
+
+let setRunLine = StateEffect.define()
+let runLineField = StateField.define({
+  create: () => Decoration.none,
+  update: (deco, tr) => {
+    deco = deco.map(tr.changes)
+    for e in tr.effects {
+      if not e.is(setRunLine) { continue }
+      let n = e.value
+      if not n or n < 1 or n > tr.state.doc.lines { return Decoration.none }
+      let line = tr.state.doc.line(n)
+      return Decoration.set([Decoration.line({ class: "cm-runline" }).range(line.from)])
+    }
+    return deco
+  },
+  provide: f => EditorView.decorations.from(f)
+})
+
+pub class CodeEditor {
+  fn init(container, { onRun } = {}) {
+    self.container = container
+    self.langConf = new Compartment()
+    self.collabConf = new Compartment()
+    self.lang = "javascript"
+    self.onRun = onRun
+    self.view = new EditorView({ parent: container, state: self._state("", nil) })
+  }
+
+  fn _langExt(lang) {
+    let base = lang == "python" ? python() : lang == "portugol" ? portugolLang : javascript()
+    return [
+      base,
+      indentUnit.of(lang == "python" ? "    " : "  "),
+      autocompletion({ override: [ctx => {
+        let w = ctx.matchBefore(RegExp(r"[\w\u00C0-\u024F.]*"))
+        if not w or w.from == w.to and not ctx.explicit { return nil }
+        return { from: w.from + (w.text.lastIndexOf(".") + 1), options: apiCompletions(lang), validFor: RegExp(r"^[\w\u00C0-\u024F]*$") }
+      }] }),
+      linter(view => {
+        let src = view.state.doc.toString()
+        if not src.trim() { return [] }
+        let r = compile(lang, src)
+        if not r.error { return [] }
+        let ln = Math.min(Math.max(1, r.error.line or 1), view.state.doc.lines)
+        let line = view.state.doc.line(ln)
+        return [{ from: line.from, to: line.to, severity: "error", message: translateError(r.error.message) }]
+      }, { delay: 500 })
+    ]
+  }
+
+  fn _state(text, ytext, awareness, undo) {
+    return EditorState.create({
+      doc: ytext ? ytext.toString() : text,
+      extensions: [
+        basicSetup,
+        keymap.of([indentWithTab, { key: "Mod-Enter", run: () => { self.onRun?.(); return true } }]),
+        oneDark,
+        lintGutter(),
+        runLineField,
+        EditorView.theme({ "&": { height: "100%", fontSize: "14px" }, ".cm-scroller": { fontFamily: '"JetBrains Mono", ui-monospace, Menlo, Consolas, monospace' }, ".cm-runline": { background: "rgba(80, 200, 120, 0.18)" } }),
+        self.langConf.of(self._langExt(self.lang)),
+        self.collabConf.of(ytext ? yCollab(ytext, awareness or nil, undo ? { undoManager: undo } : {}) : [])
+      ]
+    })
+  }
+
+  # Bind to a Yjs text (team or local project). awareness enables remote cursors.
+  fn bind(ytext, lang, awareness = nil) {
+    self.lang = lang
+    self.ytext = ytext
+    self.view.setState(self._state("", ytext, awareness))
+  }
+  fn setLang(lang) {
+    self.lang = lang
+    self.view.dispatch({ effects: self.langConf.reconfigure(self._langExt(lang)) })
+  }
+  get text() = self.view.state.doc.toString()
+  fn setRunLine(n) { self.view.dispatch({ effects: setRunLine.of(n or 0) }) }
+  fn goto(line) {
+    let n = Math.min(Math.max(1, line), self.view.state.doc.lines)
+    let l = self.view.state.doc.line(n)
+    self.view.dispatch({ selection: { anchor: l.from }, scrollIntoView: true })
+    self.view.focus()
+  }
+  fn readOnlyText(text) {
+    self.view.setState(EditorState.create({ doc: text, extensions: [basicSetup, oneDark, EditorState.readOnly.of(true), self.langConf.of(self._langExt(self.lang))] }))
+  }
+}
+
+t

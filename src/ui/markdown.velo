@@ -1,0 +1,64 @@
+# Small, safe Markdown renderer for the documentation (headings, lists, tables, code, images).
+let esc = s => s.replace(RegExp(r"&", "g"), "&amp;").replace(RegExp(r"<", "g"), "&lt;").replace(RegExp(r">", "g"), "&gt;").replace(RegExp(r'"', "g"), "&quot;")
+
+fn inline(s) {
+  var out = esc(s)
+  out = out.replace(RegExp(r"`([^`]+)`", "g"), "<code>$1</code>")
+  out = out.replace(RegExp(r"!\[([^\]]*)\]\(([^)\s]+)\)", "g"), (m, alt, src) => RegExp(r"^(\.\/|https:\/\/)").test(src) ? '<img src="{src}" alt="{alt}" loading="lazy">' : "")
+  out = out.replace(RegExp(r"\[([^\]]+)\]\(([^)\s]+)\)", "g"), (m, txt, href) => RegExp(r"^(#|https:\/\/)").test(href) ? '<a href="{href}"{href.startsWith("http") ? ' target="_blank" rel="noopener"' : ""}>{txt}</a>' : txt)
+  out = out.replace(RegExp(r"\*\*([^*]+)\*\*", "g"), "<b>$1</b>").replace(RegExp(r"(^|[^*])\*([^*]+)\*", "g"), "$1<i>$2</i>")
+  out = out.replace(RegExp(r":icon:([a-z_0-9]+):", "g"), '<span class="ms">$1</span>')
+  return out
+}
+
+pub fn renderMarkdown(md) {
+  let lines = md.replace(RegExp(r"\r", "g"), "").split("\n")
+  let html = []
+  var i = 0
+  while i < lines.length {
+    let l = lines[i]
+    if RegExp(r"^```").test(l) {
+      let lang = l.slice(3).trim()
+      let buf = []
+      i += 1
+      while i < lines.length and not RegExp(r"^```").test(lines[i]) { buf.push(lines[i]); i += 1 }
+      i += 1
+      html.push('<pre class="code-pre" data-lang="{esc(lang)}"><code>{esc(buf.join("\n"))}</code></pre>')
+      continue
+    }
+    let h = RegExp(r"^(#{1,4})\s+(.*)$").exec(l)
+    if h != nil {
+      let id = h[2].toLowerCase().replace(RegExp(r"[^\w\u00C0-\u024F]+", "g"), "-")
+      html.push('<h{h[1].length} id="{esc(id)}">{inline(h[2])}</h{h[1].length}>')
+      i += 1
+      continue
+    }
+    if RegExp(r"^\|").test(l) {
+      let rows = []
+      while i < lines.length and RegExp(r"^\|").test(lines[i]) { rows.push(lines[i]); i += 1 }
+      let cells = r => r.replace(RegExp(r"^\||\|$", "g"), "").split("|").map(c => c.trim())
+      let [headRow, _, ...body] = rows
+      html.push('<div class="table-wrap"><table><thead><tr>' + cells(headRow).map(c => "<th>{inline(c)}</th>").join("") + "</tr></thead><tbody>" +
+        body.map(r => "<tr>" + cells(r).map(c => "<td>{inline(c)}</td>").join("") + "</tr>").join("") + "</tbody></table></div>")
+      continue
+    }
+    if RegExp(r"^\s*[-*]\s+").test(l) or RegExp(r"^\s*\d+\.\s+").test(l) {
+      let ordered = RegExp(r"^\s*\d+\.").test(l)
+      let items = []
+      while i < lines.length and (RegExp(r"^\s*[-*]\s+").test(lines[i]) or RegExp(r"^\s*\d+\.\s+").test(lines[i])) { items.push(lines[i].replace(RegExp(r"^\s*([-*]|\d+\.)\s+"), "")); i += 1 }
+      html.push("<{ordered ? "ol" : "ul"}>" + items.map(x => "<li>{inline(x)}</li>").join("") + "</{ordered ? "ol" : "ul"}>")
+      continue
+    }
+    if RegExp(r"^>\s?").test(l) {
+      let buf = []
+      while i < lines.length and RegExp(r"^>\s?").test(lines[i]) { buf.push(lines[i].replace(RegExp(r"^>\s?"), "")); i += 1 }
+      html.push('<div class="callout">{inline(buf.join(" "))}</div>')
+      continue
+    }
+    if not l.trim() { i += 1; continue }
+    let buf = []
+    while i < lines.length and lines[i].trim() and not RegExp(r"^(#{1,4}\s|```|\||>|\s*[-*]\s|\s*\d+\.\s)").test(lines[i]) { buf.push(lines[i]); i += 1 }
+    html.push("<p>{inline(buf.join(" "))}</p>")
+  }
+  return html.join("\n")
+}

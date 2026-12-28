@@ -1,0 +1,5 @@
+# Robot programs run in a Web Worker of their own.
+use js "./worker.velo?worker" { default as RobotWorker }
+use "./match" { useWorker }
+
+useWorker(() => new RobotWorker())

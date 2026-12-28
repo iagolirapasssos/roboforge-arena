@@ -1,0 +1,41 @@
+# Custom arenas kept on this device, and competitions built on them.
+use "./arena-pieces" { compileArena }
+use "./competitions" { getCompetition }
+
+let KEY = "rf:arenas"
+let BASE = { free: "free", sumo: "sumo_3kg", combat: "combat", line: "line_race", rescue: "rescue_room", maze: "maze_free", rescue_line: "obr" }
+
+pub fn listArenas() {
+  try { return JSON.parse(localStorage.getItem(KEY)) ?? [] } catch { return [] }
+}
+pub fn getArenaDoc(id) { return listArenas().find(a => a.id == id) or nil }
+pub fn saveArenaDoc(doc) {
+  let list = listArenas().filter(a => a.id != doc.id)
+  list.unshift({ ...doc, at: Date.now() })
+  localStorage.setItem(KEY, JSON.stringify(list.slice(0, 200)))
+}
+pub fn deleteArenaDoc(id) { localStorage.setItem(KEY, JSON.stringify(listArenas().filter(a => a.id != id))) }
+
+# A competition that plays on a custom arena with the rules the arena asks for.
+pub fn customComp(doc) {
+  let base = getCompetition(doc.rules == "rescue_line" and doc.profile == "rcj" ? "rcj_line" : BASE?.[doc.rules] or "free")
+  let arena = compileArena(doc)
+  return {
+    ...base, id: "custom:" + doc.id, custom: true, arena, rules: arena.rules,
+    robots: arena.maxRobots, duration: Number(doc.duration) or base.duration or 0,
+    name: { en: doc.name, pt: doc.name, es: doc.name },
+    info: { en: doc.description or base.info.en, pt: doc.description or base.info.pt, es: doc.description or base.info.es },
+    limits: doc.limits or base.limits,
+    arenaCount: 1, profile: arena.profile or base.profile, scoring: doc.scoring or nil, rcjFinal: (arena.profile or base.profile) == "rcj"
+  }
+}
+
+# Competition by id, including "custom:<arena id>" for arenas on this device.
+pub fn resolveComp(id) {
+  if String(id).startsWith("custom:") {
+    let doc = getArenaDoc(String(id).slice(7))
+    if doc { return customComp(doc) }
+    return getCompetition("free")
+  }
+  return getCompetition(id)
+}

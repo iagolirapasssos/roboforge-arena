@@ -1,0 +1,320 @@
+# Match rules: decide progress, points, winners and the end of a match.
+use "./arena-shapes" { shapeContains }
+
+pub fn createRules(sim) {
+  let kind = sim.comp?.rules or sim.arena.rules or "free"
+  let R = RULES?.[kind] or RULES.free
+  let st = {
+    kind, state: "running", winner: nil, reason: "", scores: sim.robots.map(() => 0),
+    progress: sim.robots.map(() => 0), notes: [], events: []
+  }
+  let duration = sim.comp?.duration ?? sim.arena.duration ?? 0
+  let ctx = { sim, st, duration, points: sim.comp?.points ?? {}, comp: sim.comp ?? {} }
+  R.init?.(ctx)
+  return Rules(ctx, R)
+}
+
+class Rules {
+  fn init(ctx, kind) { self.ctx = ctx; self.kind = kind }
+  get status() {
+    let { st, sim, duration } = self.ctx
+    return {
+      ...st, t: sim.t, duration,
+      timeLeft: duration ? Math.max(0, duration - sim.t) : nil,
+      scores: st.scores.slice(), progress: st.progress.slice(), notes: st.notes.slice()
+    }
+  }
+  fn update() {
+    let { st, sim, duration } = self.ctx
+    if st.state != "running" { return }
+    self.kind.update?.(self.ctx)
+    if st.state == "running" and duration and sim.t >= duration {
+      st.state = "finished"
+      st.reason = "time"
+      self.kind.onTime?.(self.ctx)
+    }
+  }
+  fn report(index, what) { if self.ctx.st.state == "running" { self.kind.report?.(self.ctx, index, what) } }
+  fn stop(reason = "stopped") { let { st } = self.ctx; if st.state == "running" { st.state = "finished"; st.reason = reason } }
+  fn takeEvents() { let { st } = self.ctx; let e = st.events; st.events = []; return e }
+}
+
+let TILE = 0.3
+# 2026 point tables. hazards: points per scoring element; tile: points per tile by attempt.
+pub let RESCUE_2026 = {
+  rcj: { profile: "rcj", tile: [5, 3, 1, 0], hazards: { gap: 10, speedbump: 10, debris: 10, intersection: 10, deadend: 10, ramp: 10, obstacle: 20, seesaw: 20 },
+    exit: 60, exitLop: 5, alive: 1.4, dead: 1.4, minMult: 1.25, lopPenalty: 0.05, stuckLop: 0 },
+  obr: { profile: "obr", tile: [5, 3, 1, 0], hazards: { gap: 10, speedbump: 10, debris: 10, intersection: 10, deadend: 10, ramp: 10, obstacle: 20, seesaw: 20 },
+    exit: 60, exitLop: 5, alive: 1.3, dead: 1.3, wrong: 1.1, minMult: 1, lopPenalty: 0, stuckLop: 10 }
+}
+
+# Lack of progress: the robot goes back to the last checkpoint and starts a new attempt there.
+fn lackOfProgress(ctx, why) {
+  let { sim, st, course as c } = ctx
+  if st.state != "running" { return }
+  ctx.lop += 1
+  ctx.attempt += 1
+  if ctx.inRoom { ctx.roomLop += 1 }
+  ctx.inRoom = false
+  ctx.idle = 0
+  ctx.goalStill = 0
+  ctx.cur = -1
+  ctx.prev = -1
+  let cp = c.checkpoints?.[ctx.cp] or c.checkpoints?.[0]
+  let sp = sim.arena.spawns[0]
+  sim.placeRobot(0, cp.x, cp.z, cp.heading ?? sp.heading ?? 0)
+  if ctx.cp == 0 { sim.placeRobot(0, sp.pos[0], sp.pos[1], sp.heading or 0) }
+  event(st, "lop", 0, { why })
+}
+
+let near = (p, q, d) => Math.hypot(p.x - q[0], p.z - q[1]) <= d
+let event = (st, type_, robot, extra = {}) => st.events.push({ type: type_, robot, ...extra })
+
+fn finishKnockout(ctx, outIdx, reason) {
+  let { sim, st } = ctx
+  for i in outIdx { sim.robots[i].out = true }
+  st.state = "finished"
+  st.reason = reason
+  let alive = sim.robots.map((_, i) => i).filter(i => not outIdx.includes(i))
+  if sim.robots.length > 1 and alive.length == 1 {
+    st.winner = alive[0]
+    st.scores[alive[0]] += 1
+  } else { st.winner = nil }
+}
+
+let RULES = {
+  free: {},
+  sumo: {
+    update: ctx => {
+      let { sim } = ctx
+      let ring = sim.arena.ring ?? { x: 0, z: 0, r: 0.77 }
+      let out = []
+      sim.robots.forEach((r, i) => {
+        let p = sim.chassisPos(i)
+        if p.y < -0.025 or Math.hypot(p.x - ring.x, p.z - ring.z) > ring.r + 0.04 { out.push(i) }
+      })
+      if out.length { finishKnockout(ctx, out, "ring_out") }
+    }
+  },
+  combat: {
+    init: ctx => { ctx.still = ctx.sim.robots.map(() => ({ ref: nil, since: 0 })) },
+    update: ctx => {
+      let { sim, comp } = ctx
+      let out = []
+      sim.robots.forEach((r, i) => {
+        let p = sim.chassisPos(i)
+        if p.y < -0.06 { out.push(i); return }
+        if comp.immobile and sim.t > 3 {
+          let s = ctx.still[i]
+          if not s.ref or Math.hypot(p.x - s.ref.x, p.z - s.ref.z) > 0.03 { s.ref = p; s.since = sim.t } else if sim.t - s.since >= comp.immobile { out.push(i) }
+        }
+      })
+      if out.length {
+        let fell = out.some(i => sim.chassisPos(i).y < -0.06)
+        finishKnockout(ctx, out, fell ? "pit" : "immobile")
+      }
+    }
+  },
+  line: {
+    init: ctx => { ctx.next = ctx.sim.robots.map(() => 1) },
+    update: ctx => {
+      let { sim, st } = ctx
+      let cps = sim.arena.track.checkpoints
+      sim.robots.forEach((r, i) => {
+        let p = sim.chassisPos(i)
+        if p.y < -0.05 { st.state = "finished"; st.reason = "fell"; return }
+        let n = ctx.next[i]
+        let target = cps[n % cps.length]
+        if near(p, target, 0.13) {
+          ctx.next[i] += 1
+          st.progress[i] = Math.min(100, Math.round((ctx.next[i] - 1) / cps.length * 100))
+          st.scores[i] = st.progress[i]
+          event(st, "checkpoint", i)
+          if ctx.next[i] > cps.length {
+            st.state = "finished"
+            st.reason = "lap"
+            st.winner = i
+            st.scores[i] = 100
+            st.notes.push({ key: "lap_time", value: Math.round(sim.t * 100) / 100 })
+          }
+        }
+      })
+    }
+  },
+  # Rescue Line / OBR rescue, scored as in the 2026 rules (RoboCup Junior Rescue Line 2026 and
+  # OBR 2026 regional manual): points per tile since the last checkpoint (5/3/1/0 by attempt),
+  # points for each scoring element, lack of progress back to the last checkpoint, rescue
+  # multipliers in the evacuation zone and the exit bonus on the goal tile.
+  rescue_line: {
+    init: ctx => {
+      let { sim } = ctx
+      let c = sim.arena.course
+      let P = { ...RESCUE_2026[ctx.comp.profile or "rcj"], ...(ctx.comp.scoring ?? {}) }
+      ctx.P = P
+      ctx.course = c
+      ctx.visited = Set()  # tiles that already earned tile points
+      ctx.hazDone = Set()  # scoring elements already scored
+      ctx.cur = -1  # tile under the robot
+      ctx.prev = -1
+      ctx.cp = 0  # last checkpoint reached
+      ctx.attempt = 1  # attempt at the current checkpoint section
+      ctx.lop = 0
+      ctx.roomLop = 0
+      ctx.line = 0
+      ctx.inRoom = false
+      ctx.still = 0
+      ctx.goalStill = 0
+      ctx.lastPos = nil
+      ctx.idle = 0
+      ctx.exit = 0
+    },
+    update: ctx => {
+      let { sim, st, P, course as c } = ctx
+      let p = sim.chassisPos(0)
+      if not p { return }
+      let D = 1 / 120
+      # fell off a ramp or out of the field: lack of progress
+      let [W, Dp] = sim.arena.size
+      if p.y < -0.05 or Math.abs(p.x) > W / 2 + 0.05 or Math.abs(p.z) > Dp / 2 + 0.05 { lackOfProgress(ctx, "fell"); return }
+      let inRect = r => Math.abs(p.x - r.x) <= r.w / 2 and Math.abs(p.z - r.z) <= r.d / 2
+      let ti = c.tiles.findIndex(t => Math.abs(p.x - t.x) <= TILE / 2 and Math.abs(p.z - t.z) <= TILE / 2)
+      if ti != ctx.cur {
+        ctx.prev = ctx.cur
+        ctx.cur = ti
+        if ti >= 0 {
+          # a scoring element counts when the robot reaches the next tile
+          let prevTile = c.tiles?.[ctx.prev]
+          if prevTile {
+            for h in prevTile.hazards ?? [] {
+              let k = ctx.prev + ":" + h
+              if not ctx.hazDone.has(k) { ctx.hazDone.add(k); ctx.line += P.hazards?.[h] ?? 10; event(st, "challenge", 0, { what: h }) }
+            }
+          }
+          if not ctx.visited.has(ti) {
+            ctx.visited.add(ti)
+            ctx.line += P.tile[Math.min(P.tile.length - 1, ctx.attempt - 1)]
+            event(st, "checkpoint", 0)
+          }
+          let cpi = c.checkpoints.findIndex((q, k) => k > ctx.cp and Math.abs(q.x - c.tiles[ti].x) < 0.01 and Math.abs(q.z - c.tiles[ti].z) < 0.01)
+          if cpi > ctx.cp { ctx.cp = cpi; ctx.attempt = 1; event(st, "cp", 0, { n: cpi }) }
+          ctx.idle = 0
+        }
+      }
+      # stuck for 10 s without reaching a new tile (OBR rule): lack of progress
+      let sp = sim.chassisSpeed(0)
+      ctx.idle = sp < 0.01 and not ctx.inRoom ? ctx.idle + D : 0
+      if P.stuckLop and ctx.idle > P.stuckLop { lackOfProgress(ctx, "stuck"); return }
+      if c.room and not ctx.inRoom and inRect(c.room) { ctx.inRoom = true; event(st, "room", 0) }
+      # evacuation zone
+      var alive = 0
+      var dead = 0
+      var wrong = 0
+      var aliveTotal = 0
+      var deadTotal = 0
+      let zones = c.zones
+      for o in sim.objects {
+        if o.def.type != "ball" { continue }
+        let t = o.body.translation()
+        if o.def.alive { aliveTotal += 1 } else { deadTotal += 1 }
+        if not zones or t.y > 0.08 { continue }
+        let inA = zones.alive and shapeContains({ type: "poly", points: zones.alive }, t.x, t.z)
+        let inD = zones.dead and shapeContains({ type: "poly", points: zones.dead }, t.x, t.z)
+        if o.def.alive { if inA { alive += 1 } else if inD { wrong += 1 } } else { if inD { dead += 1 } else if inA { wrong += 1 } }
+      }
+      var mult = 1
+      let pen = (P.lopPenalty or 0) * ctx.roomLop
+      let m = x => Math.max(P.minMult or 1, x - pen)
+      if P.profile == "obr" {
+        mult = Math.pow(m(P.alive), alive) * Math.pow(m(P.dead), dead) * Math.pow(P.wrong or 1, wrong)
+      } else {
+        mult = Math.pow(m(P.alive), alive) * (alive == aliveTotal ? Math.pow(m(P.dead), dead) : 1)
+      }
+      # exit bonus: on the goal tile and stopped for 5 s
+      if c.goal and inRect(c.goal) {
+        ctx.goalStill = sp < 0.01 ? ctx.goalStill + D : 0
+        if ctx.goalStill >= 5 {
+          ctx.exit = Math.max(0, P.exit - P.exitLop * ctx.lop)
+          st.state = "finished"
+          st.reason = "goal"
+          st.winner = 0
+          event(st, "goal", 0)
+        }
+      } else { ctx.goalStill = 0 }
+      let raw = (ctx.line + ctx.exit) * mult
+      st.scores[0] = P.profile == "obr" ? Math.ceil(raw - 1e-9) : Math.round(raw * 10) / 10
+      st.progress[0] = Math.round(ctx.visited.size / Math.max(1, c.tiles.length) * 100)
+      st.notes = [
+        { key: "attempt", value: String(ctx.attempt) }, { key: "lop", value: String(ctx.lop) },
+        { key: "alive", value: "{alive}/{aliveTotal}" }, { key: "dead", value: "{dead}/{deadTotal}" },
+        { key: "mult", value: "×" + mult.toFixed(2) }
+      ]
+    },
+    report: (ctx, index, what) => { if what == "lop" { lackOfProgress(ctx, "called") } }
+  },
+  rescue: {
+    update: ctx => {
+      let { sim, st, points } = ctx
+      let z = sim.arena.zone
+      var n = 0
+      for o in sim.objects {
+        let t = o.body.translation()
+        if t.y < 0.08 and Math.abs(t.x - z.x) < z.w / 2 and Math.abs(t.z - z.z) < z.d / 2 { n += 1 }
+      }
+      st.scores[0] = n * (points.ball or 10)
+      st.progress[0] = Math.round(n / sim.objects.length * 100)
+      if n == sim.objects.length { st.state = "finished"; st.reason = "all_rescued"; st.winner = 0 }
+    }
+  },
+  maze: {
+    update: ctx => {
+      let { sim, st } = ctx
+      let g = sim.arena.goalRect
+      let p = sim.chassisPos(0)
+      if Math.abs(p.x - g.x) < g.w / 2 and Math.abs(p.z - g.z) < g.d / 2 {
+        st.state = "finished"
+        st.reason = "goal"
+        st.winner = 0
+        st.scores[0] = 100
+        st.progress[0] = 100
+        st.notes.push({ key: "time", value: Math.round(sim.t * 100) / 100 })
+      }
+    }
+  },
+  maze_rcj: {
+    init: ctx => { ctx.visited = Set(); ctx.lastTile = nil; ctx.reported = Set(); ctx.extra = 0; ctx.black = 0 },
+    update: ctx => {
+      let { sim, st, points } = ctx
+      let g = sim.arena.grid
+      let p = sim.chassisPos(0)
+      if not p { return }
+      let i = Math.floor((p.x - g.x0) / g.T)
+      let j = Math.floor((p.z - g.z0) / g.T)
+      if i < 0 or j < 0 or i >= g.N or j >= g.M { return }
+      let key = i + "," + j
+      let tile = sim.arena.tiles.find(q => q.i == i and q.j == j)
+      # only count a tile when the robot centre is well inside it
+      let cx = g.x0 + (i + 0.5) * g.T
+      let cz = g.z0 + (j + 0.5) * g.T
+      let inside = Math.abs(p.x - cx) < g.T * 0.3 and Math.abs(p.z - cz) < g.T * 0.3
+      if inside and key != ctx.lastTile {
+        ctx.lastTile = key
+        if tile?.type == "black" { ctx.black += 1; ctx.extra += points.blackTile or 0; event(st, "black_tile", 0) } else if not ctx.visited.has(key) { ctx.visited.add(key); event(st, "tile", 0) }
+        if key == "0,0" and ctx.visited.size >= Math.ceil(g.N * g.M * 0.6) {
+          ctx.extra += (points.exitPerVictim or 0) * ctx.reported.size
+          st.state = "finished"
+          st.reason = "exit"
+          st.winner = 0
+        }
+      }
+      st.scores[0] = Math.max(0, (ctx.visited.size - 1) * (points.tile or 0) + ctx.reported.size * (points.victim or 0) + ctx.extra)
+      st.progress[0] = Math.round(ctx.visited.size / (g.N * g.M) * 100)
+      st.notes = [{ key: "victims", value: "{ctx.reported.size}/{sim.arena.victims.length}" }, { key: "tiles", value: String(ctx.visited.size) }]
+    },
+    report: (ctx, index) => {
+      let { sim, st, points } = ctx
+      let p = sim.chassisPos(index)
+      let v = sim.arena.victims.find((v, k) => not ctx.reported.has(k) and Math.hypot(v.x - p.x, v.z - p.z) < 0.16)
+      if v { ctx.reported.add(sim.arena.victims.indexOf(v)); event(st, "victim", index, { what: v.name }) } else { ctx.extra += points.wrongReport or 0; event(st, "wrong_victim", index) }
+    }
+  }
+}

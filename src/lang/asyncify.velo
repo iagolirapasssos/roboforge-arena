@@ -1,0 +1,105 @@
+# Turns student code (or code produced by our Python and Portugol translators) into
+# cooperative async JavaScript: every call is awaited, every loop yields to the
+# simulator now and then, and each statement records its line for error messages
+# and live highlighting.
+use js "acorn" { parse }
+use js "astring" { generate }
+
+pub class CodeError extends Error {
+  fn init(message, line = nil, col = nil) {
+    super(message)
+    self.name = "CodeError"
+    self.line = line
+    self.col = col
+  }
+}
+
+# Calls that never need an await (pure helpers or runtime hooks).
+let SYNC_OBJECTS = Set(["Math", "JSON", "console", "Number", "String", "Object", "Array", "Date", "Symbol"])
+let SYNC_FUNCS = Set(["parseInt", "parseFloat", "isNaN", "isFinite", "Number", "String", "Boolean", "__ln", "__B", "__y"])
+
+let LOOPS = Set(["WhileStatement", "DoWhileStatement", "ForStatement", "ForOfStatement", "ForInStatement"])
+let FUNCS = Set(["FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression"])
+
+fn rtCall(name, args) {
+  return { type: "CallExpression", callee: { type: "Identifier", name }, arguments: args, optional: false, _rt: true }
+}
+fn stmt(expr) { return { type: "ExpressionStatement", expression: expr } }
+let lit = v => ({ type: "Literal", value: v, raw: JSON.stringify(v) })
+
+fn isSyncCall(node) {
+  let c = node.callee
+  if node._rt { return true }
+  if c.type == "Identifier" { return SYNC_FUNCS.has(c.name) }
+  if c.type == "MemberExpression" and c.object.type == "Identifier" { return SYNC_OBJECTS.has(c.object.name) }
+  return false
+}
+
+pub fn asyncify(source, { lines = true, lineOffset = 0 } = {}) {
+  var ast = nil
+  try {
+    ast = parse(source, {
+      ecmaVersion: "latest", sourceType: "script", locations: true,
+      allowAwaitOutsideFunction: true, allowReturnOutsideFunction: true
+    })
+  } catch e {
+    throw CodeError(String(e.message).replace(RegExp(r"\s*\(\d+:\d+\)\s*$"), ""), e.loc ? e.loc.line + lineOffset : nil, e.loc?.column)
+  }
+
+  fn visit(node, parent, ctx) {
+    if not node or not is_str(node.type) { return node }
+    var inner = ctx
+    if FUNCS.has(node.type) {
+      let isCallback = parent and (parent.type == "CallExpression" or parent.type == "NewExpression") and parent.arguments.includes(node)
+      let isSpecialMethod = parent and (parent.type == "MethodDefinition" or parent.type == "Property") and (parent.kind == "constructor" or parent.kind == "get" or parent.kind == "set")
+      if not isCallback and not isSpecialMethod and not node.generator { node.async = true }
+      inner = { async: bool(node.async) }
+      if node.type == "ArrowFunctionExpression" and node.expression {
+        node.body = visit(node.body, node, inner)
+        return node
+      }
+    }
+    for key in Object.keys(node) {
+      if key == "loc" or key == "start" or key == "end" { continue }
+      let v = node[key]
+      if is_list(v) {
+        for i in 0..v.length { if v?.[i] and is_str(v[i].type) { v[i] = visit(v[i], node, inner) } }
+      } else if v and is_str(v.type) {
+        node[key] = visit(v, node, inner)
+      }
+    }
+    if LOOPS.has(node.type) and inner.async {
+      if node.body.type != "BlockStatement" { node.body = { type: "BlockStatement", body: [node.body] } }
+      node.body.body.unshift(stmt({ type: "AwaitExpression", argument: rtCall("__y", []) }))
+    }
+    if lines and (node.type == "Program" or node.type == "BlockStatement" or node.type == "SwitchCase") {
+      let key = node.type == "SwitchCase" ? "consequent" : "body"
+      let out = []
+      for s in node[key] {
+        if s.loc and s.type != "FunctionDeclaration" and not (s.type == "ExpressionStatement" and s.expression._rt) {
+          out.push(stmt(rtCall("__ln", [lit(s.loc.start.line + lineOffset)])))
+        }
+        out.push(s)
+      }
+      node[key] = out
+    }
+    if node.type == "CallExpression" and ctx.async and not isSyncCall(node) and not (parent and parent.type == "AwaitExpression") {
+      return { type: "AwaitExpression", argument: node }
+    }
+    return node
+  }
+
+  visit(ast, nil, { async: true })
+  return generate(ast)
+}
+
+let AsyncFunction = (async () => {}).constructor
+
+# Builds a runnable async function. `names` become local variables for the program.
+pub fn compileProgram(js, names) {
+  try {
+    return new AsyncFunction(...names, js)
+  } catch e {
+    throw CodeError(e.message)
+  }
+}

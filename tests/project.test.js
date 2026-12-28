@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 const mem = {};
 globalThis.localStorage = globalThis.localStorage || { getItem: (k) => mem[k] ?? null, setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } };
-const { createProject } = await import('../src/project.js');
+const { createProject } = await import('../src/project.velo');
 
 describe('builder history', () => {
   it('undoes and redoes part changes', async () => {

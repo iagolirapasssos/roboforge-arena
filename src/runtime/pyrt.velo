@@ -1,0 +1,356 @@
+# Small Python runtime used by code translated from Python.
+class KW {
+  fn init(o) { self.o = o }
+}
+let isMap = x => x is Map
+let isPlain = x => x and is_object(x) and not is_list(x) and not isMap(x) and not (x is Set)
+
+fn pyErr(name, msg) { let e = Error(msg); e.pyName = name; e.name = name; return e }
+let typeName = x => x == nil ? "NoneType" : is_str(x) ? "str" : x is bool ? "bool" :
+  x is num ? Number.isInteger(x) ? "int" : "float" : is_list(x) ? "list" : isMap(x) ? "dict" : x is Set ? "set" :
+  is_fn(x) ? "function" : "object"
+
+pub fn repr(x, top = true) {
+  if x == nil { return "None" }
+  if x == true { return "True" }
+  if x == false { return "False" }
+  if x is num { return Number.isFinite(x) ? String(x) : Number.isNaN(x) ? "nan" : x > 0 ? "inf" : "-inf" }
+  if is_str(x) { return top ? x : "'{x.replace(RegExp(r"\\", "g"), "\\\\").replace(RegExp(r"'", "g"), "\\'")}'" }
+  if is_list(x) { return "[" + x.map(v => repr(v, false)).join(", ") + "]" }
+  if isMap(x) { return "\{" + [...x].map(([k, v]) => "{repr(k, false)}: {repr(v, false)}").join(", ") + "}" }
+  if x is Set { return x.size ? "\{" + [...x].map(v => repr(v, false)).join(", ") + "}" : "set()" }
+  if x is Error { return x.message }
+  if is_fn(x) { return "<function {x.name or "lambda"}>" }
+  try { return JSON.stringify(x) } catch { return String(x) }
+}
+
+fn fmtSpec(v, spec) {
+  if not spec { return repr(v) }
+  let m = RegExp(r"^(?:(.)?([<>^=]))?([+\- ])?(#)?(0)?(\d+)?([,_])?(?:\.(\d+))?([bcdeEfFgGnosxX%])?$").exec(spec)
+  if m == nil { return repr(v) }
+  let [_, fill, align, sign, _, zero, width, group, prec, type_] = m
+  var s = nil
+  let n = Number(v)
+  match type_ {
+    "f" | "F" => { s = n.toFixed(prec != nil ? Number(prec) : 6) }
+    "e" | "E" => { s = n.toExponential(prec != nil ? Number(prec) : 6); if type_ == "E" { s = s.toUpperCase() } }
+    "%" => { s = (n * 100).toFixed(prec != nil ? Number(prec) : 6) + "%" }
+    "d" | "n" => { s = String(Math.trunc(n)) }
+    "x" => { s = Math.trunc(n).toString(16) }
+    "X" => { s = Math.trunc(n).toString(16).toUpperCase() }
+    "b" => { s = Math.trunc(n).toString(2) }
+    "o" => { s = Math.trunc(n).toString(8) }
+    "g" | "G" => { s = String(Number(n.toPrecision(prec ? Number(prec) : 6))) }
+    "s" => { s = repr(v); if prec != nil { s = s.slice(0, Number(prec)) } }
+    _ => {
+      s = prec != nil and v is num ? n.toFixed(Number(prec)) : repr(v)
+    }
+  }
+  if group and RegExp(r"^-?\d").test(s) { let [ip, fp] = s.split("."); s = ip.replace(RegExp(r"\B(?=(\d{3})+(?!\d))", "g"), group) + (fp ? "." + fp : "") }
+  if sign == "+" and v is num and n >= 0 { s = "+" + s }
+  if sign == " " and v is num and n >= 0 { s = " " + s }
+  let w = width ? Number(width) : 0
+  if s.length < w {
+    let f = zero and not align ? "0" : fill or " "
+    let a = align or (v is num ? ">" : "<")
+    let pad = w - s.length
+    if zero and not align { s = s?.[0] == "-" or s?.[0] == "+" ? s[0] + f.repeat(pad) + s.slice(1) : f.repeat(pad) + s } else if a == "<" { s = s + f.repeat(pad) } else if a == "^" { s = f.repeat(Math.floor(pad / 2)) + s + f.repeat(Math.ceil(pad / 2)) } else { s = f.repeat(pad) + s }
+  }
+  return s
+}
+
+fn percentFormat(fmt, args) {
+  let list = is_list(args) ? args.slice() : [args]
+  return fmt.replace(RegExp(r"%([-+ 0#]*)(\d+)?(?:\.(\d+))?([sdifrxXeEgG%])", "g"), (m, flags, width, prec, t) => {
+    if t == "%" { return "%" }
+    let v = list.shift()
+    var spec = ""
+    if flags.includes("-") { spec += "<" } else if flags.includes("0") { spec += "0" }
+    if width { spec += width }
+    if prec { spec += "." + prec }
+    spec += t == "i" ? "d" : t == "r" ? "s" : t
+    return fmtSpec(t == "r" ? repr(v, false) : v, spec.replace(RegExp(r"^0?<?"), x => x))
+  })
+}
+
+pub fn createPyRuntime({ print, wait, nextTick, time, random }) {
+  let py = {}
+  py.kw = o => KW(o)
+  let splitKw = args => args.length and args[args.length - 1] is KW ? [args.slice(0, -1), args[args.length - 1].o] : [args, {}]
+
+  py.t = x => {
+    if x == nil or x == false or x == 0 or x == "" or Number.isNaN(x) { return false }
+    if is_list(x) { return x.length > 0 }
+    if isMap(x) or x is Set { return x.size > 0 }
+    return true
+  }
+  py.add = (a, b) => {
+    if a is num and b is num { return a + b }
+    if is_str(a) and is_str(b) { return a + b }
+    if is_list(a) and is_list(b) { return a.concat(b) }
+    if a is bool or b is bool { return Number(a) + Number(b) }
+    throw pyErr("TypeError", "can not add {typeName(a)} and {typeName(b)} (tip: use str() to join text and numbers)")
+  }
+  py.mul = (a, b) => {
+    if is_str(a) and b is num { return a.repeat(Math.max(0, b)) }
+    if is_str(b) and a is num { return b.repeat(Math.max(0, a)) }
+    if is_list(a) and b is num { var r = []; for i in 0..b { r = r.concat(a) }; return r }
+    if is_list(b) and a is num { return py.mul(b, a) }
+    return a * b
+  }
+  py.div = (a, b) => { if b == 0 { throw pyErr("ZeroDivisionError", "division by zero") }; return a / b }
+  py.fdiv = (a, b) => { if b == 0 { throw pyErr("ZeroDivisionError", "division by zero") }; return Math.floor(a / b) }
+  py.mod = (a, b) => {
+    if is_str(a) { return percentFormat(a, b) }
+    if b == 0 { throw pyErr("ZeroDivisionError", "modulo by zero") }
+    return (a % b + b) % b
+  }
+  py.eq = (a, b) => {
+    if a == b { return true }
+    if is_list(a) and is_list(b) { return a.length == b.length and a.every((x, i) => py.eq(x, b[i])) }
+    if isMap(a) and isMap(b) { return a.size == b.size and [...a].every(([k, v]) => b.has(k) and py.eq(v, b.get(k))) }
+    if a == nil and b == nil { return true }
+    if a is bool or b is bool { return Number(a) == Number(b) }
+    return false
+  }
+  py.has = (c, x) => {
+    if is_str(c) { return c.includes(x) }
+    if is_list(c) { return c.some(v => py.eq(v, x)) }
+    if isMap(c) or c is Set { return c.has(x) }
+    if c and is_object(c) { return x in c }
+    throw pyErr("TypeError", "argument of type '{typeName(c)}' is not iterable")
+  }
+  let idx = (len, i) => {
+    if i is not num or not Number.isInteger(i) { throw pyErr("TypeError", "indices must be integers") }
+    let j = i < 0 ? len + i : i
+    if j < 0 or j >= len { throw pyErr("IndexError", "index out of range") }
+    return j
+  }
+  py.gi = (o, i) => {
+    if is_list(o) or is_str(o) { return o[idx(o.length, i)] }
+    if isMap(o) { if not o.has(i) { throw pyErr("KeyError", repr(i, false)) }; return o.get(i) }
+    if o and is_object(o) { return o[i] }
+    throw pyErr("TypeError", "'{typeName(o)}' object is not subscriptable")
+  }
+  py.si = (o, i, v) => {
+    if is_list(o) { o[idx(o.length, i)] = v; return v }
+    if isMap(o) { o.set(i, v); return v }
+    if o and is_object(o) { o[i] = v; return v }
+    throw pyErr("TypeError", "'{typeName(o)}' object does not support item assignment")
+  }
+  py.del = (o, i) => { if is_list(o) { o.splice(idx(o.length, i), 1) } else if isMap(o) { o.delete(i) } else if o { Reflect.deleteProperty(o, i) } }
+  py.sl = (o, lo, hi, step) => {
+    let arr = is_str(o) ? [...o] : o
+    let n = arr.length
+    step = step ?? 1
+    if step == 0 { throw pyErr("ValueError", "slice step cannot be zero") }
+    let norm = (v, d) => v == nil ? d : v < 0 ? Math.max(step < 0 ? -1 : 0, n + v) : Math.min(v, step < 0 ? n - 1 : n)
+    let out = []
+    if step > 0 { var i = norm(lo, 0); while i < norm(hi, n) { out.push(arr[i]); i += step } } else { var i = norm(lo, n - 1); while i > norm(hi, -1) { out.push(arr[i]); i += step } }
+    return is_str(o) ? out.join("") : out
+  }
+  py.unpack = (v, n) => {
+    let a = Array.from(py.iter(v))
+    if a.length != n { throw pyErr("ValueError", "expected {n} values to unpack, got {a.length}") }
+    return a
+  }
+  py.iter = x => {
+    if is_list(x) or is_str(x) { return x }
+    if isMap(x) { return [...x.keys()] }
+    if x is Set { return [...x] }
+    if x and is_fn(x?.[Symbol.iterator]) { return x }
+    throw pyErr("TypeError", "'{typeName(x)}' object is not iterable")
+  }
+  py.dict = (entries = []) => Map(entries)
+  py.key = k => k
+  py.fmt = (v, spec, conv) => fmtSpec(conv == "r" ? repr(v, false) : v, spec)
+  py.exc = v => v is Error ? v : pyErr("Exception", repr(v))
+  py.excValue = e => e
+  py.module = n => { throw pyErr("ModuleNotFoundError", "module '{n}' is not available here (math, time and random are)") }
+  py.call = (f, args, kw) => {
+    let names = f.__p ?? []
+    let out = args.slice()
+    for [k, v] in Object.entries(kw) {
+      let i = names.indexOf(k)
+      if i < 0 { throw pyErr("TypeError", "unexpected keyword argument '{k}'") }
+      out[i] = v
+    }
+    return f(...out)
+  }
+  py.mcall = (o, name, args, kw) => py.call(o[name].bind(o), args, kw)
+
+  # -------- methods --------
+  let strMethods = {
+    upper: s => s.toUpperCase(), lower: s => s.toLowerCase(),
+    strip: (s, c) => c ? s.replace(RegExp("^[{esc(c)}]+|[{esc(c)}]+$", "g"), "") : s.trim(),
+    lstrip: (s, c) => c ? s.replace(RegExp("^[{esc(c)}]+"), "") : s.trimStart(),
+    rstrip: (s, c) => c ? s.replace(RegExp("[{esc(c)}]+$"), "") : s.trimEnd(),
+    split: (s, sep, max = -1) => {
+      var parts = sep == nil ? s.trim().split(RegExp(r"\s+")).filter(Boolean) : s.split(sep)
+      if max >= 0 and parts.length > max + 1 { parts = [...parts.slice(0, max), parts.slice(max).join(sep ?? " ")] }
+      return parts
+    },
+    join: (s, it) => Array.from(py.iter(it)).map(x => { if not is_str(x) { throw pyErr("TypeError", "join() expects text items") }; return x }).join(s),
+    replace: (s, a, b, n = -1) => { if n < 0 { return s.split(a).join(b) }; var r = s; for i in 0..n { r = r.replace(a, b) }; return r },
+    startswith: (s, p) => s.startsWith(p), endswith: (s, p) => s.endsWith(p),
+    find: (s, x) => s.indexOf(x),
+    index: (s, x) => { let i = s.indexOf(x); if i < 0 { throw pyErr("ValueError", "substring not found") }; return i },
+    count: (s, x) => x == "" ? s.length + 1 : s.split(x).length - 1,
+    format: (s, ...a) => {
+      var k = -1
+      return s.replace(RegExp(r"\{(\w*)(?::([^}]*))?\}", "g"), (m, key, spec) => { if key == "" { k += 1 }; return fmtSpec(key == "" ? a?.[k] : a?.[Number(key)], spec or "") })
+    },
+    isdigit: s => RegExp(r"^\d+$").test(s), isalpha: s => RegExp(r"^[\p{L}]+$", "u").test(s),
+    title: s => s.replace(RegExp(r"\b\w", "g"), c => c.toUpperCase()), capitalize: s => s.charAt(0).toUpperCase() + s.slice(1).toLowerCase(),
+    zfill: (s, w) => s.padStart(w, "0")
+  }
+  let esc = c => c.replace(RegExp(r"[\]\\^-]", "g"), "\\$&")
+  let listMethods = {
+    append: (l, x) => { l.push(x); return nil },
+    extend: (l, it) => { for x in py.iter(it) { l.push(x) }; return nil },
+    insert: (l, i, x) => { l.splice(i < 0 ? Math.max(0, l.length + i) : i, 0, x); return nil },
+    remove: (l, x) => { let i = l.findIndex(v => py.eq(v, x)); if i < 0 { throw pyErr("ValueError", "list.remove(x): x not in list") }; l.splice(i, 1); return nil },
+    pop: (l, i) => { if not l.length { throw pyErr("IndexError", "pop from empty list") }; return i == nil ? l.pop() : l.splice(idx(l.length, i), 1)[0] },
+    index: (l, x) => { let i = l.findIndex(v => py.eq(v, x)); if i < 0 { throw pyErr("ValueError", "value not in list") }; return i },
+    count: (l, x) => l.filter(v => py.eq(v, x)).length,
+    reverse: l => { l.reverse(); return nil },
+    copy: l => l.slice(),
+    clear: l => { l.length = 0; return nil }
+  }
+  let mapMethods = {
+    keys: m => [...m.keys()], values: m => [...m.values()], items: m => [...m.entries()],
+    get: (m, k, d = nil) => m.has(k) ? m.get(k) : d,
+    update: (m, o) => { for [k, v] in isMap(o) ? o : Object.entries(o) { m.set(k, v) }; return nil },
+    pop: (m, k, ...d) => { if m.has(k) { let v = m.get(k); m.delete(k); return v }; if d.length { return d[0] }; throw pyErr("KeyError", repr(k, false)) },
+    setdefault: (m, k, d = nil) => { if not m.has(k) { m.set(k, d) }; return m.get(k) },
+    copy: m => Map(m), clear: m => { m.clear(); return nil }
+  }
+  py.m = (o, name, args, kw = {}) => {
+    if is_str(o) and strMethods?.[name] { return strMethods[name](o, ...args) }
+    if is_list(o) {
+      if name == "sort" { return sortList(o, kw.key, kw.reverse).then(() => nil) }
+      if listMethods?.[name] { return listMethods[name](o, ...args) }
+    }
+    if isMap(o) and mapMethods?.[name] { return mapMethods[name](o, ...args) }
+    if o is Set {
+      if name == "add" { o.add(args[0]); return nil }
+      if name == "remove" or name == "discard" { o.delete(args[0]); return nil }
+    }
+    if o and is_fn(o?.[name]) { return o[name](...args) }
+    throw pyErr("AttributeError", "'{typeName(o)}' object has no attribute '{name}'")
+  }
+  async fn sortList(l, key, reverse) {
+    let keys = key ? await Promise.all(l.map(x => key(x))) : l
+    let order = l.map((x, i) => i).sort((a, b) => {
+      let ka = keys[a]
+      let kb = keys[b]
+      return ka < kb ? -1 : ka > kb ? 1 : 0
+    })
+    if reverse { order.reverse() }
+    let copy = order.map(i => l[i])
+    l.length = 0
+    l.push(...copy)
+    return l
+  }
+
+  # -------- builtins --------
+  py.print = (...args) => {
+    let [a, kw] = splitKw(args)
+    print(a.map(x => repr(x)).join(kw.sep ?? " ") + (kw.end and kw.end != "\n" ? kw.end : ""))
+    return nil
+  }
+  py.len = x => {
+    if is_str(x) or is_list(x) { return x.length }
+    if isMap(x) or x is Set { return x.size }
+    throw pyErr("TypeError", "object of type '{typeName(x)}' has no len()")
+  }
+  py.range = (a, b, s = 1) => {
+    if b == nil { b = a; a = 0 }
+    if s == 0 { throw pyErr("ValueError", "range() step must not be zero") }
+    let out = []
+    if Math.abs((b - a) / s) > 5e6 { throw pyErr("ValueError", "range too large") }
+    if s > 0 { for i in a..b step s { out.push(i) } } else { var i = a; while i > b { out.push(i); i += s } }
+    return out
+  }
+  py.int = (x = 0, base = 10) => {
+    if is_str(x) { let n = parseInt(x.trim(), base); if Number.isNaN(n) { throw pyErr("ValueError", "invalid literal for int(): '{x}'") }; return n }
+    return Math.trunc(Number(x))
+  }
+  py.float = (x = 0) => {
+    let n = Number(is_str(x) ? x.trim() : x)
+    if Number.isNaN(n) and String(x).trim().toLowerCase() != "nan" { throw pyErr("ValueError", "could not convert to float: '{x}'") }
+    return n
+  }
+  py.str = (x = "") => repr(x)
+  py.bool = x => py.t(x)
+  py.abs = Math.abs
+  let extremum = cmp => (...args) => {
+    let [a, kw] = splitKw(args)
+    let items = a.length == 1 ? Array.from(py.iter(a[0])) : a
+    if not items.length { if "default" in kw { return kw.default }; throw pyErr("ValueError", "empty sequence") }
+    var best = items[0]
+    for x in items { if cmp(x, best) { best = x } }
+    return best
+  }
+  py.min = extremum((a, b) => a < b)
+  py.max = extremum((a, b) => a > b)
+  py.sum = (it, start = 0) => Array.from(py.iter(it)).reduce((s, x) => py.add(s, x), start)
+  py.round = (x, n) => {
+    if n == nil { let f = Math.floor(x); let d = x - f; if d == 0.5 { return f % 2 == 0 ? f : f + 1 }; return Math.round(x) }
+    let p = 10 ** n
+    return Math.round(x * p) / p
+  }
+  py.sorted = async (...args) => { let [a, kw] = splitKw(args); return sortList(Array.from(py.iter(a[0])), kw.key, kw.reverse) }
+  py.reversed = x => Array.from(py.iter(x)).reverse()
+  py.list = (x = []) => Array.from(py.iter(x))
+  py.tuple = py.list
+  py.set = (x = []) => Set(py.iter(x))
+  py.dict = x => x == nil ? Map() : isMap(x) ? Map(x) : is_list(x) ? Map(x) : Map(Object.entries(x))
+  py.enumerate = (x, start = 0) => Array.from(py.iter(x)).map((v, i) => [i + start, v])
+  py.zip = (...its) => {
+    let arrs = its.map(i => Array.from(py.iter(i)))
+    let n = Math.min(...arrs.map(a => a.length))
+    return Array.from({ length: n }, (_, i) => arrs.map(a => a[i]))
+  }
+  py.map = async (f, ...its) => {
+    let z = its.length == 1 ? Array.from(py.iter(its[0])).map(x => [x]) : py.zip(...its)
+    let out = []
+    for args in z { out.push(await f(...args)) }
+    return out
+  }
+  py.filter = async (f, it) => { let out = []; for x in py.iter(it) { if f == nil ? py.t(x) : py.t(await f(x)) { out.push(x) } }; return out }
+  py.any = it => Array.from(py.iter(it)).some(py.t)
+  py.all = it => Array.from(py.iter(it)).every(py.t)
+  py.chr = n => String.fromCharCode(n)
+  py.ord = s => s.charCodeAt(0)
+  py.input = () => { throw pyErr("RuntimeError", "input() is not available in robots") }
+  py.type = x => typeName(x)
+  py.isinstance = (x, t) => is_fn(t) ? typeName(x) == ({ [py.int]: "int" }?.[t] or t.name) : false
+  py.divmod = (a, b) => [py.fdiv(a, b), py.mod(a, b)]
+  py.pow = (a, b) => a ** b
+  for n in ["Exception", "ValueError", "TypeError", "RuntimeError", "KeyError", "IndexError", "ZeroDivisionError", "StopIteration"] {
+    py[n] = (msg = "") => pyErr(n, repr(msg))
+  }
+
+  let math = {
+    pi: Math.PI, e: Math.E, tau: Math.PI * 2, inf: Infinity, nan: NaN,
+    sqrt: x => { if x < 0 { throw pyErr("ValueError", "math domain error") }; return Math.sqrt(x) },
+    sin: Math.sin, cos: Math.cos, tan: Math.tan, asin: Math.asin, acos: Math.acos, atan: Math.atan, atan2: Math.atan2,
+    degrees: r => r * 180 / Math.PI, radians: d => d * Math.PI / 180,
+    floor: Math.floor, ceil: Math.ceil, trunc: Math.trunc, fabs: Math.abs, hypot: Math.hypot,
+    log: (x, b) => b ? Math.log(x) / Math.log(b) : Math.log(x), log10: Math.log10, log2: Math.log2, exp: Math.exp,
+    pow: Math.pow, isclose: (a, b, rel = 1e-9) => Math.abs(a - b) <= rel * Math.max(Math.abs(a), Math.abs(b)),
+    copysign: (a, b) => Math.sign(b) * Math.abs(a), fmod: (a, b) => a % b
+  }
+  # `time` is both the robot clock function and the Python module
+  let timeMod = Object.assign(() => time(), { sleep: s => wait(s * 1000), time: () => time(), monotonic: () => time(), perf_counter: () => time() })
+  let randomMod = {
+    random: () => random(),
+    randint: (a, b) => a + Math.floor(random() * (b - a + 1)),
+    uniform: (a, b) => a + random() * (b - a),
+    choice: seq => { let a = Array.from(py.iter(seq)); return a?.[Math.floor(random() * a.length)] },
+    shuffle: l => { for i in l.length - 1..0 step -1 { let j = Math.floor(random() * (i + 1)); [l[i], l[j]] = [l[j], l[i]] }; return nil },
+    seed: () => nil
+  }
+  return { py, math, time: timeMod, random: randomMod }
+}

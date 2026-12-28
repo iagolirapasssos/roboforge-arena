@@ -1,0 +1,208 @@
+# A project = one robot design + its programs, stored in a Yjs document so that the
+# same object works offline (saved in this browser) and in a team (synced live).
+use js "yjs" as Y
+use "./core/robot" { normalizeDesign, PRESETS, emptyDesign }
+use "./examples" { EXAMPLES }
+
+let LS_INDEX = "rf:projects"
+let LS_DOC = id => "rf:proj:" + id
+pub let CODE_LANGS = ["javascript", "python", "portugol"]
+
+pub fn toB64(u8) {
+  var s = ""
+  for i in 0..u8.length step 0x8000 { s += String.fromCharCode(...u8.subarray(i, i + 0x8000)) }
+  return btoa(s)
+}
+pub fn fromB64(b64) {
+  let s = atob(b64)
+  let u = Uint8Array(s.length)
+  for i in 0..s.length { u[i] = s.charCodeAt(i) }
+  return u
+}
+
+pub class Project {
+  fn init(id, doc = new Y.Doc()) {
+    self.id = id
+    self.doc = doc
+    self.meta = doc.getMap("meta")
+    self.parts = doc.getMap("parts")
+    self.blocks = doc.getMap("blocks")
+    self.codes = Object.fromEntries(CODE_LANGS.map(l => [l, doc.getText("code:" + l)]))
+    # edits are made with origin 'local'; remote team edits are not undone here
+    self.undo = new Y.UndoManager([self.parts, self.meta], { captureTimeout: 400, trackedOrigins: Set([nil, "local"]) })
+    self.listeners = Set()
+    self.local = true
+    self._seq = 0
+    doc.on("update", (u, origin) => {
+      for f in self.listeners { f(origin) }
+      if self.local { self._scheduleSave() }
+    })
+  }
+
+  # ----- meta -----
+  get name() = self.meta.get("name") or "Robot"
+  set name(v) { self.meta.set("name", String(v).slice(0, 60)) }
+  get lang() = self.meta.get("lang") or "blocks"
+  set lang(v) { self.meta.set("lang", v) }
+  get color() = self.meta.get("color") or "#2f6fed"
+  set color(v) { self.meta.set("color", v) }
+
+  # ----- robot -----
+  get design() {
+    let parts = []
+    self.parts.forEach(json => {
+      try { parts.push(JSON.parse(json)) } catch {
+        # skip broken part
+      }
+    })
+    parts.sort((a, b) => (a.n ?? 0) - (b.n ?? 0))
+    return normalizeDesign({ name: self.name, color: self.color, parts })
+  }
+  fn getPart(id) { let j = self.parts.get(id); return j ? JSON.parse(j) : nil }
+  fn setPart(part, origin = "local") {
+    self.doc.transact(() => {
+      let p = { ...part }
+      if p.n == nil { p.n = self._nextSeq() }
+      self.parts.set(p.id, JSON.stringify(p))
+    }, origin)
+  }
+  fn removePart(id) {
+    self.doc.transact(() => {
+      # children move to the removed part's parent
+      let gone = self.getPart(id)
+      self.parts.delete(id)
+      self.parts.forEach((json, k) => {
+        let p = JSON.parse(json)
+        if p.parent == id { p.parent = gone?.parent ?? nil; self.parts.set(k, JSON.stringify(p)) }
+      })
+    }, "local")
+  }
+  fn setDesign(design) {
+    let d = normalizeDesign(design)
+    self.doc.transact(() => {
+      self.parts.clear()
+      d.parts.forEach((p, i) => self.parts.set(p.id, JSON.stringify({ ...p, n: i })))
+      if not self.meta.get("name") { self.meta.set("name", d.name) }
+      self.meta.set("color", d.color)
+    }, "local")
+  }
+  fn _nextSeq() {
+    var max = 0
+    self.parts.forEach(j => {
+      try { max = Math.max(max, JSON.parse(j).n ?? 0) } catch {
+        #
+      }
+    })
+    return max + 1
+  }
+
+  # ----- code -----
+  fn code(lang) { return self.codes?.[lang]?.toString() ?? "" }
+  fn setCode(lang, text) {
+    let t = self.codes[lang]
+    self.doc.transact(() => { t.delete(0, t.length); t.insert(0, text) }, "local")
+  }
+  get blocksJson() {
+    let v = self.blocks.get("json")
+    if not v { return nil }
+    if not is_str(v) { return v }
+    try { return JSON.parse(v) } catch { return nil }
+  }
+  # stored as text: Blockly objects are not plain JSON objects for Yjs
+  fn setBlocks(json, generatedJs) {
+    let text = json ? JSON.stringify(json) : ""
+    self.doc.transact(() => {
+      if self.blocks.get("json") != text { self.blocks.set("json", text) }
+      if self.blocks.get("js") != (generatedJs or "") { self.blocks.set("js", generatedJs or "") }
+    }, "blocks")
+  }
+
+  # The program that runs: { lang, source }
+  fn program() {
+    let lang = self.lang
+    if lang == "blocks" { return { lang: "javascript", source: self.blocks.get("js") or "", fromBlocks: true } }
+    return { lang, source: self.code(lang) }
+  }
+
+  fn onChange(f) { self.listeners.add(f); return () => self.listeners.delete(f) }
+
+  # ----- files -----
+  fn toFile() {
+    return {
+      format: "roboforge-project", version: 1, name: self.name,
+      robot: self.design,
+      program: { lang: self.lang, codes: Object.fromEntries(CODE_LANGS.map(l => [l, self.code(l)])), blocks: self.blocksJson, blocksJs: self.blocks.get("js") or "" }
+    }
+  }
+  fn loadFile(obj) {
+    if not obj or obj.format != "roboforge-project" and obj.format != "roboforge-robot" { throw Error("format") }
+    let robot = obj.format == "roboforge-robot" ? obj : obj.robot
+    self.doc.transact(() => {
+      self.setDesign(robot)
+      if obj.name { self.meta.set("name", String(obj.name).slice(0, 60)) }
+      let p = obj.program
+      if p {
+        for l in CODE_LANGS { if is_str(p.codes?.[l]) { self.setCode(l, p.codes[l]) } }
+        if p.blocks { self.setBlocks(p.blocks, p.blocksJs) }
+        if p.lang { self.meta.set("lang", p.lang) }
+      }
+    }, "local")
+  }
+
+  # ----- local storage -----
+  fn _scheduleSave() {
+    clearTimeout(self._saveT)
+    self._saveT = setTimeout(() => self.saveLocal(), 600)
+  }
+  fn saveLocal() {
+    if not self.local { return }
+    try {
+      localStorage.setItem(LS_DOC(self.id), toB64(Y.encodeStateAsUpdate(self.doc)))
+      let idx = listLocal().filter(p => p.id != self.id)
+      idx.unshift({ id: self.id, name: self.name, at: Date.now() })
+      localStorage.setItem(LS_INDEX, JSON.stringify(idx.slice(0, 60)))
+    } catch e { console.warn("save failed", e) }
+  }
+  fn destroy() { self.undo.destroy(); self.doc.destroy() }
+}
+
+pub fn listLocal() {
+  try { return JSON.parse(localStorage.getItem(LS_INDEX) or "[]") } catch { return [] }
+}
+
+pub fn openLocal(id) {
+  let b64 = localStorage.getItem(LS_DOC(id))
+  if not b64 { return nil }
+  let doc = new Y.Doc()
+  try {
+    Y.applyUpdate(doc, fromB64(b64))
+  } catch e {
+    console.warn("openLocal: saved project could not be read", e)
+    return nil
+  }
+  return Project(id, doc)
+}
+
+pub fn deleteLocal(id) {
+  localStorage.removeItem(LS_DOC(id))
+  localStorage.setItem(LS_INDEX, JSON.stringify(listLocal().filter(p => p.id != id)))
+}
+
+pub fn newProjectId() {
+  return "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7)
+}
+
+# A fresh project with a ready robot and example programs in every language.
+pub fn createProject(name, presetKey = "line") {
+  let p = Project(newProjectId())
+  p.doc.transact(() => {
+    p.setDesign(PRESETS?.[presetKey] ? PRESETS[presetKey]() : emptyDesign(name))
+    p.name = name
+    let ex = EXAMPLES.find(e => e.preset == presetKey) or EXAMPLES?.[0]
+    for l in CODE_LANGS { p.setCode(l, ex.code[l]) }
+    if ex.blocks { p.setBlocks(ex.blocks, "") }
+    p.lang = "blocks"
+  }, "init")
+  p.undo.clear()
+  return p
+}

@@ -1,0 +1,54 @@
+# Live viewer: anyone with the link watches the match as it happens.
+use "../render/viewport" { Viewport }
+use "../render/simscene" { SimScene }
+use "../net/live" { LiveViewer }
+use "./arenarun" { fmtTime }
+use "../i18n" { t, getLang }
+use "../ui/dom" { el, ic }
+
+pub class WatchView {
+  fn init(root) { self.root = root; root.className = "view watch" }
+
+  fn open(peerId) {
+    self.close()
+    let stage = el("div", { class: "stage arena-stage" })
+    let status = el("div", { class: "watch-status" }, ic("hourglass_top"), t("connecting"))
+    let title = el("h2", {}, t("live_match"))
+    let board = el("div", { class: "scoreboard" })
+    let banner = el("div", { class: "banner", hidden: true })
+    stage.append(board, banner)
+    self.root.replaceChildren(el("div", { class: "watch-head" }, el("span", { class: "chip live" }, ic("sensors"), t("live")), title, status), stage)
+    self.vp = Viewport(stage)
+    self.scene = SimScene(self.vp)
+    var robots = []
+    var compName = ""
+    self.vp.onFrame.push(dt => self.scene.update(dt))
+    self.viewer = LiveViewer(peerId, {
+      onStatus: s => {
+        status.replaceChildren(ic(s == "connected" ? "check_circle" : s == "not_found" or s == "ended" ? "portable_wifi_off" : "hourglass_top"), t("live_" + s))
+      },
+      onSetup: m => {
+        robots = m.setup.robots
+        compName = m.setup.comp?.name?.[getLang()] or m.setup.comp?.name?.en or ""
+        title.textContent = m.title or compName
+        self.scene.load(m.setup)
+        banner.hidden = true
+      },
+      onInfo: m => { if m.wins { title.textContent = "{title.textContent.split(" · ")[0]} · {m.wins.join(" × ")}" } },
+      onFrame: (tf, st) => {
+        self.scene.pushFrame(tf)
+        if not st { return }
+        board.replaceChildren(
+          el("div", { class: "sb-head" }, el("span", {}, compName), el("span", { class: "clock" }, ic("timer"), fmtTime(st.timeLeft ?? st.t))),
+          ...robots.map((r, i) => el("div", { class: "sb-row" }, el("span", { class: "dot", style: "background:{r.color}" }), el("span", { class: "sb-name" }, r.name), el("b", {}, String(st.scores?.[i] ?? 0)))))
+        if st.state == "finished" {
+          banner.replaceChildren(el("h2", {}, st.winner != nil and robots.length > 1 ? t("winner_is", { name: robots?.[st.winner]?.name }) : t("finished")), el("p", {}, t("reason_" + (st.reason or "stopped"))))
+          banner.hidden = false
+        } else { banner.hidden = true }
+      }
+    })
+    self.viewer.open()
+  }
+
+  fn close() { self.viewer?.close(); self.vp?.dispose(); self.viewer = nil; self.vp = nil }
+}

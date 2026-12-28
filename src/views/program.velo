@@ -1,0 +1,417 @@
+# Program and test: code editor (blocks, JavaScript, Python, Portugol) beside the arena.
+use "../ui/codeeditor" { CodeEditor }
+use js "../ui/blocks.js" { BlocksEditor, blocksToCode }
+use "./arenarun" { ArenaRunner }
+use "../core/competitions" { COMPETITIONS, getCompetition, withArena }
+use "../core/custom-arenas" { listArenas, resolveComp }
+use "../core/arenas" { getArena }
+use "../core/robot" { PRESETS }
+use "../examples" { EXAMPLES }
+use "../runtime/api" { API }
+use "../project" { CODE_LANGS }
+use "../i18n" { t, getLang, translateError }
+use "../ui/dom" { el, ic, toast, confirmDialog, modal, readFileText }
+
+let LANG_TABS = [["blocks", "extension", "lang_blocks"], ["javascript", "javascript", "JavaScript"], ["python", "code", "Python"], ["portugol", "translate", "Portugol"]]
+let COLOR_SWATCH = { black: "#111", white: "#f5f5f5", gray: "#8a8f98", red: "#e53935", orange: "#fb8c00", yellow: "#fdd835", green: "#43a047", blue: "#1e88e5", purple: "#8e24aa", none: "transparent" }
+
+pub fn opponentFor(comp) {
+  let sumo = comp.id == "sumo_mini" ? "minisumo" : "sumo"
+  let ex = EXAMPLES.find(e => e.id == "sumo")
+  return { name: t("opponent_bot"), color: "#e04f5f", design: PRESETS[sumo](), program: { lang: "python", source: ex.code.python } }
+}
+
+pub fn robotProgram(project) {
+  let p = project.program()
+  if p.fromBlocks and not p.source.trim() and project.blocksJson {
+    try { p.source = blocksToCode(project.blocksJson, "js-run") } catch {
+      # ignore
+    }
+  }
+  return p
+}
+
+pub class ProgramView {
+  fn init(root, app) {
+    self.app = app
+    root.className = "view program"
+    root.innerHTML = ""
+    self.root = root
+    self.compId = localStorage.getItem("rf:comp") or "line_race"
+    self.opponent = "example"
+    self.opponentProject = nil
+
+    # ----- editor side -----
+    self.tabs = el("div", { class: "tabs" })
+    self.tools = el("div", { class: "editor-tools" })
+    self.blocksHost = el("div", { class: "blocks-host" })
+    self.codeHost = el("div", { class: "code-host" })
+    self.console = el("div", { class: "console" })
+    let editorPane = el("section", { class: "editor-pane" },
+      el("div", { class: "editor-head" }, self.tabs, self.tools),
+      el("div", { class: "editor-body" }, self.blocksHost, self.codeHost),
+      el("div", { class: "console-wrap" }, el("div", { class: "console-head" }, ic("terminal"), t("console"), el("button", { class: "icon-btn small", title: t("clear"), onclick: () => self.console.replaceChildren() }, ic("mop"))), self.console))
+    # ----- arena side -----
+    self.stage = el("div", { class: "stage" })
+    self.sensors = el("div", { class: "sensors" })
+    self.controls = el("div", { class: "run-bar" })
+    let arenaPane = el("section", { class: "arena-pane" }, self.controls, self.stage, self.sensors)
+    let splitter = el("div", { class: "splitter", title: t("drag_resize") })
+    root.append(editorPane, splitter, arenaPane)
+    self._splitter(splitter, editorPane)
+
+    self.code = CodeEditor(self.codeHost, { onRun: () => self.run() })
+    self.blocks = BlocksEditor(self.blocksHost, {
+      onChange: (json, js) => self.app.project.setBlocks(json, js)
+    })
+    self.runner = ArenaRunner(self.stage, {
+      events: {
+        onLog: (i, text, tm) => self.log(i, text, "log", tm),
+        onClear: () => self.console.replaceChildren(),
+        onError: (i, e) => {
+          let msg = translateError(e.message)
+          self.log(i, (e.line ? "{t("line")} {e.line}: " : "") + msg, "error")
+          if i == 0 and e.line { self.code.goto(e.line) }
+        },
+        onDone: i => self.log(i, t("program_finished"), "muted"),
+        onLine: (i, line, block) => { if i == 0 { self._line = line; self._block = block } },
+        onRuleEvent: e => {
+          if ["challenge", "victim", "room", "wrong_victim", "black_tile", "lop", "goal", "cp"].includes(e.type) {
+            self.log(e.robot, t("ev_" + e.type) + (e.what ? " ({t("ch_" + e.what)})" : ""), e.type == "wrong_victim" or e.type == "black_tile" or e.type == "lop" ? "error" : "ok")
+          }
+        },
+        onTick: m => self._tick(m),
+        onEnd: () => self._setRunning(false),
+        onStart: () => self._setRunning(true)
+      },
+      listeners: app.liveListeners
+    })
+    self._buildControls()
+    self.bindProject()
+  }
+
+  fn _splitter(bar, left) {
+    var start = nil
+    bar.addEventListener("pointerdown", e => { start = [e.clientX, left.getBoundingClientRect().width]; bar.setPointerCapture(e.pointerId) })
+    bar.addEventListener("pointermove", e => {
+      if not start { return }
+      let w = Math.max(320, Math.min(window.innerWidth - 360, start[1] + e.clientX - start[0]))
+      left.style.flexBasis = w + "px"
+      self.blocks.resize()
+    })
+    bar.addEventListener("pointerup", () => { start = nil; self.blocks.resize() })
+  }
+
+  # (Re)bind editors when the project changes (new project, team project...)
+  fn bindProject() {
+    let p = self.app.project
+    self.unsub?.()
+    self.unsub = p.onChange(origin => {
+      if origin != "blocks" and origin != "local" and self.lang == "blocks" and p.lang == "blocks" {
+        let json = p.blocksJson
+        if json and JSON.stringify(json) != JSON.stringify(self.blocks.json()) { self.blocks.load(json) }
+      }
+      if p.lang != self.lang { self.setLang(p.lang, false) }
+    })
+    self.lang = nil
+    self.setLang(p.lang, false)
+    self.refreshPreview()
+  }
+
+  fn setLang(lang, store = true) {
+    let p = self.app.project
+    if store and p.lang != lang { p.lang = lang }
+    self.lang = lang
+    self.tabs.replaceChildren(...LANG_TABS.map(([id, icon, label]) => el("button", {
+      class: "tab" + (id == lang ? " on" : ""), onclick: () => self.setLang(id)
+    }, ic(icon), id == "blocks" ? t(label) : label)))
+    let isBlocks = lang == "blocks"
+    self.blocksHost.hidden = not isBlocks
+    self.codeHost.hidden = isBlocks
+    if isBlocks {
+      self.blocks.load(p.blocksJson)
+      requestAnimationFrame(() => self.blocks.resize())
+    } else {
+      self.code.bind(p.codes[lang], lang, self.app.collab?.awareness or nil)
+    }
+    self._buildTools()
+  }
+
+  fn _buildTools() {
+    let lang = self.lang
+    let exList = EXAMPLES.filter(e => lang == "blocks" ? e.blocks : e.code)
+    let ex = el("select", { class: "select small", onchange: async (e) => {
+      let id = e.target.value
+      e.target.value = ""
+      let exm = EXAMPLES.find(x => x.id == id)
+      if not exm or not await confirmDialog(t("replace_code_q")) { return }
+      self.loadExample(exm, lang)
+    } }, el("option", { value: "" }, t("examples")), ...exList.map(e => el("option", { value: e.id }, e.title?.[getLang()] or e.title.en)))
+    let items = [ex, el("button", { class: "btn small", onclick: () => self.showApi() }, ic("menu_book"), t("commands"))]
+    if lang == "blocks" {
+      items.push(el("button", { class: "btn small", onclick: () => self.showBlocksCode() }, ic("data_object"), t("see_code")))
+    }
+    self.tools.replaceChildren(...items)
+  }
+
+  # Loads an example program; examples that need servos also bring their robot.
+  fn loadExample(exm, lang = self.lang) {
+    let p = self.app.project
+    if exm.preset == "gripper" {
+      let ports = Set(p.design.parts.filter(x => x.type == "servo").map(x => x.port))
+      if not ["S1", "S2", "S3"].every(x => ports.has(x)) { p.setDesign(PRESETS.gripper()); toast(t("example_robot_loaded"), "ok") }
+    }
+    # The example fills every language it has (blocks, JavaScript, Python, Portugol), so switching tabs
+    # shows the same program in the other language.
+    for l in CODE_LANGS { if exm.code?.[l] { p.setCode(l, exm.code[l]) } }
+    if exm.blocks {
+      if lang == "blocks" { self.blocks.load(exm.blocks); p.setBlocks(exm.blocks, self.blocks.code("js-run")) } else { p.setBlocks(exm.blocks, "") }
+    }
+    self.refreshPreview()
+  }
+
+  fn showBlocksCode() {
+    let js = self.blocks.code("js")
+    let py = self.blocks.code("py")
+    let pre = txt => el("pre", { class: "code-pre" }, txt)
+    let body = el("div", { class: "two-col" }, el("div", {}, el("h4", {}, "JavaScript"), pre(js)), el("div", {}, el("h4", {}, "Python"), pre(py)))
+    modal(t("code_from_blocks"), body, [
+      { label: t("copy_to") + " JavaScript", icon: "content_paste", value: () => { self.app.project.setCode("javascript", js); self.setLang("javascript") } },
+      { label: t("copy_to") + " Python", icon: "content_paste", value: () => { self.app.project.setCode("python", py); self.setLang("python") } },
+      { label: t("close"), value: nil, cls: "primary" }
+    ])
+  }
+
+  fn showApi() {
+    let ui = getLang()
+    let groups = ["move", "sense", "arm", "remote", "control"]
+    let body = el("div", { class: "api-list" }, ...groups.map(g => el("div", {},
+      el("h4", {}, t("api_" + g)),
+      ...API.filter(a => a.group == g).map(a => el("div", { class: "api-row" },
+        el("code", {}, "{a?.[ui] or a.pt}({a.args.join(", ")})"),
+        el("span", { class: "muted" }, [...Set([a.pt, a.en, a.es])].filter(n => n != a?.[ui]).join(" · ")),
+        el("p", {}, a.doc?.[ui] or a.doc.en))))),
+      el("p", { class: "muted" }, t("api_ports_help")))
+    modal(t("commands"), body, [{ label: t("close"), value: nil, cls: "primary" }])
+  }
+
+  fn _buildControls() {
+    let lang = getLang()
+    self.compSel = el("select", { class: "select", onchange: () => {
+      self.compId = self.compSel.value
+      localStorage.setItem("rf:comp", self.compId)
+      self.arenaNo = 1
+      localStorage.setItem("rf:arenaNo", "1")
+      self._arenaUi()
+      self._opponentUi()
+      self.refreshPreview()
+    } })
+    self.arenaNo = Number(localStorage.getItem("rf:arenaNo")) or 1
+    self.arenaSel = el("select", { class: "select small", title: t("arena_pick"), onchange: () => { self.arenaNo = Number(self.arenaSel.value) or 1; localStorage.setItem("rf:arenaNo", String(self.arenaNo)); self.refreshPreview() } })
+    self.lopBtn = el("button", { class: "btn small", title: t("lop_tip"), hidden: true, onclick: () => self.runner.match?.sim?.rules.report(0, "lop") }, ic("replay"), t("lop_btn"))
+    self._compOptions()
+    self.oppSel = el("select", { class: "select", onchange: async () => {
+      if self.oppSel.value == "file" {
+        let txt = await readFileText(".json,.rfa")
+        if not txt { self.oppSel.value = self.opponent; return }
+        try {
+          let obj = JSON.parse(txt)
+          self.opponentProject = { name: obj.name or "Rival", color: "#e04f5f", design: obj.robot, program: obj.program?.lang == "blocks" ? { lang: "javascript", source: obj.program.blocksJs or "" } : { lang: obj.program?.lang, source: obj.program?.codes?.[obj.program?.lang] or "" } }
+        } catch { toast(t("bad_file"), "error"); self.oppSel.value = self.opponent; return }
+      }
+      self.opponent = self.oppSel.value
+      self.refreshPreview()
+    } }, el("option", { value: "example" }, t("opp_example")), el("option", { value: "none" }, t("opp_none")), el("option", { value: "file" }, t("opp_file")))
+    self.oppWrap = el("span", { class: "opp" }, ic("swords"), self.oppSel)
+    self.runBtn = el("button", { class: "btn primary", onclick: () => self.run() }, ic("play_arrow"), t("run"))
+    self.stopBtn = el("button", { class: "btn", onclick: () => self.stopRun(), disabled: true }, ic("stop"), t("stop"))
+    self.pauseBtn = el("button", { class: "icon-btn", title: t("pause"), onclick: () => {
+      self.paused = not self.paused
+      self.runner.setPaused(self.paused)
+      self.pauseBtn.firstChild.textContent = self.paused ? "play_circle" : "pause_circle"
+    }, disabled: true }, ic("pause_circle"))
+    let speed = el("select", { class: "select small", title: t("speed"), onchange: e => { self.runner.speed = Number(e.target.value) } },
+      ...["0.25", "0.5", "1", "2", "4"].map(v => el("option", { value: v }, v + "×")))
+    speed.value = "1"
+    let cam = el("select", { class: "select small", title: t("camera"), onchange: e => self.runner.setCamera(e.target.value) },
+      el("option", { value: "free" }, t("cam_free")), el("option", { value: "follow" }, t("cam_follow")), el("option", { value: "top" }, t("cam_top")))
+    let rays = el("button", { class: "icon-btn on", title: t("sensor_beams"), onclick: () => {
+      self.runner.showRays = not self.runner.showRays
+      rays.classList.toggle("on", self.runner.showRays)
+      if not self.runner.showRays { self.runner.scene.showRays([]) }
+    } }, ic("flare"))
+    var rec = nil
+    let recBtn = el("button", { class: "icon-btn", title: t("record_video"), onclick: () => {
+      if rec { rec.stop(); rec = nil; recBtn.classList.remove("rec"); return }
+      rec = self.runner.record()
+      recBtn.classList.add("rec")
+      toast(t("recording"))
+    } }, ic("radio_button_checked"))
+    let info = el("button", { class: "icon-btn", title: t("rules"), onclick: () => {
+      let c = self.comp()
+      modal(c.name?.[getLang()] or c.name.en, el("div", {}, el("p", {}, c.info?.[getLang()] or c.info.en), el("p", { class: "muted" }, t("rules_editable_note"))), [{ label: t("close"), value: nil, cls: "primary" }])
+    } }, ic("info"))
+    self.remoteBtn = el("button", { class: "icon-btn" + (self.app.remote ? " on" : ""), title: t("remote_title"), onclick: () => self.remotePanel() }, ic("stadia_controller"))
+    self.controls.replaceChildren(ic("emoji_events"), self.compSel, self.arenaSel, info, self.oppWrap, el("span", { class: "grow" }), self.runBtn, self.pauseBtn, self.stopBtn, self.lopBtn, speed, cam, rays, recBtn, self.remoteBtn)
+    self._opponentUi()
+  }
+
+  # Phone remote control / remote sensor.
+  async fn remotePanel() {
+    let app = self.app
+    let { RemoteHost, remoteLink } = await use "../net/remote"
+    let live = el("div", { class: "rm-live" })
+    let codeEl = el("div", { class: "big-code mono" }, "…")
+    let linkBox = el("div", { class: "row-btns" })
+    let draw = () => {
+      let s = app.remote?.state
+      self.remoteBtn?.classList.toggle("on", bool(app.remote))
+      self.remoteBtn?.classList.toggle("live", bool(s?.on))
+      if not live.isConnected { return }
+      live.replaceChildren(s?.on ?
+        el("span", { class: "good" }, ic("link"), "{t("rm_connected")} · X {s.x} · Y {s.y} · " + ["A", "B", "C", "D"].filter(k => s.b[k]).join(" ")) :
+        el("span", { class: "muted" }, ic("hourglass_top"), t("rm_waiting_phone")))
+    }
+    if not app.remote {
+      app.remote = new RemoteHost({ onChange: () => draw() })
+      try { await app.remote.open() } catch { app.remote = nil; toast(t("live_failed"), "error"); return }
+    }
+    app.remote.onChange = () => draw()
+    let code = app.remote.code
+    codeEl.textContent = code
+    let link = remoteLink(code)
+    linkBox.replaceChildren(
+      el("button", { class: "btn small", onclick: () => { navigator.clipboard?.writeText(link); toast(t("copied")) } }, ic("content_copy"), t("copy_link")),
+      el("a", { class: "btn small", href: link, target: "_blank", rel: "noopener" }, ic("open_in_new"), t("open")))
+    let body = el("div", { class: "remote-panel" },
+      el("p", {}, t("remote_lead")),
+      codeEl, linkBox, live,
+      el("button", { class: "btn primary", onclick: async () => {
+        if not await confirmDialog(t("replace_code_q")) { return }
+        self.loadExample(EXAMPLES.find(e => e.id == "remote"))
+        document.querySelector(".modal-back")?.remove()
+        self.compSel.value = "free"
+        self.compSel.dispatchEvent(Event("change"))
+      } }, ic("smart_toy"), t("remote_load_example")),
+      el("h4", {}, ic("smartphone"), t("remote_capforge_title")),
+      el("p", { class: "muted small" }, t("remote_capforge")),
+      el("a", { class: "btn small", href: "https://iagolirapasssos.github.io/capforge-studio/", target: "_blank", rel: "noopener" }, ic("open_in_new"), "CapForge Studio"),
+      el("h4", {}, ic("code"), t("remote_api")),
+      el("pre", { class: "mono small" }, 'remotoX(), remotoY()\nbotaoRemoto("A")\nvaloreRemoto("velocidade")'.replace("valore", "valor")),
+      el("p", { class: "muted small" }, t("remote_only_test")))
+    draw()
+    let keep = await modal(t("remote_title"), body, [
+      { label: t("remote_stop"), icon: "link_off", value: "stop" },
+      { label: t("close"), value: nil, cls: "primary" }])
+    if keep == "stop" { app.remote.close(); app.remote = nil; draw() }
+  }
+
+  fn _opponentUi() { if self.oppWrap { self.oppWrap.hidden = self.comp().robots < 2 } }
+
+  fn robots() {
+    let p = self.app.project
+    let comp = self.comp()
+    let list = [{ name: p.name, color: p.color, design: p.design, program: robotProgram(p) }]
+    if comp.robots > 1 and self.opponent != "none" { list.push(self.opponent == "file" and self.opponentProject ? self.opponentProject : opponentFor(comp)) }
+    return list
+  }
+
+  async fn refreshPreview() {
+    if self.runner.match?.running { return }
+    clearTimeout(self._pv)
+    self._pv = setTimeout(() => {
+      if self.runner.match?.running { return }
+      self.runner.preview(self.comp(), self.robots()).catch(e => console.warn(e))
+    }, 120)
+  }
+
+  async fn run() {
+    clearTimeout(self._pv)
+    if self.lang == "blocks" { self.app.project.setBlocks(self.blocks.json(), self.blocks.code("js-run")) }
+    self.console.replaceChildren()
+    self.paused = false
+    try {
+      await self.runner.start(self.comp(), self.robots(), { remote: () => self.app.remote?.state or nil })
+      self.log(0, t("started"), "muted")
+    } catch e {
+      console.error(e)
+      self.log(0, String(e.message or e), "error")
+    }
+  }
+
+  fn stopRun() {
+    self.runner.stop()
+    self._setRunning(false)
+    self.code.setRunLine(0)
+    self.blocks.highlight(nil)
+    self.refreshPreview()
+  }
+
+  fn _setRunning(on) {
+    self.runBtn.disabled = on
+    self.stopBtn.disabled = not on
+    self.pauseBtn.disabled = not on
+    self.runBtn.replaceChildren(ic(on ? "hourglass_top" : "replay"), on ? t("running") : t("run_again"))
+    if not on { self.runBtn.replaceChildren(ic("play_arrow"), t("run")) }
+  }
+
+  fn _tick(m) {
+    if self.lang == "blocks" { if self._block != self._lastBlock { self._lastBlock = self._block; self.blocks.highlight(self._block) } } else if self._line != self._lastLine { self._lastLine = self._line; self.code.setRunLine(self._line) }
+    let now = performance.now()
+    if now - (self._sensT or 0) < 120 { return }
+    self._sensT = now
+    let s = m.sim.snapshot(0)
+    if not s { return }
+    let cells = []
+    for [port, v] in Object.entries(s.sensors) {
+      if v is num { cells.push(el("div", { class: "sv" }, el("span", {}, port), el("b", {}, v >= 999 ? "—" : "{v.toFixed(1)} cm"))) } else if v is bool { cells.push(el("div", { class: "sv" + (v ? " hot" : "") }, el("span", {}, port), el("b", {}, v ? t("pressed") : t("released")))) } else if v and v.rgb {
+        cells.push(el("div", { class: "sv" }, el("span", {}, port), el("i", { class: "sw", style: "background:{COLOR_SWATCH[v.name]}" }), el("b", {}, "{t("color_" + ptColor(v.name))} · {v.light}")))
+      }
+    }
+    cells.push(el("div", { class: "sv" }, el("span", {}, t("gyro")), el("b", {}, "{s.gyro.toFixed(0)}°")))
+    for [port, v] in Object.entries(s.enc) { cells.push(el("div", { class: "sv" }, el("span", {}, port), el("b", {}, "{Math.round(v)}°"))) }
+    self.sensors.replaceChildren(...cells)
+  }
+
+  fn log(i, text, kind = "log", tm) {
+    let who = i > 0 ? (self.runner.robots?.[i]?.name or "#{i + 1}") + ": " : ""
+    let line = el("div", { class: "log " + kind }, tm != nil ? el("span", { class: "tm" }, tm.toFixed(1) + "s") : "", who + text)
+    self.console.append(line)
+    while self.console.childElementCount > 400 { self.console.firstChild.remove() }
+    self.console.scrollTop = self.console.scrollHeight
+  }
+
+  # The selected competition on the selected arena number.
+  fn comp() { return withArena(resolveComp(self.compId), self.arenaNo or 1) }
+
+  fn _arenaUi() {
+    if not self.arenaSel { return }
+    let c = resolveComp(self.compId)
+    let n = c.arenaCount or 1
+    self.arenaSel.hidden = n < 2
+    if self.arenaNo > n { self.arenaNo = 1 }
+    self.arenaSel.replaceChildren(...Array.from({ length: n }, (_, i) => el("option", { value: i + 1 }, t("arena_n", { n: i + 1 }))))
+    self.arenaSel.value = String(self.arenaNo or 1)
+    let rules = is_object(c.arena) ? c.arena.rules : getArena(c.arena).rules
+    if self.lopBtn { self.lopBtn.hidden = rules != "rescue_line" }
+  }
+
+  # Built-in competitions plus the custom arenas saved on this device.
+  fn _compOptions() {
+    let lang = getLang()
+    let mine = listArenas()
+    self.compSel.replaceChildren(...COMPETITIONS.map(c => el("option", { value: c.id }, c.name?.[lang] or c.name.en)),
+      mine.length ? el("optgroup", { label: t("ae_my_arenas") }, ...mine.map(a => el("option", { value: "custom:" + a.id }, a.name))) : "")
+    let want = localStorage.getItem("rf:comp") or self.compId
+    if [...self.compSel.options].some(o => o.value == want) { self.compId = want } else if String(self.compId).startsWith("custom:") { self.compId = "free" }
+    self.compSel.value = self.compId
+    self._opponentUi?.()
+    self._arenaUi?.()
+  }
+
+  fn show() { self._compOptions(); self.runner.show(); self.blocks.resize(); self.refreshPreview() }
+  fn hide() { self.runner.hide() }
+}
+
+let PT = { none: "nenhuma", black: "preto", white: "branco", gray: "cinza", red: "vermelho", orange: "laranja", yellow: "amarelo", green: "verde", blue: "azul", purple: "roxo" }
+fn ptColor(n) { return PT?.[n] or n }

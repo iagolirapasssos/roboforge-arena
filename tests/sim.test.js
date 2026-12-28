@@ -1,11 +1,11 @@
 import { describe, it, expect, beforeAll } from 'vitest';
-import { initPhysics, Simulation } from '../src/core/sim.js';
-import { PRESETS, robotStats, normalizeDesign, makePart } from '../src/core/robot.js';
-import { getCompetition, checkLimits, COMPETITIONS } from '../src/core/competitions.js';
-import { ARENA_IDS } from '../src/core/arenas.js';
-import { Match, makeInlineTransport } from '../src/runtime/match.js';
-import { EXAMPLES } from '../src/examples.js';
-import { advance } from '../src/views/tournaments.js';
+import { initPhysics, Simulation } from '../src/core/sim.velo';
+import { PRESETS, robotStats, normalizeDesign, makePart } from '../src/core/robot.velo';
+import { getCompetition, checkLimits, COMPETITIONS } from '../src/core/competitions.velo';
+import { ARENA_IDS } from '../src/core/arenas.velo';
+import { Match, makeInlineTransport } from '../src/runtime/match.velo';
+import { EXAMPLES } from '../src/examples.velo';
+import { advance } from '../src/views/tournaments.velo';
 
 beforeAll(() => initPhysics());
 
@@ -136,7 +136,7 @@ describe('phone remote example', () => {
 
 describe('custom arenas', () => {
   it('every piece builds and simulates, in any rotation', async () => {
-    const { PIECES, compileArena, newArenaDoc } = await import('../src/core/arena-pieces.js');
+    const { PIECES, compileArena, newArenaDoc } = await import('../src/core/arena-pieces.velo');
     const doc = newArenaDoc();
     doc.size = [6, 6];
     doc.pieces = PIECES.filter(d => !['dohyo', 'dohyo_mini'].includes(d.kind)).map((d, i) => ({ id: 'p' + i, kind: d.kind, x: (i % 12) * 0.45 - 2.5, z: Math.floor(i / 12) * 0.45 - 2.5, rot: (i * 45) % 360, p: {} }));
@@ -148,10 +148,10 @@ describe('custom arenas', () => {
     sim.free();
   });
   it('templates satisfy their rules and run a match', async () => {
-    const { ARENA_TEMPLATES, arenaIssues, compileArena } = await import('../src/core/arena-pieces.js');
+    const { ARENA_TEMPLATES, arenaIssues, compileArena } = await import('../src/core/arena-pieces.velo');
     const mem = {};
     globalThis.localStorage = globalThis.localStorage || { getItem: (k) => mem[k] ?? null, setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } };
-    const { customComp } = await import('../src/core/custom-arenas.js');
+    const { customComp } = await import('../src/core/custom-arenas.velo');
     for (const t of ARENA_TEMPLATES) {
       const doc = t.doc();
       expect(arenaIssues(doc, compileArena(doc))).toEqual([]);
@@ -165,8 +165,8 @@ describe('custom arenas', () => {
     }
   }, 60000);
   it('a turned tile keeps its line under the turned piece', async () => {
-    const { compileArena, newArenaDoc } = await import('../src/core/arena-pieces.js');
-    const { floorColorAt } = await import('../src/core/arena-shapes.js');
+    const { compileArena, newArenaDoc } = await import('../src/core/arena-pieces.velo');
+    const { floorColorAt } = await import('../src/core/arena-shapes.velo');
     const doc = newArenaDoc();
     doc.base = '#ffffff';
     doc.pieces = [{ id: 'a', kind: 'line_straight', x: 0.5, z: 0, rot: 90, p: { len: 0.4 } }];
@@ -179,7 +179,7 @@ describe('custom arenas', () => {
 describe('2026 rescue scoring and arena variants', () => {
   beforeAll(async () => { await initPhysics(); });
   it('every competition arena number builds and simulates', async () => {
-    const { ARENA_COUNT, arenaVariant } = await import('../src/core/arenas.js');
+    const { ARENA_COUNT, arenaVariant } = await import('../src/core/arenas.velo');
     for (const [b, n] of Object.entries(ARENA_COUNT)) for (let i = 1; i <= n; i++) {
       const sim = new Simulation(arenaVariant(b, i), [{ design: PRESETS.line() }, { design: PRESETS.line() }]);
       for (let s = 0; s < 30; s++) sim.step();
@@ -190,7 +190,7 @@ describe('2026 rescue scoring and arena variants', () => {
     expect(ARENA_COUNT.rcj_maze).toBeGreaterThanOrEqual(3);
   });
   for (const id of ['obr', 'rcj_line']) it(`${id}: tiles, elements, lack of progress and exit bonus`, async () => {
-    const { withArena } = await import('../src/core/competitions.js');
+    const { withArena } = await import('../src/core/competitions.velo');
     for (let n = 1; n <= 6; n++) {
       const comp = withArena(getCompetition(id), n);
       const sim = new Simulation(comp.arena, [{ design: PRESETS.line() }], { comp });
@@ -221,7 +221,7 @@ describe('2026 rescue scoring and arena variants', () => {
 
 describe('RoboCup final ranking (2026)', () => {
   it('normalises each round by its best score, drops the worst round and adds judge scores', async () => {
-    const { rcjRanking } = await import('../src/core/scoring.js');
+    const { rcjRanking } = await import('../src/core/scoring.velo');
     const teams = [{ id: 'A', rounds: [100, 50, 80] }, { id: 'B', rounds: [50, 100, 40] }];
     const f = rcjRanking(teams);
     // A: 1, 0.5, 1 -> drop 0.5 -> 1.0 ; B: 0.5, 1, 0.5 -> drop 0.5 -> 0.75

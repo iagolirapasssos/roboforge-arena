@@ -1,0 +1,151 @@
+# Camera output for live production (OBS "Browser" source, or a tab shared in Kastel).
+# Opens with the teacher's stream key and one angle; it has no buttons or menus, only
+# the arena and, unless ?hud=0, a small scoreboard. The "scoreboard" view is a
+# transparent overlay to put on top of other scenes.
+use js "three" as THREE
+use "../render/viewport" { Viewport }
+use "../render/simscene" { SimScene }
+use "../net/live" { LiveViewer, streamPeerId }
+use "./arenarun" { fmtTime }
+use "../i18n" { t, getLang }
+use "../ui/dom" { el, ic }
+
+let DIRECTOR = ["wide", "robot1", "top", "robot2", "side", "orbit"]
+
+pub class CamView {
+  fn init(root) { self.root = root; root.className = "view cam" }
+
+  async fn open(arg) {
+    self.close()
+    let [path, query = ""] = String(arg).split("?")
+    let [key, view = "program"] = path.split("/")
+    let params = URLSearchParams(query)
+    self.view = view
+    self.hud = params.get("hud") != "0"
+    document.body.classList.add("bare")
+    document.body.classList.toggle("transparent", view == "scoreboard")
+    let board = el("div", { class: "cam-board" + (view == "scoreboard" ? " big" : ""), hidden: true })
+    let wait = el("div", { class: "cam-wait" }, el("img", { src: "./icons/icon.svg", alt: "" }), el("b", {}, "RoboForge Arena"), el("span", {}, t("cam_waiting")))
+    let banner = el("div", { class: "cam-banner", hidden: true })
+    if view == "scoreboard" {
+      self.root.replaceChildren(board, banner)
+      wait.hidden = true
+    } else {
+      self.stage = el("div", { class: "cam-stage" })
+      self.root.replaceChildren(self.stage, board, banner, wait)
+      self.vp = Viewport(self.stage, { background: "#0b0e15" })
+      self.vp.controls.enabled = false
+      self.vp.controls.enableDamping = false
+      self.scene = SimScene(self.vp)
+      self.vp.onFrame.push(dt => { self.scene.update(dt); self._camera(dt) })
+    }
+    var robots = []
+    var compName = ""
+    var title = ""
+    var wins = nil
+    let drawBoard = st => {
+      board.hidden = not (self.hud or view == "scoreboard") or not robots.length
+      board.replaceChildren(
+        el("div", { class: "cb-head" }, el("span", {}, title or compName), st ? el("span", { class: "clock" }, ic("timer"), fmtTime(st.timeLeft ?? st.t)) : ""),
+        ...robots.map((r, i) => el("div", { class: "cb-row" }, el("span", { class: "dot", style: "background:{r.color}" }), el("span", { class: "cb-name" }, r.name),
+          wins ? el("span", { class: "cb-wins" }, String(wins?.[i] ?? 0)) : "", el("b", {}, String(st?.scores?.[i] ?? 0)))))
+    }
+    let peerId = await streamPeerId(key)
+    self.viewer = LiveViewer(peerId, {
+      onStatus: () => {},
+      onIdle: m => {
+        robots = []
+        wins = nil
+        board.hidden = true
+        banner.hidden = true
+        wait.hidden = view == "scoreboard"
+        wait.lastChild.textContent = m.tournament ? "{m.tournament} · {t("cam_next")}" : t("cam_waiting")
+        self.scene?.clear()
+      },
+      onSetup: m => {
+        robots = m.setup.robots
+        compName = m.setup.comp?.name?.[getLang()] or m.setup.comp?.name?.en or ""
+        title = m.title or compName
+        wins = m.wins or nil
+        wait.hidden = true
+        banner.hidden = true
+        if self.scene { self.scene.load(m.setup); self._sizes(); self._shotAt = 0 }
+        drawBoard(nil)
+      },
+      onInfo: m => { if m.wins { wins = m.wins } },
+      onFrame: (tf, st) => {
+        self.scene?.pushFrame(tf)
+        if not st { return }
+        drawBoard(st)
+        if st.state == "finished" {
+          banner.replaceChildren(el("h2", {}, st.winner != nil and robots.length > 1 ? t("winner_is", { name: robots?.[st.winner]?.name }) : t("finished")))
+          banner.hidden = false
+        } else { banner.hidden = true }
+      }
+    })
+    self.viewer.open()
+  }
+
+  fn _sizes() {
+    let a = self.scene.arena
+    self.W = a.size[0]
+    self.D = a.size?.[1] ?? a.size?.[0]
+    self.R = Math.max(self.W, self.D)
+    self.t = 0
+  }
+
+  fn _robot(i) {
+    let ci = self.scene.chassisIndex?.[i]
+    let n = ci >= 0 ? self.scene.nodes?.[ci] : nil
+    return n or nil
+  }
+
+  # Places the camera for the chosen angle every frame.
+  fn _camera(dt) {
+    if not self.scene?.arena { return }
+    let cam = self.vp.camera
+    let tgt = self.vp.controls.target
+    self.t += dt
+    var view = self.view
+    if view == "program" {
+      # simple director: change angle every 7 seconds
+      let list = DIRECTOR.filter(v => v != "robot2" or self.scene.chassisIndex.length > 1)
+      view = list[Math.floor(self.t / 7) % list.length]
+      if view != self._lastView { self._lastView = view; self._cut = true }
+    }
+    let R = self.R
+    let set = (p, l, k) => {
+      let want = new THREE.Vector3(...p)
+      let look = new THREE.Vector3(...l)
+      if self._cut or k >= 1 { cam.position.copy(want); tgt.copy(look); self._cut = false } else { cam.position.lerp(want, k); tgt.lerp(look, k) }
+      cam.lookAt(tgt)
+    }
+    let smooth = Math.min(1, dt * 4)
+    # name tags would cover the lens of an on-board camera
+    let onboard = view == "robot1" or view == "robot2"
+    for l in self.scene.labels ?? [] { l.visible = not onboard }
+    if view == "wide" { set([self.W * 0.55, R * 0.6, self.D * 0.85], [0, 0, 0], smooth) } else if view == "top" { set([0, R * 1.25, 0.001], [0, 0, 0], smooth) } else if view == "side" { set([0, R * 0.22, self.D * 0.95], [0, 0.02, 0], smooth) } else if view == "orbit" {
+      let a = self.t * 0.18
+      set([Math.sin(a) * R * 0.85, R * 0.5, Math.cos(a) * R * 0.85], [0, 0, 0], 1)
+    } else if view == "robot1" or view == "robot2" {
+      let n = self._robot(view == "robot1" ? 0 : 1)
+      if not n { set([self.W * 0.55, R * 0.6, self.D * 0.85], [0, 0, 0], smooth); return }
+      let fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(n.quaternion)
+      fwd.y = 0
+      if fwd.lengthSq() < 1e-6 { fwd.set(0, 0, 1) }
+      fwd.normalize()
+      let p = n.position
+      let back = Math.max(0.28, R * 0.18)
+      set([p.x - fwd.x * back, p.y + back * 0.55, p.z - fwd.z * back], [p.x + fwd.x * 0.15, p.y + 0.02, p.z + fwd.z * 0.15], Math.min(1, dt * 6))
+    }
+  }
+
+  fn close() {
+    self.viewer?.close()
+    self.vp?.dispose()
+    self.viewer = nil
+    self.vp = nil
+    self.scene = nil
+    document.body.classList.remove("bare", "transparent")
+  }
+}

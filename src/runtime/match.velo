@@ -1,0 +1,181 @@
+# A match: one simulation plus one program per robot, advanced in lock step.
+use "../core/sim" { initPhysics, Simulation }
+use "./compile" { compile }
+use "./runner-core" { createRunner }
+
+# The page gives the function that starts the Web Worker (see browser-worker.js); without it, programs run inline.
+var startWorker = nil
+pub fn useWorker(start) { startWorker = start }
+
+# Runs a program in a Web Worker (browser) or inline (tests, fallback).
+pub fn makeWorkerTransport(onMessage) {
+  let w = startWorker()
+  w.onmessage = e => onMessage(e.data)
+  w.onerror = e => { e.preventDefault?.(); onMessage({ type: "error", message: e.message or "worker error", line: nil }) }
+  return { send: m => w.postMessage(m), terminate: () => w.terminate() }
+}
+
+pub fn makeInlineTransport(onMessage) {
+  var dead = false
+  let runner = createRunner(m => { if not dead { queueMicrotask(() => not dead and onMessage(m)) } })
+  return {
+    send: m => { if dead { return }; queueMicrotask(() => { if dead { return }; m.type == "start" ? runner.start(m) : runner.onTick(m.n, m.snap) }) },
+    terminate: () => { dead = true }
+  }
+}
+
+class ProgramHandle {
+  fn init(index, transportFactory, events) {
+    self.index = index
+    self.events = events
+    self.waiting = nil
+    self.lastAck = -1
+    self.cmd = nil
+    self.finished = false
+    self.failed = false
+    self.stalledMs = 0
+    self.t = transportFactory(m => self._onMessage(m))
+  }
+  fn _onMessage(m) {
+    match m.type {
+      "ack" => {
+        if m.cmd { self.cmd = mergeCmd(self.cmd, m.cmd) }
+        self.lastAck = m.n
+        self.events.onLine?.(self.index, m.line, m.block)
+        if self.waiting and m.n >= self.waiting.n { let w = self.waiting; self.waiting = nil; clearTimeout(w.timer); w.resolve(true) }
+      }
+      "log" => { self.events.onLog?.(self.index, m.text, m.t) }
+      "clear" => { self.events.onClear?.(self.index) }
+      "done" => { self.finished = true; self.events.onDone?.(self.index) }
+      "error" => {
+        self.failed = true
+        self.finished = true
+        self.events.onError?.(self.index, { message: m.message, line: m.line, kind: m.kind })
+      }
+    }
+  }
+  fn start(payload) {
+    self.t.send({ type: "start", ...payload })
+    return self._wait(payload.n, 3000)
+  }
+  fn tick(n, snap, timeoutMs) {
+    if self.failed { return Promise.resolve(false) }
+    self.t.send({ type: "tick", n, snap })
+    return self._wait(n, timeoutMs)
+  }
+  fn _wait(n, timeoutMs) {
+    if self.lastAck >= n { return Promise.resolve(true) }
+    return Promise(resolve => {
+      let timer = setTimeout(() => { if self.waiting { self.waiting = nil; resolve(false) } }, timeoutMs)
+      self.waiting = { n, resolve, timer }
+    })
+  }
+  fn takeCmd() { let c = self.cmd; self.cmd = nil; return c }
+  fn stop() { if self.waiting { clearTimeout(self.waiting.timer); self.waiting.resolve(false); self.waiting = nil }; self.t.terminate() }
+}
+
+fn mergeCmd(a, b) {
+  if not a { return b }
+  return { ...a, ...b, m: { ...a.m, ...b.m }, s: { ...a.s, ...b.s } }
+}
+
+pub class Match {
+  # The phone remote (Program & test only) drives the first robot.
+  fn _snap(i) {
+    let snap = self.sim.snapshot(i)
+    if snap and i == 0 and self.opts.remote { snap.remote = self.opts.remote() }
+    return snap
+  }
+
+  fn init(opts) {
+    self.opts = opts
+    self.events = opts.events ?? {}
+    self.transport = opts.transport ?? (startWorker ? makeWorkerTransport : makeInlineTransport)
+    self.timeoutMs = opts.timeoutMs ?? 250
+    self.handles = []
+    self.sim = nil
+    self.running = false
+  }
+
+  async fn prepare() {
+    await initPhysics()
+    let { arena, comp, robots, lang } = self.opts
+    self.sim = Simulation(arena or comp?.arena, robots.map(r => ({ design: r.design, name: r.name })), { comp, lang, noise: self.opts.noise ?? 0 })
+    let n = self.sim.steps
+    let starts = []
+    self.sim.robots.forEach((r, i) => {
+      let prog = robots[i].program
+      if not prog or not String(prog.source or "").trim() { self.handles[i] = nil; return }
+      let compiled = prog.js ? { js: prog.js } : compile(prog.lang, prog.source)
+      if compiled.error {
+        self.handles[i] = nil
+        self.events.onError?.(i, { ...compiled.error, compile: true })
+        return
+      }
+      let h = ProgramHandle(i, self.transport, self.events)
+      self.handles[i] = h
+      starts.push(h.start({ js: compiled.js, info: self.sim.robotInfo(i), snap: self._snap(i), n, lang: prog.lang, seed: (self.opts.seed or 7) + i * 101 }))
+    })
+    await Promise.all(starts)
+    self.running = true
+    return self
+  }
+
+  # Advance the simulation by one physics step.
+  async fn step() {
+    let sim = self.sim
+    self.handles.forEach((h, i) => {
+      if not h { return }
+      let cmd = h.takeCmd()
+      if cmd {
+        sim.applyCommands(i, cmd)
+        if cmd.report { sim.rules.report(i, cmd.report) }
+        if cmd.beep { self.events.onBeep?.(i, cmd.beep) }
+        if "led" in cmd { self.events.onLed?.(i, cmd.led) }
+      }
+    })
+    sim.step()
+    for e in sim.rules.takeEvents() { self.events.onRuleEvent?.(e) }
+    let status = sim.rules.status
+    if status.state != "running" {
+      self.running = false
+      sim.robots.forEach((_, i) => sim.stopRobot(i))
+      self.events.onEnd?.(status)
+      return status
+    }
+    let n = sim.steps
+    let waits = []
+    self.handles.forEach((h, i) => {
+      if not h or h.failed { return }
+      let t0 = Date.now()
+      waits.push(h.tick(n, self._snap(i), self.timeoutMs).then(ok => {
+        if ok { h.stalledMs = 0; return }
+        h.stalledMs += Date.now() - t0
+        if h.stalledMs > 3000 and not h.failed {
+          h.failed = true
+          h.stop()
+          self.events.onError?.(i, { message: "program_stalled", line: nil })
+        }
+      }))
+    })
+    await Promise.all(waits)
+    return status
+  }
+
+  async fn runFor(seconds) {
+    let end = self.sim.t + seconds
+    while self.running and self.sim.t < end - 1e-9 { await self.step() }
+    return self.sim.rules.status
+  }
+
+  fn stop() {
+    self.running = false
+    for h in self.handles { h?.stop() }
+    self.sim?.rules.stop("stopped")
+  }
+
+  fn dispose() {
+    self.stop()
+    self.sim?.free()
+  }
+}

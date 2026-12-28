@@ -1,0 +1,1004 @@
+# Python (robot subset) -> JavaScript translator.
+# Supports the parts of Python used to program robots: variables, numbers, strings,
+# f-strings, lists, dicts, tuples, if/elif/else, while, for, range, def with default and
+# keyword arguments, lambda, list comprehensions, try/except, global, and the math,
+# time and random modules. Classes, generators and imports of other modules are not
+# available. The output is plain JS that asyncify() then makes cooperative.
+use "./asyncify" { CodeError }
+
+let KEYWORDS = Set(["False", "None", "True", "and", "as", "assert", "break", "class", "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while", "with", "yield"])
+let OPS3 = ["**=", "//=", ">>=", "<<=", "..."]
+let OPS2 = ["**", "//", "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "->", "<<", ">>", ":="]
+let OPS1 = "+-*/%@<>=()[]\{},:.;&|^~"
+
+pub let PY_BUILTINS = ["print", "len", "range", "int", "float", "str", "bool", "abs", "min", "max", "sum", "round", "sorted", "reversed", "list", "dict", "tuple", "set", "enumerate", "zip", "map", "filter", "any", "all", "chr", "ord", "input", "type", "isinstance", "divmod", "pow",
+  "Exception", "ValueError", "TypeError", "RuntimeError", "KeyError", "IndexError", "ZeroDivisionError", "StopIteration"]
+let PY_MODULES = Set(["math", "time", "random", "robo", "robot"])
+let DISPATCH = Set(["append", "extend", "insert", "remove", "pop", "index", "count", "sort", "reverse", "copy", "clear",
+  "upper", "lower", "strip", "lstrip", "rstrip", "split", "join", "replace", "startswith", "endswith", "find", "format",
+  "keys", "values", "items", "get", "update", "isdigit", "isalpha", "title", "capitalize", "zfill", "setdefault"])
+
+let err = (key, line, extra = "") => CodeError(key + (extra ? ": " + extra : ""), line)
+
+# ---------------- tokenizer ----------------
+pub fn tokenizePython(src) {
+  let out = []
+  let lines = src.replace(RegExp(r"\r\n?", "g"), "\n").split("\n")
+  let indents = [0]
+  var depth = 0
+  var li = 0
+  var pendingCont = false
+  while li < lines.length {
+    var line = lines[li]
+    let lineNo = li + 1
+    var i = 0
+    if depth == 0 and not pendingCont {
+      var col = 0
+      while i < line.length and (line?.[i] == " " or line?.[i] == "\t") { col += line?.[i] == "\t" ? 4 : 1; i += 1 }
+      if i >= line.length or line?.[i] == "#" { li += 1; continue }
+      if col > indents[indents.length - 1] { indents.push(col); out.push({ t: "indent", line: lineNo }) } else {
+        while col < indents[indents.length - 1] { indents.pop(); out.push({ t: "dedent", line: lineNo }) }
+        if col != indents?.[indents.length - 1] { throw err("indentation", lineNo) }
+      }
+    }
+    pendingCont = false
+    var endedWithNewline = true
+    while i < line.length {
+      let c = line[i]
+      if c == " " or c == "\t" { i += 1; continue }
+      if c == "#" { break }
+      if c == "\\" and i == line.length - 1 { pendingCont = true; endedWithNewline = false; i += 1; break }
+      # strings with optional prefixes
+      let pm = RegExp(r"""^([rRbBfFuU]{0,2})(['"])""").exec(line.slice(i))
+      if pm != nil and (pm?.[1] == "" or RegExp(r"^[a-zA-Z]+$").test(pm[1])) and (pm[1].length == 0 or not RegExp(r"[\w]").test(line?.[i - 1] or "")) {
+        let prefix = pm[1].toLowerCase()
+        let q = pm[2]
+        var j = i + pm[1].length
+        let triple = line.slice(j, j + 3) == q.repeat(3)
+        let quote = triple ? q.repeat(3) : q
+        j += quote.length
+        var raw = ""
+        let startLine = lineNo
+        loop {
+          if j >= line.length {
+            if not triple { throw err("unterminated_string", lineNo) }
+            raw += "\n"
+            li += 1
+            if li >= lines.length { throw err("unterminated_string", startLine) }
+            line = lines[li]
+            j = 0
+            continue
+          }
+          if line?.[j] == "\\" and not prefix.includes("r") { raw += line[j] + (line?.[j + 1] ?? ""); j += 2; continue }
+          if line.slice(j, j + quote.length) == quote { j += quote.length; break }
+          raw += line[j]
+          j += 1
+        }
+        let value = prefix.includes("r") ? raw : unescape(raw)
+        out.push({ t: prefix.includes("f") ? "fstr" : "str", v: prefix.includes("f") ? raw : value, raw: prefix.includes("r"), line: startLine })
+        i = j
+        continue
+      }
+      if RegExp(r"[0-9]").test(c) or c == "." and RegExp(r"[0-9]").test(line?.[i + 1] or "") {
+        let m = RegExp(r"^(0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|(\d[\d_]*\.?[\d_]*|\.\d[\d_]*)([eE][+-]?\d+)?)").exec(line.slice(i))
+        var v = m[0].replace(RegExp(r"_", "g"), "")
+        if RegExp(r"^0[oO]").test(v) { v = String(parseInt(v.slice(2), 8)) }
+        out.push({ t: "num", v, line: lineNo })
+        i += m[0].length
+        continue
+      }
+      if RegExp(r"[A-Za-z_\u00C0-\u024F]").test(c) {
+        let m = RegExp(r"^[A-Za-z_\u00C0-\u024F][\w\u00C0-\u024F]*").exec(line.slice(i))
+        out.push({ t: KEYWORDS.has(m[0]) ? "kw" : "name", v: m[0], line: lineNo })
+        i += m[0].length
+        continue
+      }
+      let s3 = line.slice(i, i + 3)
+      let s2 = line.slice(i, i + 2)
+      let op = OPS3.includes(s3) ? s3 : OPS2.includes(s2) ? s2 : OPS1.includes(c) ? c : nil
+      if not op { throw err("unexpected_char", lineNo, c) }
+      if "([\{".includes(op) { depth += 1 }
+      if ")]}".includes(op) { depth = Math.max(0, depth - 1) }
+      out.push({ t: "op", v: op, line: lineNo })
+      i += op.length
+    }
+    if depth == 0 and endedWithNewline and out.length and out[out.length - 1].t != "nl" and out[out.length - 1].t != "indent" and out[out.length - 1].t != "dedent" {
+      out.push({ t: "nl", line: lineNo })
+    }
+    li += 1
+  }
+  let last = lines.length
+  if out.length and out[out.length - 1].t != "nl" { out.push({ t: "nl", line: last }) }
+  while indents.length > 1 { indents.pop(); out.push({ t: "dedent", line: last }) }
+  out.push({ t: "eof", line: last })
+  return out
+}
+
+fn unescape(s) {
+  return s.replace(RegExp(r"\\(x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|N\{[^}]*\}|[\s\S])", "g"), (m, e) => {
+    if e?.[0] == "x" or e?.[0] == "u" { return String.fromCharCode(parseInt(e.slice(1), 16)) }
+    return { n: "\n", t: "\t", r: "\r", "0": "\0", "\\": "\\", "'": "'", '"': '"', "\n": "", a: "\u{7}", b: "\u{8}", f: "\u{c}", v: "\u{b}" }?.[e] ?? "\\" + e
+  })
+}
+
+# ---------------- parser ----------------
+class Parser {
+  fn init(tokens) { self.toks = tokens; self.i = 0 }
+  get cur() = self.toks?.[self.i]
+  fn peek(n = 1) { return self.toks?.[self.i + n] }
+  fn is(t, v) { let c = self.cur; return c.t == t and (v == nil or c.v == v) }
+  fn isOp(v) { return self.is("op", v) }
+  fn isKw(v) { return self.is("kw", v) }
+  fn next() { self.i += 1; return self.toks?.[self.i - 1] }
+  fn expect(t, v) {
+    if not self.is(t, v) { throw err("expected", self.cur.line, "{v or t} ({describe(self.cur)})") }
+    return self.next()
+  }
+  fn eat(t, v) { if self.is(t, v) { self.next(); return true }; return false }
+
+  fn module() {
+    let body = []
+    while not self.is("eof") {
+      if self.eat("nl") { continue }
+      body.push(...self.statement())
+    }
+    return body
+  }
+
+  fn block() {
+    self.expect("op", ":")
+    if not self.is("nl") {
+      let s = self.simpleStatements()
+      return s
+    }
+    self.expect("nl")
+    if not self.is("indent") { throw err("expected_indent", self.cur.line) }
+    self.next()
+    let body = []
+    while not self.is("dedent") and not self.is("eof") {
+      if self.eat("nl") { continue }
+      body.push(...self.statement())
+    }
+    self.eat("dedent")
+    return body
+  }
+
+  fn statement() {
+    let c = self.cur
+    let line = c.line
+    if c.t == "kw" {
+      match c.v {
+        "if" => {
+          return [self.ifStmt()]
+        }
+        "while" => {
+          self.next()
+          let cond = self.expr()
+          let body = self.block()
+          if self.isKw("else") { throw err("unsupported", self.cur.line, "while ... else") }
+          return [{ k: "while", cond, body, line }]
+        }
+        "for" => {
+          self.next()
+          let target = self.targetList()
+          self.expect("kw", "in")
+          let iter = self.exprList()
+          let body = self.block()
+          if self.isKw("else") { throw err("unsupported", self.cur.line, "for ... else") }
+          return [{ k: "for", target, iter, body, line }]
+        }
+        "def" => {
+          return [self.defStmt()]
+        }
+        "try" => {
+          return [self.tryStmt()]
+        }
+        "class" => {
+          throw err("unsupported", line, "class")
+        }
+        "with" => {
+          throw err("unsupported", line, "with")
+        }
+      }
+    }
+    if c.t == "op" and c.v == "@" { throw err("unsupported", line, "decorators") }
+    return self.simpleStatements()
+  }
+
+  fn simpleStatements() {
+    let out = [self.simple()]
+    while self.eat("op", ";") { if self.is("nl") { break }; out.push(self.simple()) }
+    if not self.is("eof") { self.expect("nl") }
+    return out
+  }
+
+  fn simple() {
+    let c = self.cur
+    let line = c.line
+    if c.t == "kw" {
+      match c.v {
+        "pass" => {
+          self.next()
+          return { k: "pass", line }
+        }
+        "break" => {
+          self.next()
+          return { k: "break", line }
+        }
+        "continue" => {
+          self.next()
+          return { k: "continue", line }
+        }
+        "return" => {
+          self.next()
+          let e = self.is("nl") or self.isOp(";") ? nil : self.exprList()
+          return { k: "return", e, line }
+        }
+        "global" | "nonlocal" => {
+          self.next()
+          let names = [self.expect("name").v]
+          while self.eat("op", ",") { names.push(self.expect("name").v) }
+          return { k: "global", names, line }
+        }
+        "import" => {
+          self.next()
+          let mods = []
+          loop {
+            var n = self.expect("name").v
+            while self.eat("op", ".") { n += "." + self.expect("name").v }
+            var as_ = nil
+            if self.eat("kw", "as") { as_ = self.expect("name").v }
+            mods.push({ n, as: as_ })
+            if not self.eat("op", ",") { break }
+          }
+          return { k: "import", mods, line }
+        }
+        "from" => {
+          self.next()
+          var n = self.expect("name").v
+          while self.eat("op", ".") { n += "." + self.expect("name").v }
+          self.expect("kw", "import")
+          let names = []
+          if self.eat("op", "*") { names.push("*") } else {
+            let paren = self.eat("op", "(")
+            loop {
+              if paren and self.isOp(")") { break }
+              let a = self.expect("name").v
+              var as_ = a
+              if self.eat("kw", "as") { as_ = self.expect("name").v }
+              names.push({ a, as: as_ })
+              if not self.eat("op", ",") { break }
+            }
+            if paren { self.expect("op", ")") }
+          }
+          return { k: "from", mod: n, names, line }
+        }
+        "raise" => {
+          self.next()
+          let e = self.is("nl") ? nil : self.expr()
+          return { k: "raise", e, line }
+        }
+        "assert" => {
+          self.next()
+          let e = self.expr()
+          let msg = self.eat("op", ",") ? self.expr() : nil
+          return { k: "assert", e, msg, line }
+        }
+        "del" => {
+          self.next()
+          let targets = [self.expr()]
+          while self.eat("op", ",") { targets.push(self.expr()) }
+          return { k: "del", targets, line }
+        }
+        "yield" => {
+          throw err("unsupported", line, "yield")
+        }
+      }
+    }
+    let first = self.exprList()
+    if self.isOp("=") {
+      let targets = [first]
+      var value = nil
+      while self.eat("op", "=") {
+        value = self.exprList()
+        if self.isOp("=") { targets.push(value) }
+      }
+      targets.forEach(t => checkTarget(t, line))
+      return { k: "assign", targets, value, line }
+    }
+    if self.isOp(":") {
+      # annotated assignment  x: int = 3
+      self.next()
+      self.expr()
+      if self.eat("op", "=") { let value = self.exprList(); checkTarget(first, line); return { k: "assign", targets: [first], value, line } }
+      return { k: "pass", line }
+    }
+    let c2 = self.cur
+    if c2.t == "op" and RegExp(r"^(\+|-|\*|\/|\/\/|%|\*\*|&|\||\^|<<|>>)=$").test(c2.v) {
+      self.next()
+      let value = self.exprList()
+      checkTarget(first, line)
+      return { k: "aug", target: first, op: c2.v.slice(0, -1), value, line }
+    }
+    return { k: "expr", e: first, line }
+  }
+
+  fn ifStmt() {
+    let line = self.cur.line
+    self.next()
+    let branches = [{ cond: self.expr(), body: self.block() }]
+    var orelse = nil
+    loop {
+      if self.isKw("elif") { self.next(); branches.push({ cond: self.expr(), body: self.block() }); continue }
+      if self.isKw("else") { self.next(); orelse = self.block() }
+      break
+    }
+    return { k: "if", branches, orelse, line }
+  }
+
+  fn defStmt() {
+    let line = self.cur.line
+    self.next()
+    let name = self.expect("name").v
+    self.expect("op", "(")
+    let params = self.params(")")
+    self.expect("op", ")")
+    if self.eat("op", "->") { self.expr() }
+    let body = self.block()
+    return { k: "def", name, params, body, line }
+  }
+
+  fn params(close) {
+    let params = []
+    while not self.isOp(close) {
+      var star = ""
+      if self.eat("op", "*") { star = "*" } else if self.eat("op", "**") { star = "**" }
+      if star == "*" and (self.isOp(",") or self.isOp(close)) { self.eat("op", ","); continue }
+      let name = self.expect("name").v
+      if close == ")" and self.eat("op", ":") { self.expr() }
+      let def = self.eat("op", "=") ? self.expr() : nil
+      params.push({ name, def, star })
+      if not self.eat("op", ",") { break }
+    }
+    return params
+  }
+
+  fn tryStmt() {
+    let line = self.cur.line
+    self.next()
+    let body = self.block()
+    let handlers = []
+    var fin = nil
+    while self.isKw("except") {
+      self.next()
+      var name = nil
+      if not self.isOp(":") { self.expr(); if self.eat("kw", "as") { name = self.expect("name").v } }
+      handlers.push({ name, body: self.block() })
+    }
+    if self.isKw("else") { throw err("unsupported", self.cur.line, "try ... else") }
+    if self.eat("kw", "finally") { fin = self.block() }
+    if not handlers.length and not fin { throw err("expected", line, "except/finally") }
+    return { k: "try", body, handlers, fin, line }
+  }
+
+  fn targetList() {
+    let first = self.orExpr(true)
+    if self.isOp(",") {
+      let items = [first]
+      while self.eat("op", ",") { if self.isKw("in") or self.isOp("=") { break }; items.push(self.orExpr(true)) }
+      return { e: "tuple", items }
+    }
+    return first
+  }
+
+  fn exprList() {
+    let first = self.expr()
+    if self.isOp(",") {
+      let items = [first]
+      while self.eat("op", ",") {
+        if self.is("nl") or self.isOp("=") or self.isOp(")") or self.is("eof") or self.isOp(";") { break }
+        items.push(self.expr())
+      }
+      return { e: "tuple", items }
+    }
+    return first
+  }
+
+  fn expr() {
+    if self.isKw("lambda") {
+      self.next()
+      let params = self.params(":")
+      self.expect("op", ":")
+      return { e: "lambda", params, body: self.expr() }
+    }
+    let a = self.orExpr()
+    if self.isKw("if") {
+      self.next()
+      let cond = self.orExpr()
+      self.expect("kw", "else")
+      let b = self.expr()
+      return { e: "ifexp", cond, a, b }
+    }
+    return a
+  }
+
+  fn orExpr(noIn) {
+    var l = self.andExpr(noIn)
+    while self.isKw("or") { self.next(); l = { e: "bool", op: "||", l, r: self.andExpr(noIn) } }
+    return l
+  }
+  fn andExpr(noIn) {
+    var l = self.notExpr(noIn)
+    while self.isKw("and") { self.next(); l = { e: "bool", op: "&&", l, r: self.notExpr(noIn) } }
+    return l
+  }
+  fn notExpr(noIn) {
+    if self.isKw("not") { self.next(); return { e: "not", v: self.notExpr(noIn) } }
+    return self.comparison(noIn)
+  }
+  fn comparison(noIn) {
+    let first = self.bitOr()
+    let ops = []
+    let vals = [first]
+    loop {
+      let c = self.cur
+      var op = nil
+      if c.t == "op" and ["<", ">", "==", "!=", "<=", ">="].includes(c.v) { op = c.v; self.next() } else if not noIn and self.isKw("in") { op = "in"; self.next() } else if self.isKw("not") and self.peek().t == "kw" and self.peek().v == "in" and not noIn { self.next(); self.next(); op = "not in" } else if self.isKw("is") { self.next(); op = self.eat("kw", "not") ? "is not" : "is" }
+      if not op { break }
+      ops.push(op)
+      vals.push(self.bitOr())
+    }
+    return ops.length ? { e: "cmp", ops, vals } : first
+  }
+  fn binLevel(ops, nextFn) {
+    var l = nextFn()
+    while self.cur.t == "op" and ops.includes(self.cur.v) { let op = self.next().v; l = { e: "bin", op, l, r: nextFn() } }
+    return l
+  }
+  fn bitOr() { return self.binLevel(["|"], () => self.bitXor()) }
+  fn bitXor() { return self.binLevel(["^"], () => self.bitAnd()) }
+  fn bitAnd() { return self.binLevel(["&"], () => self.shift()) }
+  fn shift() { return self.binLevel(["<<", ">>"], () => self.arith()) }
+  fn arith() { return self.binLevel(["+", "-"], () => self.term()) }
+  fn term() { return self.binLevel(["*", "/", "//", "%", "@"], () => self.factor()) }
+  fn factor() {
+    if self.cur.t == "op" and ["-", "+", "~"].includes(self.cur.v) { let op = self.next().v; return { e: "unary", op, v: self.factor() } }
+    return self.power()
+  }
+  fn power() {
+    let base = self.postfix()
+    if self.eat("op", "**") { return { e: "bin", op: "**", l: base, r: self.factor() } }
+    return base
+  }
+  fn postfix() {
+    var e = self.atom()
+    loop {
+      if self.eat("op", ".") { e = { e: "attr", obj: e, name: self.expect("name").v }; continue }
+      if self.isOp("(") { self.next(); e = self.callArgs(e); continue }
+      if self.isOp("[") {
+        self.next()
+        e = { e: "sub", obj: e, index: self.subscript() }
+        self.expect("op", "]")
+        continue
+      }
+      return e
+    }
+  }
+  fn subscript() {
+    let part = () => self.isOp(":") or self.isOp("]") ? nil : self.expr()
+    let lo = part()
+    if not self.isOp(":") {
+      if self.isOp(",") { let items = [lo]; while self.eat("op", ",") { if self.isOp("]") { break }; items.push(self.expr()) }; return { e: "tuple", items } }
+      return lo
+    }
+    self.next()
+    let hi = part()
+    var step = nil
+    if self.eat("op", ":") { step = part() }
+    return { e: "slice", lo, hi, step }
+  }
+  fn callArgs(fn_) {
+    let args = []
+    let kwargs = []
+    while not self.isOp(")") {
+      if self.eat("op", "*") { args.push({ e: "star", v: self.expr() }) } else if self.eat("op", "**") { throw err("unsupported", self.cur.line, "**kwargs") } else if self.cur.t == "name" and self.peek().t == "op" and self.peek().v == "=" {
+        let name = self.next().v
+        self.next()
+        kwargs.push({ name, v: self.expr() })
+      } else {
+        let a = self.expr()
+        if self.isKw("for") { args.push(self.comprehension(a, ")")); continue }
+        args.push(a)
+      }
+      if not self.eat("op", ",") { break }
+    }
+    self.expect("op", ")")
+    return { e: "call", fn: fn_, args, kwargs }
+  }
+  fn comprehension(elt, close, key = nil) {
+    let gens = []
+    while self.isKw("for") {
+      self.next()
+      let target = self.targetList()
+      self.expect("kw", "in")
+      let iter = self.orExpr()
+      let conds = []
+      while self.isKw("if") { self.next(); conds.push(self.orExpr()) }
+      gens.push({ target, iter, conds })
+    }
+    return { e: key ? "dictcomp" : "listcomp", elt, key, gens }
+  }
+  fn atom() {
+    let c = self.cur
+    if c.t == "num" { self.next(); return { e: "num", v: c.v } }
+    if c.t == "str" or c.t == "fstr" {
+      let parts = []
+      while self.is("str") or self.is("fstr") {
+        let t = self.next()
+        parts.push(t.t == "fstr" ? { e: "fstr", raw: t.v, rawStr: t.raw, line: t.line } : { e: "str", v: t.v })
+      }
+      return parts.length == 1 ? parts[0] : { e: "concat", parts }
+    }
+    if c.t == "name" { self.next(); return { e: "name", v: c.v, line: c.line } }
+    if c.t == "kw" {
+      if c.v == "True" { self.next(); return { e: "const", v: "true" } }
+      if c.v == "False" { self.next(); return { e: "const", v: "false" } }
+      if c.v == "None" { self.next(); return { e: "const", v: "null" } }
+    }
+    if c.t == "op" {
+      if c.v == "(" {
+        self.next()
+        if self.eat("op", ")") { return { e: "tuple", items: [] } }
+        let first = self.expr()
+        if self.isKw("for") { let comp = self.comprehension(first, ")"); self.expect("op", ")"); return comp }
+        if self.isOp(",") {
+          let items = [first]
+          while self.eat("op", ",") { if self.isOp(")") { break }; items.push(self.expr()) }
+          self.expect("op", ")")
+          return { e: "tuple", items }
+        }
+        self.expect("op", ")")
+        return { e: "paren", v: first }
+      }
+      if c.v == "[" {
+        self.next()
+        let items = []
+        if not self.isOp("]") {
+          let first = self.expr()
+          if self.isKw("for") { let comp = self.comprehension(first, "]"); self.expect("op", "]"); return comp }
+          items.push(first)
+          while self.eat("op", ",") { if self.isOp("]") { break }; items.push(self.expr()) }
+        }
+        self.expect("op", "]")
+        return { e: "list", items }
+      }
+      if c.v == "\{" {
+        self.next()
+        let entries = []
+        if self.isOp("}") { self.next(); return { e: "dict", entries } }
+        let k = self.expr()
+        if not self.isOp(":") {
+          let items = [k]
+          if self.isKw("for") { let comp = self.comprehension(k, "}"); self.expect("op", "}"); return { e: "call", fn: { e: "name", v: "set" }, args: [comp], kwargs: [] } }
+          while self.eat("op", ",") { if self.isOp("}") { break }; items.push(self.expr()) }
+          self.expect("op", "}")
+          return { e: "call", fn: { e: "name", v: "set" }, args: [{ e: "list", items }], kwargs: [] }
+        }
+        self.next()
+        let v = self.expr()
+        if self.isKw("for") { let comp = self.comprehension(v, "}", k); self.expect("op", "}"); return comp }
+        entries.push([k, v])
+        while self.eat("op", ",") {
+          if self.isOp("}") { break }
+          let kk = self.expr()
+          self.expect("op", ":")
+          entries.push([kk, self.expr()])
+        }
+        self.expect("op", "}")
+        return { e: "dict", entries }
+      }
+    }
+    throw err("unexpected", c.line, describe(c))
+  }
+}
+
+fn describe(tok) {
+  if tok.t == "nl" { return "end of line" }
+  if tok.t == "eof" { return "end of program" }
+  if tok.t == "indent" or tok.t == "dedent" { return "indentation" }
+  return '"{tok.v}"'
+}
+
+fn checkTarget(t, line) {
+  if t.e == "name" or t.e == "attr" or t.e == "sub" { return }
+  if t.e == "tuple" or t.e == "list" { t.items.forEach(x => checkTarget(x, line)); return }
+  throw err("bad_assign", line)
+}
+
+# ---------------- emitter ----------------
+class Emitter {
+  fn init(opts) { self.opts = opts; self.userNames = Set(); self.tmp = 0 }
+
+  fn collectNames(stmts, set, globals) {
+    let addTarget = t => {
+      if t.e == "name" { if not globals.has(t.v) { set.add(t.v) } } else if t.e == "tuple" or t.e == "list" { t.items.forEach(addTarget) }
+    }
+    for s in stmts {
+      match s.k {
+        "assign" => { s.targets.forEach(addTarget) }
+        "aug" => { addTarget(s.target) }
+        "for" => { addTarget(s.target); self.collectNames(s.body, set, globals) }
+        "while" => { self.collectNames(s.body, set, globals) }
+        "if" => { s.branches.forEach(b => self.collectNames(b.body, set, globals)); if s.orelse { self.collectNames(s.orelse, set, globals) } }
+        "try" => {
+          self.collectNames(s.body, set, globals)
+          s.handlers.forEach(h => { if h.name and not globals.has(h.name) { set.add(h.name) }; self.collectNames(h.body, set, globals) })
+          if s.fin { self.collectNames(s.fin, set, globals) }
+        }
+        "def" => {}
+        # declared by the function declaration itself
+        "import" => { for m in s.mods { if m.as { set.add(m.as) } } }
+        "from" => { for n in s.names { if n != "*" and n.as != n.a { set.add(n.as) } } }
+      }
+    }
+    return set
+  }
+  fn globalsOf(stmts, out = Set()) {
+    for s in stmts {
+      if s.k == "global" { s.names.forEach(n => out.add(n)) }
+      for k in ["body", "orelse", "fin"] { if is_list(s[k]) { self.globalsOf(s[k], out) } }
+      if s.branches { s.branches.forEach(b => self.globalsOf(b.body, out)) }
+      if s.handlers { s.handlers.forEach(h => self.globalsOf(h.body, out)) }
+    }
+    return out
+  }
+  fn allUserNames(stmts) {
+    let walk = list => {
+      for s in list {
+        self.collectNames([s], self.userNames, Set())
+        if s.k == "def" { s.params.forEach(p => self.userNames.add(p.name)); walk(s.body) }
+        for k in ["body", "orelse", "fin"] { if is_list(s[k]) and s.k != "def" { walk(s[k]) } }
+        if s.branches { s.branches.forEach(b => walk(b.body)) }
+        if s.handlers { s.handlers.forEach(h => walk(h.body)) }
+      }
+    }
+    walk(stmts)
+  }
+
+  fn module(stmts) {
+    self.allUserNames(stmts)
+    let names = self.collectNames(stmts, Set(), Set())
+    let decl = names.size ? "let {[...names].join(", ")};\n" : ""
+    return "\{" + decl + self.stmts(stmts, "") + "\n}"
+  }
+
+  fn stmts(list, ind) { return list.map(s => self.stmt(s, ind)).join("\n") }
+
+  fn stmt(s, ind) {
+    let ln = self.opts.lines ? "__ln({s.line});" : ""
+    let I = ind
+    match s.k {
+      "expr" => {
+        return "{I}{ln}{self.ex(s.e)};"
+      }
+      "pass" => {
+        return "{I}{ln}"
+      }
+      "break" => {
+        return "{I}{ln}break;"
+      }
+      "continue" => {
+        return "{I}{ln}continue;"
+      }
+      "return" => {
+        return "{I}{ln}return{s.e ? " " + self.ex(s.e) : ""};"
+      }
+      "global" => {
+        return "{I}"
+      }
+      "import" => {
+        return "{I}{ln}" + s.mods.filter(m => m.as).map(m => "{m.as} = {self.modRef(m.n)};").join(" ")
+      }
+      "from" => {
+        if s.names?.[0] == "*" { return "{I}{ln}" }
+        return "{I}{ln}" + s.names.filter(n => n.as != n.a).map(n => "{n.as} = {self.modRef(s.mod)}.{n.a};").join(" ")
+      }
+      "raise" => {
+        return "{I}{ln}throw __py.exc({s.e ? self.ex(s.e) : "null"});"
+      }
+      "assert" => {
+        return "{I}{ln}if (!__py.t({self.ex(s.e)})) throw __py.exc({s.msg ? self.ex(s.msg) : '"AssertionError"'});"
+      }
+      "del" => {
+        return "{I}{ln}" + s.targets.map(t => t.e == "sub" ? "__py.del({self.ex(t.obj)}, {self.ex(t.index)});" : t.e == "name" ? "{t.v} = undefined;" : "").join(" ")
+      }
+      "assign" => {
+        if s.targets.length == 1 { return "{I}{ln}{self.assignTo(s.targets[0], self.ex(s.value))};" }
+        self.tmp += 1
+        let tmp = "__v{self.tmp - 1}"
+        return "{I}{ln}\{ const {tmp} = {self.ex(s.value)}; {s.targets.map(t => self.assignTo(t, tmp) + ";").join(" ")} }"
+      }
+      "aug" => {
+        let t = s.target
+        let cur = self.ex(t)
+        let val = self.binop(s.op, cur, self.ex(s.value))
+        return "{I}{ln}{self.assignTo(t, val)};"
+      }
+      "if" => {
+        var out = ""
+        s.branches.forEach((b, i) => {
+          out += "{i ? " else " : I + ln}if ({self.cond(b.cond)}) \{\n{self.stmts(b.body, I + "  ")}\n{I}}"
+        })
+        if s.orelse { out += " else \{\n{self.stmts(s.orelse, I + "  ")}\n{I}}" }
+        return out
+      }
+      "while" => {
+        return "{I}{ln}while ({self.cond(s.cond)}) \{\n{self.stmts(s.body, I + "  ")}\n{I}}"
+      }
+      "for" => {
+        let tgt = self.patternOf(s.target)
+        return "{I}{ln}for ({tgt} of __py.iter({self.ex(s.iter)})) \{\n{self.stmts(s.body, I + "  ")}\n{I}}"
+      }
+      "def" => {
+        let globals = self.globalsOf(s.body)
+        let params = Set(s.params.map(p => p.name))
+        let locals = [...self.collectNames(s.body, Set(), globals)].filter(n => not params.has(n))
+        let ps = s.params.map(p => p.star == "*" ? "...{p.name}" : p.star == "**" ? "{p.name} = \{}" : p.def ? "{p.name} = {self.ex(p.def)}" : p.name).join(", ")
+        let decl = locals.length ? "{I}  let {locals.join(", ")};\n" : ""
+        let names = JSON.stringify(s.params.filter(p => not p.star).map(p => p.name))
+        return "{I}function {s.name}({ps}) \{\n{decl}{self.stmts(s.body, I + "  ")}\n{I}}\n{I}{s.name}.__p = {names};"
+      }
+      "try" => {
+        var out = "{I}{ln}try \{\n{self.stmts(s.body, I + "  ")}\n{I}}"
+        if s.handlers.length {
+          let h = s.handlers[0]
+          out += " catch (__e) \{\n{h.name ? "{I}  {h.name} = __py.excValue(__e);\n" : ""}{self.stmts(h.body, I + "  ")}\n{I}}"
+        }
+        if s.fin { out += " finally \{\n{self.stmts(s.fin, I + "  ")}\n{I}}" }
+        return out
+      }
+    }
+    throw err("unsupported", s.line, s.k)
+  }
+
+  fn modRef(n) {
+    let root = n.split(".")[0]
+    return PY_MODULES.has(root) ? n : "__py.module({JSON.stringify(n)})"
+  }
+
+  fn patternOf(t) {
+    if t.e == "name" { return t.v }
+    if t.e == "tuple" or t.e == "list" { return "[{t.items.map(x => self.patternOf(x)).join(", ")}]" }
+    throw err("bad_assign", nil)
+  }
+
+  fn assignTo(t, value) {
+    if t.e == "name" { return "{t.v} = {value}" }
+    if t.e == "attr" { return "{self.ex(t.obj)}.{t.name} = {value}" }
+    if t.e == "sub" { return "__py.si({self.ex(t.obj)}, {self.ex(t.index)}, {value})" }
+    if t.e == "tuple" or t.e == "list" {
+      if t.items.every(x => x.e == "name" or x.e == "tuple" or x.e == "list") { return "[{t.items.map(x => self.patternOf(x)).join(", ")}] = __py.unpack({value}, {t.items.length})" }
+      self.tmp += 1
+      let tmp = "__u{self.tmp - 1}"
+      return "(() => \{ const {tmp} = __py.unpack({value}, {t.items.length}); {t.items.map((x, i) => self.assignTo(x, "{tmp}[{i}]") + ";").join(" ")} })()"
+    }
+    throw err("bad_assign", nil)
+  }
+
+  fn cond(e) {
+    if e.e == "cmp" or e.e == "not" or e.e == "const" and e.v != "null" { return self.ex(e) }
+    if e.e == "bool" { return "{self.cond(e.l)} {e.op} {self.cond(e.r)}" }
+    return "__py.t({self.ex(e)})"
+  }
+
+  fn binop(op, a, b) {
+    match op {
+      "+" => {
+        return "__py.add({a}, {b})"
+      }
+      "*" => {
+        return "__py.mul({a}, {b})"
+      }
+      "/" => {
+        return "__py.div({a}, {b})"
+      }
+      "//" => {
+        return "__py.fdiv({a}, {b})"
+      }
+      "%" => {
+        return "__py.mod({a}, {b})"
+      }
+      "**" => {
+        return "(({a}) ** ({b}))"
+      }
+      "@" => {
+        throw err("unsupported", nil, "@")
+      }
+      _ => {
+        return "({a} {op} {b})"
+      }
+    }
+  }
+
+  fn ex(e) {
+    match e.e {
+      "num" => {
+        return e.v
+      }
+      "str" => {
+        return JSON.stringify(e.v)
+      }
+      "const" => {
+        return e.v
+      }
+      "concat" => {
+        return "(" + e.parts.map(p => self.ex(p)).join(" + ") + ")"
+      }
+      "fstr" => {
+        return self.fstring(e)
+      }
+      "name" => {
+        if not self.userNames.has(e.v) and PY_BUILTINS.includes(e.v) { return "__py.{e.v}" }
+        if e.v == "self" { throw err("unsupported", e.line, "self/class") }
+        return e.v
+      }
+      "paren" => {
+        return "({self.ex(e.v)})"
+      }
+      "tuple" | "list" => {
+        return "[{e.items.map(x => x.e == "star" ? "..." + self.ex(x.v) : self.ex(x)).join(", ")}]"
+      }
+      "dict" => {
+        return "__py.dict([{e.entries.map(([k, v]) => "[{self.ex(k)}, {self.ex(v)}]").join(", ")}])"
+      }
+      "unary" => {
+        return e.op == "-" ? "(-{self.ex(e.v)})" : e.op == "~" ? "(~{self.ex(e.v)})" : "(+{self.ex(e.v)})"
+      }
+      "not" => {
+        return "!{self.cond(e.v)}"
+      }
+      "bool" => {
+        return "({self.ex(e.l)} {e.op} {self.ex(e.r)})"
+      }
+      "bin" => {
+        return self.binop(e.op, self.ex(e.l), self.ex(e.r))
+      }
+      "cmp" => {
+        let parts = []
+        for i in 0..e.ops.length {
+          let a = self.ex(e.vals[i])
+          let b = self.ex(e.vals[i + 1])
+          let op = e.ops[i]
+          var s = nil
+          match op {
+            "==" => { s = "__py.eq({a}, {b})" }
+            "!=" => { s = "!__py.eq({a}, {b})" }
+            "in" => { s = "__py.has({b}, {a})" }
+            "not in" => { s = "!__py.has({b}, {a})" }
+            "is" => { s = "({a} === {b})" }
+            "is not" => { s = "({a} !== {b})" }
+            _ => {
+              s = "({a} {op} {b})"
+            }
+          }
+          parts.push(s)
+        }
+        return parts.length == 1 ? parts[0] : "(" + parts.join(" && ") + ")"
+      }
+      "ifexp" => {
+        return "({self.cond(e.cond)} ? {self.ex(e.a)} : {self.ex(e.b)})"
+      }
+      "attr" => {
+        return "{self.ex(e.obj)}.{e.name}"
+      }
+      "sub" => {
+        if e.index and e.index.e == "slice" {
+          let s = e.index
+          return "__py.sl({self.ex(e.obj)}, {s.lo ? self.ex(s.lo) : "null"}, {s.hi ? self.ex(s.hi) : "null"}, {s.step ? self.ex(s.step) : "null"})"
+        }
+        return "__py.gi({self.ex(e.obj)}, {self.ex(e.index)})"
+      }
+      "lambda" => {
+        let ps = e.params.map(p => p.def ? "{p.name} = {self.ex(p.def)}" : p.name).join(", ")
+        return "(({ps}) => ({self.ex(e.body)}))"
+      }
+      "call" => {
+        return self.call(e)
+      }
+      "listcomp" | "dictcomp" => {
+        var body = e.e == "dictcomp" ? "__r.set({self.ex(e.key)}, {self.ex(e.elt)});" : "__r.push({self.ex(e.elt)});"
+        for i in e.gens.length - 1..=0 step -1 {
+          let g = e.gens[i]
+          if g.conds.length { body = "if ({g.conds.map(c => self.cond(c)).join(" && ")}) \{ {body} }" }
+          body = "for (const {self.patternOf(g.target)} of __py.iter({self.ex(g.iter)})) \{ {body} }"
+        }
+        return "(() => \{ const __r = {e.e == "dictcomp" ? "new Map()" : "[]"}; {body} return __r; })()"
+      }
+      "star" => {
+        return "..." + self.ex(e.v)
+      }
+      "slice" => {
+        throw err("unsupported", nil, "slice")
+      }
+    }
+    throw err("unsupported", nil, e.e)
+  }
+
+  fn fstring(e) {
+    let raw = e.raw
+    let parts = []
+    var i = 0
+    var lit = ""
+    while i < raw.length {
+      let c = raw[i]
+      if c == "\{" and raw?.[i + 1] == "\{" { lit += "\{"; i += 2; continue }
+      if c == "}" and raw?.[i + 1] == "}" { lit += "}"; i += 2; continue }
+      if c == "\{" {
+        if lit { parts.push(JSON.stringify(e.rawStr ? lit : unescape(lit))); lit = "" }
+        var depth = 1
+        var j = i + 1
+        var inner = ""
+        while j < raw.length and depth {
+          if raw?.[j] == "\{" { depth += 1 } else if raw?.[j] == "}" { depth -= 1; if not depth { break } }
+          inner += raw[j]
+          j += 1
+        }
+        if depth { throw err("bad_fstring", e.line) }
+        var spec = ""
+        var conv = ""
+        # split format spec at top-level ':' (ignore ':' inside brackets/strings)
+        var d = 0
+        var q = nil
+        var cut = -1
+        for k in 0..inner.length {
+          let ch = inner[k]
+          if q { if ch == q { q = nil }; continue }
+          if ch == '"' or ch == "'" { q = ch } else if "([\{".includes(ch) { d += 1 } else if ")]}".includes(ch) { d -= 1 } else if ch == ":" and d == 0 { cut = k; break }
+        }
+        var exprText = cut >= 0 ? inner.slice(0, cut) : inner
+        if cut >= 0 { spec = inner.slice(cut + 1) }
+        let cm = RegExp(r"!([rsa])\s*$").exec(exprText)
+        if cm != nil { conv = cm[1]; exprText = exprText.slice(0, cm.index) }
+        var selfDoc = ""
+        if RegExp(r"=\s*$").test(exprText) and not RegExp(r"[=!<>]=\s*$").test(exprText) { selfDoc = exprText; exprText = exprText.replace(RegExp(r"=\s*$"), "") }
+        let toks = tokenizePython(exprText.trim())
+        let p = Parser(toks.filter(t => t.t != "nl" and t.t != "indent" and t.t != "dedent").concat([]))
+        p.toks.push({ t: "eof", line: e.line })
+        let ast = p.expr()
+        if selfDoc { parts.push(JSON.stringify(selfDoc)) }
+        parts.push("__py.fmt({self.ex(ast)}, {JSON.stringify(spec)}, {JSON.stringify(conv)})")
+        i = j + 1
+        continue
+      }
+      lit += c
+      i += 1
+    }
+    if lit { parts.push(JSON.stringify(e.rawStr ? lit : unescape(lit))) }
+    return parts.length ? "(" + parts.join(" + ") + ")" : '""'
+  }
+
+  fn call(e) {
+    let args = e.args.map(a => self.ex(a))
+    let kw = e.kwargs.length ? "\{{e.kwargs.map(k => "{JSON.stringify(k.name)}: {self.ex(k.v)}").join(", ")}}" : nil
+    let f = e.fn
+    if f.e == "attr" {
+      let objIsModule = f.obj.e == "name" and PY_MODULES.has(f.obj.v) and not self.userNames.has(f.obj.v)
+      if not objIsModule and DISPATCH.has(f.name) {
+        return "__py.m({self.ex(f.obj)}, {JSON.stringify(f.name)}, [{args.join(", ")}]{kw ? ", " + kw : ""})"
+      }
+      if kw { return "__py.mcall({self.ex(f.obj)}, {JSON.stringify(f.name)}, [{args.join(", ")}], {kw})" }
+      return "{self.ex(f)}({args.join(", ")})"
+    }
+    if f.e == "name" and not self.userNames.has(f.v) and PY_BUILTINS.includes(f.v) {
+      return "__py.{f.v}({args.concat(kw ? ["__py.kw({kw})"] : []).join(", ")})"
+    }
+    if kw { return "__py.call({self.ex(f)}, [{args.join(", ")}], {kw})" }
+    return "{self.ex(f)}({args.join(", ")})"
+  }
+}
+
+pub fn pythonToJs(src, opts = {}) {
+  let tokens = tokenizePython(src)
+  let ast = Parser(tokens).module()
+  return Emitter({ lines: opts.lines != false }).module(ast)
+}

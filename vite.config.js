@@ -1,11 +1,13 @@
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
+import velo from 'velo-lang/vite';
 
 export default defineConfig({
   base: './',
-  build: { target: 'es2022', chunkSizeWarningLimit: 4000, sourcemap: false },
+  build: { target: 'es2022', chunkSizeWarningLimit: 4000, sourcemap: false, minify: !process.env.VELO_WATCH },
   worker: { format: 'es' },
   plugins: [
+    velo(),
     VitePWA({
       registerType: 'prompt',
       includeAssets: ['icons/*', 'docs/*'],

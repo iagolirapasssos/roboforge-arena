@@ -13,7 +13,8 @@ mkdirSync(out, { recursive: true });
 
 const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'] });
 let page = await browser.newPage({ viewport: { width: 1280, height: 760 }, deviceScaleFactor: 1, locale: process.env.LOCALE || 'pt-BR' });
-const errors = [];
+const errors = [], hints = [];
+page.on('console', (m) => { if (m.text().startsWith('[convert]')) { hints.push(m.text()); console.log(m.text()); } });
 page.on('pageerror', (e) => errors.push('pageerror: ' + e.message + ' ' + String(e.stack || '').split('\n').slice(0, 4).join(' | ')));
 page.on('console', (m) => { if (m.type() === 'error' && !/WebSocket|wss:|relay|ERR_|net::|peerjs|Failed to load resource/i.test(m.text())) errors.push('console: ' + m.text()); });
 
@@ -333,7 +334,7 @@ await step('mobile', async () => {
   await go('#/program', 3000); await shot('mobile-program');
 });
 
-writeFileSync(join(out, 'report.txt'), steps.join('\n') + '\n\nerrors:\n' + errors.join('\n'));
+writeFileSync(join(out, 'report.txt'), steps.join('\n') + '\n\nerrors:\n' + errors.join('\n') + '\n\nhints:\n' + hints.join('\n'));
 console.log(steps.join('\n'));
 await browser.close();
 if (errors.length) { console.error('ERRORS:\n' + errors.join('\n')); process.exit(1); }

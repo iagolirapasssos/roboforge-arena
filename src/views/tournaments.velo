@@ -1,0 +1,540 @@
+# Tournaments: teachers create them and approve teams; students register their team
+# and follow the matches live.
+use "../cloud/store" as cloud
+use "../core/competitions" { COMPETITIONS, getCompetition, checkLimits, withArena }
+use "../core/custom-arenas" { listArenas, customComp }
+use "../core/scoring" { rcjRanking }
+use "../core/arenas" { getArena }
+use "../core/robot" { robotStats, normalizeDesign }
+use "./arenarun" { ArenaRunner, fmtTime }
+use "./program" { robotProgram }
+use "./broadcast" { broadcastPanel, startBroadcast, stopBroadcast, current as currentBroadcast, runnerListeners }
+use "../i18n" { t, getLang }
+use "../ui/dom" { el, ic, toast, modal, confirmDialog }
+
+let L = o => o?.[getLang()] or o?.en or ""
+let statusChip = s => el("span", { class: "chip st-" + s }, t("status_" + s))
+
+pub class TournamentsView {
+  fn init(root, app) {
+    self.app = app
+    self.root = root
+    root.className = "view page"
+    self.subs = []
+  }
+
+  fn unsub() { for u in self.subs { u() }; self.subs = [] }
+
+  fn render(id) {
+    self.unsub()
+    self.root.replaceChildren()
+    let { user, profile } = self.app
+    if not navigator.onLine { self.root.append(el("div", { class: "notice warn" }, ic("wifi_off"), t("offline_need_net"))) }
+    if not user { return self.root.append(signInCard(self.app, t("tour_signin_why"))) }
+    if not profile?.role { return self.root.append(roleCard(self.app)) }
+    if id { return self.renderOne(id) }
+    let isTeacher = profile.role == "teacher"
+    let list = el("div", { class: "cards" }, el("p", { class: "muted" }, t("loading")))
+    let head = el("div", { class: "page-head" },
+      el("h1", {}, ic("emoji_events"), t("tournaments")),
+      isTeacher ? el("button", { class: "btn primary", onclick: () => self.createForm() }, ic("add"), t("new_tournament")) : "")
+    self.root.append(head, el("p", { class: "lead" }, isTeacher ? t("tour_teacher_lead") : t("tour_student_lead")), list)
+    self.subs.push(cloud.watchTournaments(items => {
+      let mine = items.filter(x => x.ownerUid == user.uid)
+      let others = items.filter(x => x.ownerUid != user.uid and x.status != "draft")
+      let card = x => {
+        let c = getCompetition(x.competitionId)
+        return el("a", { class: "card tour", href: "#/tournament/" + x.id },
+          el("div", { class: "card-top" }, ic(c.robots > 1 ? "swords" : "route"), statusChip(x.status), x.private ? el("span", { class: "chip" }, ic("lock"), t("private_chip")) : "", x.live ? el("span", { class: "chip live" }, ic("sensors"), t("live_now")) : ""),
+          el("h3", {}, x.title), el("p", { class: "muted" }, L(c.name) + " · " + t("by") + " " + (x.ownerName or "")),
+          x.description ? el("p", {}, x.description.slice(0, 160)) : "")
+      }
+      let parts = []
+      if isTeacher {
+        parts.push(el("h2", {}, t("my_tournaments")), mine.length ? el("div", { class: "cards" }, ...mine.map(card)) : el("p", { class: "muted" }, t("no_tournaments_yet")))
+      }
+      parts.push(el("h2", {}, t("open_tournaments")), others.length ? el("div", { class: "cards" }, ...others.map(card)) : el("p", { class: "muted" }, t("no_open_tournaments")))
+      list.replaceChildren(...parts)
+    }, e => list.replaceChildren(cloudError(e))))
+  }
+
+  async fn createForm(existing) {
+    let lang = getLang()
+    let f = {}
+    let inp = (k, type_, value, attrs = {}) => { let i = el("input", { class: "input", type: type_, ...attrs }); i.value = value ?? ""; f[k] = i; return i }
+    let comp = el("select", { class: "select" }, ...COMPETITIONS.filter(c => c.id != "free").map(c => el("option", { value: c.id }, L(c.name))))
+    f.competitionId = comp
+    let desc = el("textarea", { class: "input", rows: 3 })
+    desc.value = existing?.description or ""
+    # Arena: one of the competition's arenas, a different one each round, or a custom arena
+    # (a custom arena is saved inside the tournament, so every team plays on the same field).
+    let myArenas = listArenas()
+    let arenaSel = el("select", { class: "select" })
+    let fillArenas = keep => {
+      let c = getCompetition(comp.value)
+      let n = c.arenaCount or 1
+      arenaSel.replaceChildren(
+        ...(n > 1 ? [el("option", { value: "rotate" }, t("arena_rotate") + " ({t("arenas_count", { n })})")] : []),
+        ...Array.from({ length: n }, (_, i) => el("option", { value: "a:" + (i + 1) }, n > 1 ? t("arena_n", { n: i + 1 }) : t("ae_default_arena"))),
+        existing?.customArena and not myArenas.some(a => a.id == existing.customArena.id) ? el("option", { value: existing.customArena.id }, existing.customArena.name) : "",
+        ...myArenas.map(a => el("option", { value: a.id }, a.name + " (" + t("rules_" + a.rules) + ")")))
+      let want = keep or (n > 1 ? "rotate" : "a:1")
+      arenaSel.value = [...arenaSel.options].some(o => o.value == want) ? want : arenaSel.options[0].value
+    }
+    let s0 = existing?.settings ?? {}
+    let privateBox = el("input", { type: "checkbox" })
+    privateBox.checked = bool(existing?.private)
+    let dropBox = el("input", { type: "checkbox" })
+    let applyDefaults = () => {
+      let c = getCompetition(comp.value)
+      f.duration.value = c.duration or ""
+      f.rounds.value = c.rounds or 1
+      f.width.value = c.limits?.width ? c.limits.width * 100 : ""
+      f.length.value = c.limits?.length ? c.limits.length * 100 : ""
+      f.height.value = c.limits?.height ? c.limits.height * 100 : ""
+      f.mass.value = c.limits?.mass ? Math.round(c.limits.mass * 1000) : ""
+      info.textContent = L(c.info)
+      dropBox.checked = bool(c.dropWorst)
+      fillArenas()
+    }
+    let info = el("p", { class: "muted" })
+    comp.onchange = applyDefaults
+    let s = existing?.settings ?? {}
+    let body = el("div", { class: "form" },
+      field(t("title"), inp("title", "text", existing?.title or "", { maxlength: 80, placeholder: t("tour_title_ph") })),
+      field(t("description"), desc),
+      field(t("competition"), comp), info,
+      field(t("ae_arena"), arenaSel), el("p", { class: "muted small" }, t("ae_arena_tour_help"), " ", el("a", { href: "#/arenas" }, ic("stadium"), t("ae_title"))),
+      el("label", { class: "check" }, dropBox, t("drop_worst")),
+      el("label", { class: "check" }, privateBox, t("private_tour")), el("p", { class: "muted small" }, t("private_tour_help")),
+      el("div", { class: "grid4" },
+        field(t("duration_s"), inp("duration", "number", s.duration)),
+        field(t("rounds_runs"), inp("rounds", "number", s.rounds, { min: 1, max: 9 })),
+        field(t("max_teams"), inp("maxTeams", "number", existing?.maxTeams ?? 16, { min: 2, max: 128 })),
+        field(t("registration_until"), inp("until", "date", existing?.until or ""))),
+      el("h4", {}, t("robot_limits")),
+      el("div", { class: "grid4" },
+        field(t("limit_width") + " (cm)", inp("width", "number", "")), field(t("limit_length") + " (cm)", inp("length", "number", "")),
+        field(t("limit_height") + " (cm)", inp("height", "number", "")), field(t("limit_mass") + " (g)", inp("mass", "number", ""))),
+      el("p", { class: "muted" }, t("limits_note")))
+    if existing { comp.value = existing.competitionId; comp.disabled = true }
+    applyDefaults()
+    if existing {
+      f.duration.value = s.duration ?? ""
+      f.rounds.value = s.rounds ?? 1
+      f.width.value = s.limits?.width ? s.limits.width * 100 : ""
+      f.length.value = s.limits?.length ? s.limits.length * 100 : ""
+      f.height.value = s.limits?.height ? s.limits.height * 100 : ""
+      f.mass.value = s.limits?.mass ? s.limits.mass * 1000 : ""
+      dropBox.checked = bool(s.dropWorst)
+      fillArenas(existing.customArena ? existing.customArena.id : s.arena == "rotate" ? "rotate" : s.arena ? "a:" + s.arena : nil)
+    }
+    # Draft of the form kept in this browser, so a reload or a closed tab does not lose it.
+    let draftKey = "rf:tourDraft:" + (existing?.id or "new")
+    let readForm = () => ({ v: Object.fromEntries(Object.entries(f).map(([k, i]) => [k, i.value])), desc: desc.value, comp: comp.value, arena: arenaSel.value, priv: privateBox.checked, drop: dropBox.checked })
+    try {
+      let d = JSON.parse(localStorage.getItem(draftKey) or "null")
+      if d and Date.now() - d.at < 7 * 864e5 {
+        if not existing and d.comp and d.comp != comp.value { comp.value = d.comp; applyDefaults() }
+        for [k, v] in Object.entries(d.form.v ?? {}) { if f?.[k] { f[k].value = v } }
+        desc.value = d.form.desc ?? desc.value
+        privateBox.checked = bool(d.form.priv)
+        dropBox.checked = bool(d.form.drop)
+        if [...arenaSel.options].some(o => o.value == d.form.arena) { arenaSel.value = d.form.arena }
+        toast(t("draft_restored"), "info")
+      }
+    } catch {}
+    let saveDraft = () => { try { localStorage.setItem(draftKey, JSON.stringify({ at: Date.now(), form: readForm() })) } catch {} }
+    body.addEventListener("input", saveDraft)
+    body.addEventListener("change", saveDraft)
+    let ok = await modal(existing ? t("edit_tournament") : t("new_tournament"), body, [
+      { label: t("cancel"), value: false }, { label: existing ? t("save") : t("create"), value: true, cls: "primary", icon: "check" }])
+    if ok == false { localStorage.removeItem(draftKey) }
+    if not ok { return }
+    let n = (v, k = 1) => v.value == "" ? nil : Number(v.value) / k
+    let data = {
+      title: f.title.value.trim().slice(0, 80) or L(getCompetition(comp.value).name),
+      description: desc.value.trim().slice(0, 1500),
+      competitionId: comp.value,
+      maxTeams: Math.max(2, Math.min(128, Number(f.maxTeams.value) or 16)),
+      until: f.until.value or nil,
+      customArena: RegExp(r"^(rotate|a:\d+)$").test(arenaSel.value) ? nil : myArenas.find(a => a.id == arenaSel.value) or existing?.customArena or nil,
+      private: privateBox.checked,
+      settings: {
+        duration: n(f.duration), rounds: Math.max(1, Math.min(9, Number(f.rounds.value) or 1)),
+        arena: arenaSel.value == "rotate" ? "rotate" : arenaSel.value.startsWith("a:") ? Number(arenaSel.value.slice(2)) : nil,
+        dropWorst: dropBox.checked,
+        limits: { width: n(f.width, 100), length: n(f.length, 100), height: n(f.height, 100), mass: n(f.mass, 1000) }
+      }
+    }
+    try {
+      if existing { await cloud.updateTournament(existing.id, data); toast(t("saved"), "ok") } else { let id = await cloud.createTournament(self.app.user, data); location.hash = "#/tournament/" + id }
+      localStorage.removeItem(draftKey)
+    } catch e { toast(cloudErrorText(e), "error") }
+  }
+
+  fn renderOne(id) {
+    let { user } = self.app
+    let box = el("div", { class: "tour-page" }, el("p", { class: "muted" }, t("loading")))
+    self.root.append(el("a", { class: "back", href: "#/tournaments" }, ic("arrow_back"), t("tournaments")), box)
+    var tour = nil
+    var entries = []
+    var matches = []
+    let draw = () => {
+      if not tour { box.replaceChildren(el("p", {}, t("not_found"))); return }
+      let isOwner = tour.ownerUid == user.uid
+      let comp = self._comp(tour)
+      box.replaceChildren(
+        el("div", { class: "page-head" },
+          el("div", {}, el("h1", {}, tour.title), el("p", { class: "muted" }, "{L(comp.name)} · {t("by")} {tour.ownerName or ""}"), statusChip(tour.status)),
+          el("div", { class: "row-btns" },
+            tour.live ? el("a", { class: "btn live", href: "#/watch/" + encodeURIComponent(tour.live.peerId) }, ic("sensors"), t("watch_live")) : "",
+            isOwner ? el("button", { class: "btn", onclick: () => self.createForm(tour) }, ic("edit"), t("edit")) : "",
+            el("button", { class: "btn", onclick: async () => {
+              let url = location.href.split("#")[0] + "#/tournament/" + tour.id
+              try { await navigator.clipboard.writeText(url); toast(t("link_copied"), "ok") } catch { prompt(t("copy_tour_link"), url) }
+            } }, ic(tour.private ? "lock" : "link"), t("copy_tour_link")))),
+        tour.description ? el("p", { class: "lead" }, tour.description) : "",
+        rulesBox(comp),
+        isOwner ? self.ownerPanel(tour, entries, matches, comp) : self.studentPanel(tour, entries, comp),
+        isOwner ? self._bcPanel(tour, comp) : "",
+        self.resultsPanel(tour, entries, matches, comp)
+      )
+    }
+    self.subs.push(cloud.watchTournament(id, x => { tour = x; draw() }, e => box.replaceChildren(cloudError(e))))
+    self.subs.push(cloud.watchEntries(id, x => { entries = x; draw() }, () => {}))
+    self.subs.push(cloud.watchMatches(id, x => { matches = x; draw() }, () => {}))
+  }
+
+  fn _bcPanel(tour, comp) {
+    if self._bc?.tid != tour.id { self._bc = { tid: tour.id, el: broadcastPanel(self.app, tour, comp) } }
+    return self._bc.el
+  }
+
+  fn _comp(tour) {
+    let c = tour.customArena?.pieces ? customComp(tour.customArena) : getCompetition(tour.competitionId)
+    let s = tour.settings ?? {}
+    if s.duration != nil { c.duration = s.duration }
+    if s.rounds { c.rounds = s.rounds }
+    c.arenaPlan = tour.customArena?.pieces ? 1 : s.arena or 1
+    if s.dropWorst != nil { c.dropWorst = s.dropWorst }
+    if c.profile == "rcj" or ["rcj_line", "rcj_maze"].includes(tour.competitionId) { c.rcjFinal = true }
+    if s.limits { c.limits = s.limits }
+    c.pointsToWin = Math.floor((c.rounds or 1) / 2) + 1
+    return c
+  }
+
+  fn ownerPanel(tour, entries, matches, comp) {
+    let pending = entries.filter(e => e.status == "pending")
+    let approved = entries.filter(e => e.status == "approved")
+    let statusSel = el("select", { class: "select", onchange: () => cloud.updateTournament(tour.id, { status: statusSel.value }) },
+      ...["open", "closed", "running", "finished"].map(s => el("option", { value: s }, t("status_" + s))))
+    statusSel.value = tour.status
+    let entryRow = e => {
+      let stats = robotStats(normalizeDesign(e.robot ?? {}))
+      let issues = checkLimits(stats, comp.limits ?? {})
+      return el("div", { class: "entry" },
+        el("div", {}, el("b", {}, e.teamName), el("p", { class: "muted" }, Object.values(e.memberNames ?? {}).join(", ")),
+          el("p", { class: issues.length ? "bad" : "good" }, ic(issues.length ? "error" : "check_circle"),
+            "{(stats.width * 100).toFixed(1)} × {(stats.length * 100).toFixed(1)} cm · {Math.round(stats.mass * 1000)} g" + (issues.length ? " · " + t("outside_limits") : ""))),
+        statusChip(e.status),
+        el("div", { class: "row-btns" },
+          e.status != "approved" ? el("button", { class: "btn small primary", onclick: () => cloud.setEntryStatus(tour.id, e.id, "approved") }, ic("check"), t("approve")) : "",
+          e.status != "rejected" ? el("button", { class: "btn small danger", onclick: () => cloud.setEntryStatus(tour.id, e.id, "rejected") }, ic("block"), t("reject")) : "",
+          el("button", { class: "btn small", onclick: () => self.testEntry(tour, comp, e) }, ic("play_arrow"), t("test"))))
+    }
+    return el("section", { class: "panel-box" },
+      el("div", { class: "page-head" }, el("h2", {}, ic("admin_panel_settings"), t("teacher_panel")), el("label", { class: "field inline" }, el("span", {}, t("status")), statusSel)),
+      el("h3", {}, t("requests"), " ({pending.length})"),
+      pending.length ? el("div", { class: "entries" }, ...pending.map(entryRow)) : el("p", { class: "muted" }, t("no_requests")),
+      el("h3", {}, t("approved_teams"), " ({approved.length})"),
+      approved.length ? el("div", { class: "entries" }, ...approved.map(entryRow)) : el("p", { class: "muted" }, t("none_yet")),
+      entries.some(e => e.status == "rejected") ? el("details", {}, el("summary", {}, t("rejected_teams")), el("div", { class: "entries" }, ...entries.filter(e => e.status == "rejected").map(entryRow))) : "",
+      el("div", { class: "row-btns" },
+        el("button", { class: "btn primary", disabled: approved.length < (comp.robots > 1 ? 2 : 1), onclick: () => self.makeSchedule(tour, approved, comp) }, ic("account_tree"), comp.robots > 1 ? t("make_bracket") : t("make_runs")),
+        el("button", { class: "btn", onclick: async () => { if await confirmDialog(t("delete_tournament_q")) { await cloud.deleteTournament(tour.id); location.hash = "#/tournaments" } } }, ic("delete"), t("delete"))))
+  }
+
+  fn studentPanel(tour, entries, comp) {
+    let teams = self.app.teams ?? []
+    let mine = entries.filter(e => teams.some(tm => tm.id == e.teamId))
+    let box = el("section", { class: "panel-box" }, el("h2", {}, ic("groups"), t("your_team")))
+    if not teams.length {
+      box.append(el("p", {}, t("need_team")), el("a", { class: "btn primary", href: "#/team" }, ic("group_add"), t("create_or_join_team")))
+      return box
+    }
+    for team in teams {
+      let entry = mine.find(e => e.teamId == team.id)
+      let stats = robotStats(self.app.project.design)
+      let issues = checkLimits(stats, comp.limits ?? {})
+      let usingTeamProject = self.app.cloudProjectId == team.projectId
+      box.append(el("div", { class: "entry" },
+        el("div", {}, el("b", {}, team.name), el("p", { class: "muted" }, Object.values(team.memberNames ?? {}).join(", "))),
+        entry ? statusChip(entry.status) : el("span", { class: "chip" }, t("not_registered")),
+        el("div", { class: "row-btns" },
+          not usingTeamProject ? el("button", { class: "btn small", onclick: () => self.app.openTeamProject(team) }, ic("folder_open"), t("open_team_robot")) : "",
+          usingTeamProject and tour.status == "open" ? el("button", { class: "btn small primary", onclick: async () => {
+            if issues.length and not await confirmDialog(t("outside_limits_q")) { return }
+            try {
+              await cloud.submitEntry(self.app.user, tour.id, team, { robot: self.app.project.design, program: robotProgram(self.app.project) })
+              toast(entry ? t("robot_updated") : t("request_sent"), "ok")
+            } catch e { toast(cloudErrorText(e), "error") }
+          } }, ic(entry ? "sync" : "how_to_reg"), entry ? t("send_new_version") : t("register_team")) : "",
+          entry and entry.status == "pending" ? el("button", { class: "btn small", onclick: () => cloud.withdrawEntry(tour.id, team.id) }, ic("undo"), t("withdraw")) : "")))
+      if usingTeamProject and issues.length { box.append(el("p", { class: "bad" }, ic("warning"), issues.map(i => "{t("limit_" + i.key)} {i.value} > {i.max}").join(" · "))) }
+    }
+    if tour.status != "open" { box.append(el("p", { class: "muted" }, t("registration_closed"))) }
+    box.append(el("p", { class: "muted" }, t("approval_note")))
+    return box
+  }
+
+  # RoboCup Junior: each round compared with the best score of that round, worst round left out,
+  # plus the judges' rubrics (TDP, video, poster) and technical challenge.
+  fn _rcjRanking(tour, matches, name, isOwner, entries) {
+    let done = matches.filter(m => m.status == "done" and m.a)
+    let teams = done.map(m => ({ id: m.a, rounds: (m.rounds?.length ? m.rounds : [m.score]).map(Number) }))
+    let judged = tour.judged ?? {}
+    let { rows, hasJudges } = rcjRanking(teams, judged)
+    let n = Math.max(0, ...teams.map(x => x.rounds.length))
+    let head = [t("team"), ...Array.from({ length: n }, (_, i) => "{t("round")} {i + 1}"), t("rcj_field"), ...(hasJudges ? [t("rcj_rubrics"), t("rcj_tc")] : []), t("rcj_total")]
+    let table = el("table", { class: "rank-table" },
+      el("thead", {}, el("tr", {}, ...head.map(h => el("th", {}, h)))),
+      el("tbody", {}, ...rows.map((r, i) => el("tr", {},
+        el("td", {}, el("b", {}, "{i + 1}. {name(r.id)}")),
+        ...r.norm.map((v, k) => el("td", { title: String(teams.find(x => x.id == r.id).rounds?.[k] ?? "") }, v.toFixed(1))),
+        el("td", {}, r.field.toFixed(1)), ...(hasJudges ? [el("td", {}, r.rubrics.toFixed(1)), el("td", {}, r.tc.toFixed(1))] : []),
+        el("td", {}, el("b", {}, r.total.toFixed(1)))))))
+    let box = el("div", {}, el("h3", {}, t("ranking")), el("p", { class: "muted small" }, t(hasJudges ? "rcj_rank_help" : "rcj_rank_help_field")), table)
+    if isOwner {
+      let ids = [...Set([...entries.filter(e => e.status == "approved").map(e => e.id), ...done.map(m => m.a)])]
+      let inputs = {}
+      let num = (id, k) => {
+        let i = el("input", { class: "input", type: "number", min: 0, step: 0.5, value: judged?.[id]?.[k] ?? "" })
+        inputs[id] ??= {}
+        inputs[id][k] = i
+        return i
+      }
+      box.append(el("details", { class: "judges" }, el("summary", {}, ic("rate_review"), t("rcj_judges")),
+        el("p", { class: "muted small" }, t("rcj_judges_help")),
+        el("table", { class: "rank-table" }, el("thead", {}, el("tr", {}, ...[t("team"), "TDP", t("rcj_video"), t("rcj_poster"), t("rcj_tc")].map(h => el("th", {}, h)))),
+          el("tbody", {}, ...ids.map(id => el("tr", {}, el("td", {}, name(id)), ...["tdp", "video", "poster", "tc"].map(k => el("td", {}, num(id, k))))))),
+        el("button", { class: "btn primary", onclick: async () => {
+          let out = {}
+          for [id, ks] in Object.entries(inputs) { for [k, i] in Object.entries(ks) { if i.value != "" { out[id] ??= {}; out[id][k] = Number(i.value) } } }
+          try { await cloud.updateTournament(tour.id, { judged: out }); toast(t("saved"), "ok") } catch e { toast(cloudErrorText(e), "error") }
+        } }, ic("save"), t("save"))))
+    }
+    return box
+  }
+
+  fn resultsPanel(tour, entries, matches, comp) {
+    if not matches.length { return "" }
+    let isOwner = tour.ownerUid == self.app.user.uid
+    let byId = Object.fromEntries(entries.map(e => [e.id, e]))
+    let name = id => id ? byId?.[id]?.teamName or "?" : t("bye")
+    let rows = matches.map(m => el("div", { class: "match" + (m.status == "done" ? " done" : "") },
+      el("span", { class: "round" }, m.label or ""),
+      comp.robots > 1 ?
+        el("span", { class: "vs" }, el("b", { class: m.winner == m.a ? "win" : "" }, name(m.a)), " {m.scoreA ?? ""} × {m.scoreB ?? ""} ", el("b", { class: m.winner == m.b ? "win" : "" }, name(m.b))) :
+        el("span", { class: "vs" }, el("b", {}, name(m.a)), m.status == "done" ? " · {m.score} {t("points")}{m.rounds?.length > 1 ? " (" + m.rounds.join(" / ") + ")" : ""} · {fmtTime(m.time)}" : ""),
+      m.status == "done" ? el("span", { class: "chip ok" }, ic("check"), t("done")) : isOwner and m.a and (comp.robots == 1 or m.b) ? el("button", { class: "btn small primary", onclick: () => self.playMatch(tour, comp, m, byId, matches) }, ic("play_arrow"), t("play")) : ""))
+    let ranking = comp.robots == 1 ? comp.rcjFinal ? self._rcjRanking(tour, matches, name, isOwner, entries) : el("div", {}, el("h3", {}, t("ranking")), el("ol", { class: "ranking" },
+      ...matches.filter(m => m.status == "done").sort((a, b) => b.score - a.score or a.time - b.time).map(m => el("li", {}, el("b", {}, name(m.a)), " {m.score} {t("points")} · {fmtTime(m.time)}")))) : ""
+    return el("section", { class: "panel-box" }, el("h2", {}, ic("scoreboard"), comp.robots > 1 ? t("bracket") : t("runs")), el("div", { class: "matches" }, ...rows), ranking)
+  }
+
+  async fn makeSchedule(tour, approved, comp) {
+    let ids = approved.map(e => e.id).sort(() => Math.random() - 0.5)
+    var matches = []
+    if comp.robots > 1 {
+      var size = 1
+      while size < ids.length { size *= 2 }
+      let slots = ids.concat(Array(size - ids.length).fill(nil))
+      let rounds = Math.log2(size)
+      for i in 0..size / 2 {
+        let a = slots?.[i * 2]
+        let b = slots?.[i * 2 + 1]
+        matches.push({ round: 1, slot: i, label: roundLabel(1, rounds), a, b, status: not a or not b ? "done" : "ready", winner: not b ? a : not a ? b : nil })
+      }
+      for r in 2..=rounds { for i in 0..size / 2 ** r { matches.push({ round: r, slot: i, label: roundLabel(r, rounds), a: nil, b: nil, status: "waiting", winner: nil }) } }
+      matches = advance(matches)
+    } else {
+      matches = ids.map((id, i) => ({ round: 1, slot: i, label: "{t("run")} {i + 1}", a: id, status: "ready" }))
+    }
+    if not await confirmDialog(t("schedule_q")) { return }
+    await cloud.saveMatches(tour.id, matches)
+    await cloud.updateTournament(tour.id, { status: "running" })
+  }
+
+  async fn testEntry(tour, comp, e) {
+    let robots = [{ name: e.teamName, color: "#2f6fed", design: e.robot, program: e.program }]
+    self.openArena(tour, comp, robots, { title: "{t("test")}: {e.teamName}" })
+  }
+
+  async fn playMatch(tour, comp, m, byId, matches) {
+    let A = byId[m.a]
+    let B = m.b ? byId[m.b] : nil
+    let robots = [{ name: A.teamName, color: "#2f6fed", design: A.robot, program: A.program }]
+    if B { robots.push({ name: B.teamName, color: "#e04f5f", design: B.robot, program: B.program }) }
+    self.openArena(tour, comp, robots, {
+      title: "{m.label}: {A.teamName}{B ? " × " + B.teamName : ""}",
+      rounds: comp.rounds or 1,
+      onResult: async (res) => {
+        if B {
+          let winner = res.wins[0] > res.wins[1] ? m.a : res.wins[1] > res.wins[0] ? m.b : nil
+          if not winner { toast(t("need_winner"), "error"); return false }
+          await cloud.updateMatch(tour.id, m.id, { status: "done", winner, scoreA: res.wins[0], scoreB: res.wins[1] })
+          let all = matches.map(x => x.id == m.id ? { ...x, status: "done", winner } : x)
+          let next = advance(all)
+          for x in next {
+            let old = matches.find(o => o.id == x.id)
+            if old and (old.a != x.a or old.b != x.b or old.status != x.status) { await cloud.updateMatch(tour.id, x.id, { a: x.a, b: x.b, status: x.status, winner: x.winner ?? nil }) }
+          }
+        } else {
+          await cloud.updateMatch(tour.id, m.id, { status: "done", score: res.total, rounds: res.roundScores, time: Math.round(res.time * 100) / 100, progress: res.status.progress[0] })
+        }
+        return true
+      }
+    })
+  }
+
+  # Full-screen arena for a tournament match, with rounds and live broadcast.
+  fn openArena(tour, comp, robots, { title, rounds = 1, onResult } = {}) {
+    let stage = el("div", { class: "stage" })
+    let wins = robots.map(() => 0)
+    var round = 1
+    var last = nil
+    let roundScores = []
+    let roundTimes = []
+    # each round can be on a different arena (OBR and RoboCup: 3 rounds on 3 arenas)
+    let compFor = r => withArena(comp, comp.arenaPlan == "rotate" ? r : Number(comp.arenaPlan) or 1)
+    let total = () => {
+      let sc = roundScores.slice()
+      if comp.dropWorst and sc.length > 2 { sc.splice(sc.indexOf(Math.min(...sc)), 1) }
+      return Math.round(sc.reduce((a, b) => a + b, 0) * 10) / 10
+    }
+    let winsEl = el("span", { class: "chip" })
+    let updWins = () => {
+      let cr = compFor(round)
+      let arenaTxt = cr.arenaNo ? " · " + t("arena_n", { n: cr.arenaNo }) : ""
+      winsEl.textContent = robots.length > 1 ? "{t("round")} {round}/{rounds} · {wins.join(" × ")}{arenaTxt}" :
+        rounds > 1 ? "{t("round")} {round}/{rounds}{arenaTxt}" + (roundScores.length ? " · " + t("round_scores", { list: roundScores.join(" / ") }) + " = " + total() : "") : arenaTxt.slice(3)
+    }
+    let lopBtn = el("button", { class: "btn", title: t("lop_tip"), onclick: () => runner.match?.sim?.rules.report(0, "lop") }, ic("replay"), t("lop_btn"))
+    let viewers = el("span", { class: "chip", hidden: true })
+    let bcl = runnerListeners(self.app, tour)
+    let liveState = () => {
+      let bc = currentBroadcast(self.app, tour.id)
+      liveBtn.classList.toggle("live", bool(bc))
+      viewers.hidden = not bc
+      if bc { viewers.textContent = "{bc.viewers} {t("viewers")}" }
+    }
+    let liveBtn = el("button", { class: "btn", title: t("broadcast_title"), onclick: async () => {
+      if currentBroadcast(self.app, tour.id) { await stopBroadcast(self.app) } else { await startBroadcast(self.app, tour); if runner.setup { bcl.onSetup(runner.setup) } }
+      liveState()
+    } }, ic("sensors"), t("broadcast"))
+    let liveTimer = setInterval(liveState, 1000)
+    let startBtn = el("button", { class: "btn primary", onclick: () => go() }, ic("play_arrow"), t("start"))
+    let saveBtn = el("button", { class: "btn", hidden: not onResult, disabled: true, onclick: async () => {
+      if await onResult({ wins, status: last, total: total(), roundScores: roundScores.slice(), time: roundTimes.reduce((a, b) => a + b, 0) }) { toast(t("result_saved"), "ok"); close() }
+    } }, ic("save"), t("save_result"))
+    lopBtn.hidden = (is_object(comp.arena) ? comp.arena.rules : getArena(compFor(1).arena).rules) != "rescue_line"
+    let bar = el("div", { class: "run-bar" }, el("b", {}, title), winsEl, el("span", { class: "grow" }), viewers, liveBtn, lopBtn, startBtn, saveBtn,
+      el("button", { class: "icon-btn", title: t("close"), onclick: () => close() }, ic("close")))
+    let overlay = el("div", { class: "fullscreen" }, bar, stage)
+    document.body.append(overlay)
+    let runner = ArenaRunner(stage, {
+      listeners: { onSetup: s => bcl.onSetup(s), onFrame: (tf, st) => bcl.onFrame(tf, st) },
+      events: {
+        onEnd: st => {
+          last = st
+          if st.winner != nil and robots.length > 1 { wins[st.winner] += 1 }
+          if robots.length < 2 { roundScores.push(st.scores[0]); roundTimes.push(st.t) }
+          updWins()
+          let pointsToWin = Math.floor(rounds / 2) + 1
+          let decided = robots.length < 2 ? round >= rounds : wins.some(w => w >= pointsToWin) or round >= rounds
+          if decided { saveBtn.disabled = false; startBtn.hidden = true } else { round += 1; startBtn.replaceChildren(ic("skip_next"), t("next_round")); updWins(); runner.preview(compFor(round), robots) }
+          bcl.info({ wins: wins.slice(), round })
+        }
+      }
+    })
+    let go = () => { runner.start(compFor(round), robots).catch(e => toast(String(e.message or e), "error")) }
+    let close = () => { clearInterval(liveTimer); runner.stop(); runner.vp.dispose(); overlay.remove(); bcl.idle({ last: title }) }
+    updWins()
+    liveState()
+    runner.preview(compFor(1), robots)
+  }
+}
+
+fn roundLabel(r, total) {
+  let left = total - r
+  if left == 0 { return t("final") }
+  if left == 1 { return t("semifinal") }
+  if left == 2 { return t("quarterfinal") }
+  return "{t("round")} {r}"
+}
+
+# Moves winners to the next round of a single-elimination bracket.
+pub fn advance(matches) {
+  let out = matches.map(m => ({ ...m }))
+  let find = (r, s) => out.find(m => m.round == r and m.slot == s)
+  var changed = true
+  while changed {
+    changed = false
+    for m in out {
+      if m.round == 1 { continue }
+      let a = find(m.round - 1, m.slot * 2)
+      let b = find(m.round - 1, m.slot * 2 + 1)
+      let wa = a?.status == "done" ? a.winner : nil
+      let wb = b?.status == "done" ? b.winner : nil
+      if m.a != wa or m.b != wb { m.a = wa; m.b = wb; changed = true }
+      if m.status != "done" {
+        let st = a?.status == "done" and b?.status == "done" ? not wa or not wb ? "done" : "ready" : "waiting"
+        if st != m.status { m.status = st; if st == "done" { m.winner = wa or wb }; changed = true }
+      }
+    }
+  }
+  return out
+}
+
+fn rulesBox(comp) {
+  let lim = comp.limits ?? {}
+  let items = []
+  if comp.duration { items.push("{t("duration")}: {fmtTime(comp.duration)}") }
+  if comp.robots > 1 { items.push("{t("rounds")}: {comp.rounds or 1}") }
+  if lim.width { items.push("{t("limit_width")}: {lim.width * 100} cm") }
+  if lim.length { items.push("{t("limit_length")}: {lim.length * 100} cm") }
+  if lim.height { items.push("{t("limit_height")}: {lim.height * 100} cm") }
+  if lim.mass { items.push("{t("limit_mass")}: {Math.round(lim.mass * 1000)} g") }
+  return el("div", { class: "rules" }, el("p", {}, L(comp.info)), el("div", { class: "chips" }, ...items.map(x => el("span", { class: "chip" }, x))))
+}
+
+fn field(label, control) { return el("label", { class: "field" }, el("span", {}, label), control) }
+
+pub fn signInCard(app, why) {
+  return el("div", { class: "center-card" },
+    ic("account_circle", "huge"), el("h2", {}, t("sign_in_title")), el("p", {}, why),
+    el("div", { class: "row-btns center" },
+      el("button", { class: "btn primary big", onclick: () => app.signIn("signin") }, ic("login"), t("sign_in")),
+      el("button", { class: "btn big", onclick: () => app.signIn("create") }, ic("person_add"), t("create_account"))),
+    el("p", { class: "muted" }, t("offline_note")))
+}
+
+pub fn roleCard(app) {
+  let choose = async (role) => { await cloud.setRole(app.user.uid, role); app.profile = { ...app.profile, role }; app.route() }
+  return el("div", { class: "center-card" },
+    el("h2", {}, t("who_are_you")), el("p", {}, t("role_note")),
+    el("div", { class: "role-pick" },
+      el("button", { class: "role", onclick: () => choose("student") }, ic("school", "huge"), el("b", {}, t("role_student")), el("span", {}, t("role_student_desc"))),
+      el("button", { class: "role", onclick: () => choose("teacher") }, ic("co_present", "huge"), el("b", {}, t("role_teacher")), el("span", {}, t("role_teacher_desc")))))
+}
+
+pub fn cloudErrorText(e) {
+  let code = String(e?.code or e?.message or e)
+  if RegExp(r"permission", "i").test(code) { return t("err_permission") }
+  if RegExp(r"relays_unreachable|unavailable|network|offline", "i").test(code) { return t("err_offline") }
+  if RegExp(r"invalid_code").test(code) { return t("err_invalid_code") }
+  if RegExp(r"not-found").test(code) { return t("not_found") }
+  return t("err_generic") + " (" + code.slice(0, 80) + ")"
+}
+fn cloudError(e) { return el("div", { class: "notice bad" }, ic("cloud_off"), cloudErrorText(e)) }

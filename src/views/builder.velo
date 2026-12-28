@@ -1,0 +1,586 @@
+# Robot builder: add parts, move and rotate them in 3D, set ports, wheels, sensors,
+# servos (for home-made grippers) and imported 3D models.
+use js "three" as THREE
+use js "three/examples/jsm/controls/TransformControls.js" { TransformControls }
+use "../render/viewport" { Viewport }
+use "../render/meshes" { buildPartMesh, importModelFile }
+use "../core/robot" { makePart, PRESETS, robotStats, wheelSide, partMass }
+use "../core/competitions" { COMPETITIONS, checkLimits }
+use "../i18n" { t, getLang }
+use "../ui/dom" { ic, el, toast, confirmDialog }
+
+let DEG = Math.PI / 180
+let PALETTE = [["block", "view_in_ar"], ["plate", "crop_landscape"], ["cylinder", "database"], ["sphere", "circle"],
+  ["wheel", "trip_origin"], ["caster", "radio_button_unchecked"],
+  ["distance", "sensors"], ["color", "palette"], ["touch", "touch_app"], ["servo", "settings_input_component"], ["led", "lightbulb"]
+]
+
+pub class BuilderView {
+  fn init(root, app) {
+    self.app = app
+    self.root = root
+    self.selected = nil  # first selected part: stays fixed when aligning
+    self.multi = []  # other selected parts (Shift/Ctrl + click)
+    self.meshes = Map()
+    root.innerHTML = ""
+    root.className = "view builder"
+    self.left = el("aside", { class: "panel left" })
+    self.center = el("section", { class: "stage" })
+    self.right = el("aside", { class: "panel right" })
+    root.append(self.left, self.center, self.right)
+    self._buildLeft()
+    self._buildStage()
+    self.renderAll()
+  }
+
+  get project() = self.app.project
+
+  fn _buildLeft() {
+    let pal = el("div", { class: "palette" })
+    for [type_, icon] in PALETTE {
+      pal.append(el("button", { class: "tile", title: t("part_" + type_), onclick: () => self.addPart(type_) }, ic(icon), el("span", {}, t("part_" + type_))))
+    }
+    pal.append(el("button", { class: "tile accent", title: t("add_claw"), onclick: () => self.addClaw() }, ic("back_hand"), el("span", {}, t("add_claw"))))
+    let file = el("input", { type: "file", accept: ".glb,.gltf,.stl,.obj", hidden: true, onchange: e => self.importModel(e.target.files[0]) })
+    pal.append(el("button", { class: "tile accent", title: t("import_model"), onclick: () => file.click() }, ic("deployed_code_account"), el("span", {}, t("import_model"))), file)
+    self.tree = el("div", { class: "tree" })
+    let presets = el("select", { class: "select", onchange: async (e) => {
+      let k = e.target.value
+      e.target.value = ""
+      if not k { return }
+      if await confirmDialog(t("replace_robot_q")) { self.project.setDesign(PRESETS[k]()); self.select(nil) }
+    } }, el("option", { value: "" }, t("start_from_preset")),
+      ...Object.keys(PRESETS).map(k => el("option", { value: k }, t("preset_" + k))))
+    self.left.append(el("h3", {}, t("parts")), pal, presets, el("h3", {}, t("robot_parts")), self.tree)
+  }
+
+  fn _buildStage() {
+    self.vp = Viewport(self.center, { background: "#121620" })
+    let vp = self.vp
+    vp.camera.position.set(0.32, 0.26, 0.38)
+    vp.controls.target.set(0, 0.04, 0)
+    vp.controls.minDistance = 0.08
+    vp.controls.maxDistance = 3
+    let grid = new THREE.GridHelper(1, 100, "#3a4256", "#262c3a")
+    vp.scene.add(grid)
+    let ground = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: 0.25 }))
+    ground.rotation.x = -Math.PI / 2
+    ground.receiveShadow = true
+    vp.scene.add(ground)
+    # forward arrow (+Z)
+    let arrow = new THREE.ArrowHelper(new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0.001, 0.12), 0.08, "#2bd96b", 0.025, 0.018)
+    vp.scene.add(arrow)
+    self.robot = new THREE.Group()
+    vp.scene.add(self.robot)
+    self.boxHelper = new THREE.BoxHelper(new THREE.Object3D(), "#ffd166")
+    self.boxHelper.visible = false
+    vp.scene.add(self.boxHelper)
+    self.multiBoxes = new THREE.Group()
+    vp.scene.add(self.multiBoxes)
+    self.handles = new THREE.Group()
+    vp.scene.add(self.handles)
+    vp.onFrame.push(() => self._updateHandles())
+    self.tc = new TransformControls(vp.camera, vp.renderer.domElement)
+    let tc = self.tc
+    tc.setSize(0.7)
+    tc.setTranslationSnap(0.005)
+    tc.setRotationSnap(15 * DEG)
+    vp.scene.add(tc.getHelper())
+    tc.addEventListener("dragging-changed", e => { vp.controls.enabled = not e.value; if not e.value { self._commitTransform() } })
+    # click to select
+    let ray = new THREE.Raycaster()
+    let mouse = new THREE.Vector2()
+    var down = nil
+    vp.renderer.domElement.addEventListener("pointerdown", e => { down = [e.clientX, e.clientY] })
+    self.hint = el("div", { class: "align-hint", hidden: true })
+    self.center.append(self.hint)
+    vp.renderer.domElement.addEventListener("pointermove", e => {
+      if not self.handles.visible or not self.handles.children.length { self.hint.hidden = true; return }
+      let r = vp.renderer.domElement.getBoundingClientRect()
+      mouse.set((e.clientX - r.left) / r.width * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1)
+      ray.setFromCamera(mouse, vp.camera)
+      let h = ray.intersectObjects(self.handles.children, false)?.[0]
+      self.handles.children.forEach(o => { o.userData.hover = same(o, h?.object) })
+      if h {
+        self.hint.hidden = false
+        self.hint.textContent = t("align_" + h.object.userData.align)
+        self.hint.style.left = e.clientX - r.left + 14 + "px"
+        self.hint.style.top = e.clientY - r.top + 10 + "px"
+        vp.renderer.domElement.style.cursor = "pointer"
+      } else { self.hint.hidden = true; vp.renderer.domElement.style.cursor = "" }
+    })
+    vp.renderer.domElement.addEventListener("pointerup", e => {
+      if not down or Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4 or tc.dragging { return }
+      let r = vp.renderer.domElement.getBoundingClientRect()
+      mouse.set((e.clientX - r.left) / r.width * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1)
+      ray.setFromCamera(mouse, vp.camera)
+      let hh = self.handles.visible ? ray.intersectObjects(self.handles.children, false) : []
+      if hh.length { self.align(hh[0].object.userData.align); return }
+      let hits = ray.intersectObjects(self.robot.children, true)
+      var id = nil
+      for h in hits { var o = h.object; while o and not o.userData.partId { o = o.parent }; if o { id = o.userData.partId; break } }
+      if (e.shiftKey or e.ctrlKey or e.metaKey) and id { self.toggleMulti(id) } else { self.select(id) }
+    })
+    # toolbar
+    self.spinning = false
+    let bar = el("div", { class: "stage-bar" },
+      self._tool("open_with", t("move"), () => tc.setMode("translate")),
+      self._tool("360", t("rotate"), () => tc.setMode("rotate")),
+      self._tool("grid_on", t("snap"), b => {
+        let on = tc.translationSnap
+        tc.setTranslationSnap(on ? nil : 0.005)
+        tc.setRotationSnap(on ? nil : 15 * DEG)
+        b.classList.toggle("off", bool(on))
+      }),
+      el("span", { class: "sep" }),
+      self._tool("content_copy", t("duplicate"), () => self.duplicate()),
+      self._tool("flip", t("mirror"), () => self.mirror()),
+      self._tool("delete", t("delete"), () => self.removeSelected()),
+      el("span", { class: "sep" }),
+      self._tool("undo", t("undo") + " (Ctrl+Z)", () => self.undoStep()),
+      self._tool("redo", t("redo") + " (Ctrl+Y)", () => self.redoStep()),
+      el("span", { class: "sep" }),
+      self._tool("autorenew", t("test_wheels"), b => { self.spinning = not self.spinning; b.classList.toggle("on", self.spinning) }),
+      self._tool("center_focus_strong", t("reset_view"), () => { vp.camera.position.set(0.32, 0.26, 0.38); vp.controls.target.set(0, 0.04, 0) })
+    )
+    self.stats = el("div", { class: "stage-stats" })
+    self.center.append(bar, self.stats)
+    vp.onFrame.push(dt => {
+      if self.spinning {
+        for [id, m] in self.meshes {
+          let p = self.project.getPart(id)
+          if p?.type != "wheel" { continue }
+          # spin the wheel the way "forward" will turn it
+          let axis = new THREE.Vector3(1, 0, 0).applyEuler(new THREE.Euler(p.rot[0] * DEG, p.rot[1] * DEG, p.rot[2] * DEG))
+          let dir = p.direction == "inverted" ? -1 : p.direction == "normal" ? 1 : axis.x >= 0 ? 1 : -1
+          let fwdSign = Math.sign(axis.x) or 1
+          m.children?.[0]?.rotateX(dir * fwdSign * dt * 4 * (axis.x >= 0 ? 1 : -1))
+        }
+      }
+      if self.selected and self.meshes.get(self.selected) { self.boxHelper.setFromObject(self.meshes.get(self.selected)) }
+    })
+    self._keys = e => {
+      if not self.root.isConnected or self.root.hidden or RegExp(r"INPUT|TEXTAREA|SELECT").test(document.activeElement?.tagName) { return }
+      let k = e.key.toLowerCase()
+      if e.ctrlKey or e.metaKey {
+        if k == "z" and not e.shiftKey { e.preventDefault(); self.undoStep() } else if k == "y" or k == "z" and e.shiftKey { e.preventDefault(); self.redoStep() } else if k == "d" { e.preventDefault(); self.duplicate() }
+        return
+      }
+      if e.key == "Delete" or e.key == "Backspace" { self.removeSelected() } else if k == "g" or k == "w" { tc.setMode("translate") } else if k == "r" or k == "e" { tc.setMode("rotate") }
+    }
+    window.addEventListener("keydown", self._keys)
+  }
+
+  fn _tool(icon, title, fn_) {
+    let b = el("button", { class: "icon-btn", title })
+    b.append(ic(icon))
+    b.onclick = () => fn_(b)
+    return b
+  }
+
+  # ---------- rendering ----------
+  fn renderAll() {
+    let design = self.project.design
+    let seen = Set()
+    for p in design.parts {
+      seen.add(p.id)
+      let key = JSON.stringify(p)
+      var m = self.meshes.get(p.id)
+      if m and m.userData.key == key { continue }
+      if m { self.robot.remove(m) }
+      m = buildPartMesh(p)
+      m.userData.key = key
+      m.position.set(...p.pos)
+      m.rotation.set(p.rot[0] * DEG, p.rot[1] * DEG, p.rot[2] * DEG, "XYZ")
+      self.robot.add(m)
+      self.meshes.set(p.id, m)
+      if self.selected == p.id and not self.tc.dragging { self.tc.attach(m) }
+    }
+    for [id, m] in self.meshes { if not seen.has(id) { self.robot.remove(m); self.meshes.delete(id) } }
+    if self.selected and not seen.has(self.selected) { self.select(nil) }
+    if self.multi.some(id => not seen.has(id)) { self.multi = self.multi.filter(id => seen.has(id)) }
+    if self.multi.length { self._drawMulti() }
+    self._renderTree(design)
+    self._renderStats(design)
+    if not self._editing and not self.right.contains(document.activeElement) { self._renderProps() }
+  }
+
+  fn _renderTree(design) {
+    let kids = Map()
+    for p in design.parts { let k = p.parent or ""; if not kids.has(k) { kids.set(k, []) }; kids.get(k).push(p) }
+    let icon = Object.fromEntries(PALETTE)
+    icon.model = "deployed_code"
+    let rows = []
+    let walk = (parent, depth) => {
+      for p in kids.get(parent) ?? [] {
+        let row = el("div", { class: "tree-row" + (p.id == self.selected ? " sel" : self.multi.includes(p.id) ? " sel2" : ""), style: "padding-left:{8 + depth * 14}px", onclick: e => (e.shiftKey or e.ctrlKey or e.metaKey) and self.selected ? self.toggleMulti(p.id) : self.select(p.id) },
+          ic(icon?.[p.type] or "widgets"), el("span", { class: "name" }, p.name or t("part_" + p.type)),
+          p.port and ["wheel", "distance", "color", "touch", "servo", "led"].includes(p.type) ? el("span", { class: "port" }, p.port) : "")
+        rows.push(row)
+        walk(p.id, depth + 1)
+      }
+    }
+    walk("", 0)
+    self.tree.replaceChildren(...(rows.length ? rows : [el("p", { class: "muted" }, t("empty_robot"))]))
+  }
+
+  fn _renderStats(design) {
+    let s = robotStats(design)
+    let cm = v => (v * 100).toFixed(1)
+    self._compSel ??= el("select", { class: "select small", onchange: () => self._renderStats(self.project.design) },
+      el("option", { value: "" }, t("check_rules")), ...COMPETITIONS.filter(c => c.limits and Object.values(c.limits).some(Boolean)).map(c => el("option", { value: c.id }, c.name?.[getLang()] or c.name.en)))
+    let compSel = self._compSel
+    let comp = COMPETITIONS.find(c => c.id == compSel.value)
+    let issues = comp ? checkLimits(s, comp.limits) : []
+    let res = comp ? issues.length ?
+      el("span", { class: "bad" }, ic("error"), issues.map(i => "{t("limit_" + i.key)} {i.value} > {i.max}").join(" · ")) :
+      el("span", { class: "good" }, ic("check_circle"), t("fits_rules")) : ""
+    let wheels = design.parts.filter(p => p.type == "wheel")
+    let sides = wheels.map(wheelSide)
+    let warn = wheels.length and (not sides.includes("left") or not sides.includes("right")) ? el("span", { class: "bad" }, ic("warning"), t("wheels_one_side")) : ""
+    self.stats.replaceChildren(
+      el("span", {}, ic("straighten"), "{cm(s.width)} × {cm(s.length)} × {cm(s.height)} cm"),
+      el("span", {}, ic("scale"), "{Math.round(s.mass * 1000)} g"),
+      compSel, res, warn
+    )
+  }
+
+  # ---------- selection & properties ----------
+  fn select(id) {
+    self.selected = id
+    self.multi = []
+    self._drawMulti()
+    let m = id and self.meshes.get(id)
+    if m { self.tc.attach(m); self.boxHelper.visible = true } else { self.tc.detach(); self.boxHelper.visible = false }
+    self._renderTree(self.project.design)
+    self._renderProps()
+  }
+
+  # ---------- multi-selection and alignment ----------
+  fn toggleMulti(id) {
+    if not self.selected { return self.select(id) }
+    if id == self.selected { return }
+    self.multi = self.multi.includes(id) ? self.multi.filter(x => x != id) : [...self.multi, id]
+    self._drawMulti()
+    self._renderTree(self.project.design)
+    self._renderProps()
+  }
+
+  fn _drawMulti() {
+    if not self.multiBoxes { return }
+    self.multiBoxes.clear()
+    for id in self.multi {
+      let m = self.meshes.get(id)
+      if m { self.multiBoxes.add(new THREE.BoxHelper(m, "#4dd4ff")) }
+    }
+    self._buildHandles()
+  }
+
+  # Coloured balls on the sides and centre of the first selected part (X red, Y green,
+  # Z blue, centre white). Clicking one aligns the other selected parts to it.
+  fn _buildHandles() {
+    self.handles.clear()
+    let anchor = self.meshes.get(self.selected)
+    self.handles.visible = bool(anchor and self.multi.length)
+    if not self.handles.visible { return }
+    let specs = [["x_min", "#ff5c5c"], ["x_center", "#ff9b9b"], ["x_max", "#ff5c5c"],
+      ["y_min", "#40d67a"], ["y_center", "#9ef0bb"], ["y_max", "#40d67a"],
+      ["z_min", "#4d8dff"], ["z_center", "#9fc1ff"], ["z_max", "#4d8dff"],
+      ["center", "#ffffff"]
+    ]
+    for [key, color] in specs {
+      let ball = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true, opacity: 0.95 }))
+      ball.renderOrder = 999
+      ball.userData.align = key
+      self.handles.add(ball)
+    }
+  }
+
+  fn _updateHandles() {
+    for b in self.multiBoxes?.children ?? [] { b.update() }
+    if not self.handles.visible or not self.handles.children.length { return }
+    let anchor = self.meshes.get(self.selected)
+    if not anchor { return }
+    let box = new THREE.Box3().setFromObject(anchor)
+    let c = box.getCenter(new THREE.Vector3())
+    let size = box.getSize(new THREE.Vector3())
+    let r = Math.max(0.0035, Math.max(size.x, size.y, size.z) * 0.045)
+    let gap = r * 2.2
+    let pos = {
+      x_min: [box.min.x - gap, c.y, c.z], x_max: [box.max.x + gap, c.y, c.z], x_center: [c.x, box.max.y + gap, box.max.z + gap],
+      y_min: [c.x, box.min.y - gap, c.z], y_max: [c.x, box.max.y + gap, c.z], y_center: [box.max.x + gap, c.y, box.max.z + gap],
+      z_min: [c.x, c.y, box.min.z - gap], z_max: [c.x, c.y, box.max.z + gap], z_center: [box.min.x - gap, box.max.y + gap, c.z],
+      center: [c.x, c.y, c.z]
+    }
+    for b in self.handles.children {
+      b.position.set(...pos[b.userData.align])
+      b.scale.setScalar(r * (b.userData.hover ? 1.5 : 1))
+    }
+  }
+
+  # Moves every other selected part so its side/centre matches the first selected part.
+  fn align(kind) {
+    let anchor = self.meshes.get(self.selected)
+    if not anchor or not self.multi.length { return }
+    let ab = new THREE.Box3().setFromObject(anchor)
+    let ac = ab.getCenter(new THREE.Vector3())
+    let axes = kind == "center" ? [["x", "center"], ["y", "center"], ["z", "center"]] : [kind.split("_")]
+    let r = v => Math.round(v * 10000) / 10000
+    let design = self.project.design
+    self.project.doc.transact(() => {
+      for id in self.multi {
+        let m = self.meshes.get(id)
+        let p = self.project.getPart(id)
+        if not m or not p { continue }
+        let b = new THREE.Box3().setFromObject(m)
+        let bc = b.getCenter(new THREE.Vector3())
+        let d = [0, 0, 0]
+        for [axis, side] in axes {
+          let i = "xyz".indexOf(axis)
+          let target = side == "min" ? ab.min[axis] : side == "max" ? ab.max[axis] : ac[axis]
+          let cur = side == "min" ? b.min[axis] : side == "max" ? b.max[axis] : bc[axis]
+          d[i] = target - cur
+        }
+        let move = q => self.project.setPart({ ...q, pos: q.pos.map((v, i) => r(v + d[i])) })
+        move(p)
+        let kids = pid => { for c in design.parts.filter(q => q.parent == pid) { if not self.multi.includes(c.id) { move(c) }; kids(c.id) } }
+        kids(id)
+      }
+    }, "local")
+    self.renderAll()
+    self._drawMulti()
+  }
+
+  fn _commitTransform() {
+    let m = self.meshes.get(self.selected)
+    let p = self.selected and self.project.getPart(self.selected)
+    if not m or not p { return }
+    let r = v => Math.round(v * 10000) / 10000
+    let dp = [r(m.position.x) - p.pos[0], r(m.position.y) - p.pos[1], r(m.position.z) - p.pos[2]]
+    let e = new THREE.Euler().setFromQuaternion(m.quaternion, "XYZ")
+    let newRot = [e.x, e.y, e.z].map(v => Math.round(v / DEG * 10) / 10)
+    # children follow their parent when it moves
+    let design = self.project.design
+    let moveKids = pid => {
+      for c in design.parts.filter(q => q.parent == pid) {
+        self.project.setPart({ ...c, pos: c.pos.map((v, i) => r(v + dp[i])) })
+        moveKids(c.id)
+      }
+    }
+    self.project.doc.transact(() => {
+      self.project.setPart({ ...p, pos: [r(m.position.x), r(m.position.y), r(m.position.z)], rot: newRot })
+      if dp.some(v => Math.abs(v) > 1e-6) { moveKids(p.id) }
+    }, "local")
+  }
+
+  fn _renderProps() {
+    self._renderPropsInner()
+    if self.multi.length and self.selected { self.right.prepend(self._alignBox()) }
+  }
+
+  fn _alignBox() {
+    let b = (k, icon) => el("button", { class: "btn small", title: t("align_" + k), onclick: () => self.align(k) }, ic(icon))
+    return el("div", { class: "align-box" },
+      el("h3", {}, ic("align_horizontal_center"), t("aligning", { n: self.multi.length + 1 })),
+      el("p", { class: "muted small" }, t("align_help")),
+      el("div", { class: "align-grid" },
+        el("span", { class: "ax x" }, "X"), b("x_min", "align_horizontal_left"), b("x_center", "align_horizontal_center"), b("x_max", "align_horizontal_right"),
+        el("span", { class: "ax y" }, "Y"), b("y_min", "vertical_align_bottom"), b("y_center", "vertical_align_center"), b("y_max", "vertical_align_top"),
+        el("span", { class: "ax z" }, "Z"), b("z_min", "align_vertical_bottom"), b("z_center", "align_vertical_center"), b("z_max", "align_vertical_top")),
+      el("button", { class: "btn small", onclick: () => self.align("center") }, ic("filter_center_focus"), t("align_center")),
+      el("button", { class: "btn small ghost", onclick: () => self.select(self.selected) }, ic("deselect"), t("clear_selection")))
+  }
+
+  fn _renderPropsInner() {
+    let p = self.selected and self.project.getPart(self.selected)
+    if not p {
+      let design = self.project.design
+      self.right.replaceChildren(
+        el("h3", {}, t("robot")),
+        field(t("name"), input("text", self.project.name, v => { self.project.name = v })),
+        field(t("color"), input("color", self.project.color, v => { self.project.color = v })),
+        el("p", { class: "muted" }, t("builder_help")),
+        el("div", { class: "kv" }, el("span", {}, t("parts_count")), el("b", {}, String(design.parts.length)))
+      )
+      return
+    }
+    let set = patch => { self._editing = true; self.project.setPart({ ...self.project.getPart(p.id), ...patch }); self._editing = false }
+    let cm = v => Math.round(v * 1000) / 10
+    let vec = (label, arr, scale, fn_) => field(label, el("div", { class: "vec" }, ...arr.map((v, i) => input("number", scale == "cm" ? cm(v) : v, x => {
+      let out = arr.slice()
+      out[i] = scale == "cm" ? Number(x) / 100 : Number(x)
+      fn_(out)
+    }, { step: scale == "cm" ? 0.5 : 5 }))))
+    let design = self.project.design
+    let parents = design.parts.filter(q => q.id != p.id and q.type != "wheel" and not isDescendant(design, q.id, p.id))
+    let rows = [
+      el("h3", {}, ic("tune"), t("part_" + p.type)),
+      field(t("name"), input("text", p.name, v => set({ name: v }))),
+      field(t("attached_to"), select([["", t("main_body")], ...parents.map(q => [q.id, (q.name or t("part_" + q.type)) + (q.type == "servo" ? " ({q.port})" : "")])], p.parent or "", v => set({ parent: v or nil }))),
+      vec(t("position_cm"), p.pos, "cm", v => set({ pos: v })),
+      vec(t("rotation_deg"), p.rot, "deg", v => set({ rot: v }))
+    ]
+    if p.size and p.type != "model" { rows.push(vec(t("size_cm"), p.size, "cm", v => set({ size: v.map(x => Math.max(0.002, x)) }))) }
+    if not ["model"].includes(p.type) { rows.push(field(t("color"), input("color", p.color, v => set({ color: v })))) }
+    rows.push(field(t("mass_g"), input("number", p.mass != nil ? Math.round(p.mass * 1000) : "", v => set({ mass: v == "" ? nil : Number(v) / 1000 }), { placeholder: String(Math.round(partMass(p) * 1000)) + " (auto)" })))
+    if ["wheel", "distance", "color", "touch", "servo", "led"].includes(p.type) { rows.push(field(t("port"), input("text", p.port, v => set({ port: v.trim().slice(0, 16) })))) }
+    if p.type == "wheel" {
+      rows.push(
+        field(t("radius_cm"), input("number", cm(p.radius), v => set({ radius: Math.max(0.005, Number(v) / 100) }), { step: 0.1 })),
+        field(t("width_cm"), input("number", cm(p.width), v => set({ width: Math.max(0.003, Number(v) / 100) }), { step: 0.1 })),
+        field(t("wheel_direction"), select([["auto", t("dir_auto")], ["normal", t("dir_normal")], ["inverted", t("dir_inverted")]], p.direction, v => set({ direction: v }))),
+        field(t("wheel_side"), select([["", t("side_auto") + " ({t("side_" + wheelSide({ ...p, side: nil }))})"], ["left", t("side_left")], ["right", t("side_right")]], p.side or "", v => set({ side: v or nil }))),
+        field(t("max_rpm"), input("number", p.rpm, v => set({ rpm: Math.max(10, Number(v)) }), { step: 10 })),
+        field(t("torque"), input("number", p.torque, v => set({ torque: Math.max(0.1, Number(v)) }), { step: 0.1 })),
+        field(t("grip"), input("number", p.grip, v => set({ grip: Math.max(0, Number(v)) }), { step: 0.1 })),
+        el("p", { class: "muted" }, t("wheel_help"))
+      )
+    }
+    if p.type == "caster" { rows.push(field(t("radius_cm"), input("number", cm(p.radius), v => set({ radius: Math.max(0.003, Number(v) / 100) }), { step: 0.1 }))) }
+    if p.type == "distance" or p.type == "color" {
+      rows.push(field(t("range_cm"), input("number", cm(p.range), v => set({ range: Math.max(0.01, Number(v) / 100) }), { step: 1 })), el("p", { class: "muted" }, t(p.type == "color" ? "color_help" : "distance_help")))
+    }
+    if p.type == "servo" {
+      rows.push(
+        field(t("servo_min"), input("number", p.min, v => set({ min: Number(v) }))),
+        field(t("servo_max"), input("number", p.max, v => set({ max: Number(v) }))),
+        field(t("servo_start"), input("number", p.start, v => set({ start: Number(v) }))),
+        field(t("torque"), input("number", p.torque, v => set({ torque: Math.max(0.1, Number(v)) }), { step: 0.1 })),
+        el("p", { class: "muted" }, t("servo_help"))
+      )
+    }
+    if p.type == "model" {
+      rows.push(
+        field(t("scale"), input("number", p.scale, v => set({ scale: Math.max(1e-5, Number(v)) }), { step: 0.0005 })),
+        field(t("collider"), select([["box", t("collider_box")], ["hull", t("collider_hull")], ["none", t("collider_none")]], p.collider, v => set({ collider: v }))),
+        el("p", { class: "muted" }, "{t("model_size")}: {(p.size or []).map(v => (v * p.scale * 100).toFixed(1)).join(" × ")} cm")
+      )
+    }
+    rows.push(el("div", { class: "row-btns" },
+      el("button", { class: "btn", onclick: () => self.duplicate() }, ic("content_copy"), t("duplicate")),
+      el("button", { class: "btn danger", onclick: () => self.removeSelected() }, ic("delete"), t("delete"))))
+    self.right.replaceChildren(...rows)
+  }
+
+  # ---------- actions ----------
+  fn addPart(type_, extra = {}) {
+    let design = self.project.design
+    let ports = { wheel: "M", distance: "D", color: "C", touch: "T", servo: "S", led: "L" }
+    let base = {}
+    if ports?.[type_] {
+      let used = Set(design.parts.filter(p => p.type == type_).map(p => p.port))
+      var n = 1
+      while used.has(ports[type_] + n) { n += 1 }
+      base.port = ports[type_] + n
+    }
+    let sel = self.selected and self.project.getPart(self.selected)
+    let top = design.parts.reduce((m, p) => Math.max(m, p.pos[1]), 0.03)
+    base.pos = sel ? [sel.pos[0], sel.pos[1] + 0.03, sel.pos[2]] : [0, top + 0.03, 0]
+    if type_ == "wheel" { base.pos = [0.08, 0.035, 0]; base.radius = 0.035 }
+    if type_ == "caster" { base.pos = [0, 0.012, -0.06] }
+    if sel?.type == "servo" { base.parent = sel.id }
+    let part = makePart(type_, { ...base, ...extra })
+    self.project.setPart(part)
+    self.select(part.id)
+    return part
+  }
+
+  fn addClaw() {
+    let design = self.project.design
+    let front = design.parts.reduce((m, p) => Math.max(m, p.pos[2] + (p.size?.[2] or 0) / 2), 0.05)
+    let y = 0.05
+    self.project.doc.transact(() => {
+      let used = Set(design.parts.filter(p => p.type == "servo").map(p => p.port))
+      let next = () => { var n = 1; while used.has("S" + n) { n += 1 }; used.add("S" + n); return "S" + n }
+      let lift = makePart("servo", { name: t("claw_lift"), port: next(), pos: [0, y + 0.02, front + 0.012], rot: [0, 180, 0], min: -10, max: 80 })
+      let l = makePart("servo", { name: t("claw_left"), port: next(), parent: lift.id, pos: [0.03, y, front + 0.04], rot: [0, 0, 90], size: [0.016, 0.016, 0.016], min: -30, max: 60 })
+      let r = makePart("servo", { name: t("claw_right"), port: next(), parent: lift.id, pos: [-0.03, y, front + 0.04], rot: [0, 0, -90], size: [0.016, 0.016, 0.016], min: -30, max: 60 })
+      let arm = makePart("block", { name: t("claw_arm"), parent: lift.id, pos: [0, y + 0.02, front + 0.03], size: [0.07, 0.01, 0.03], color: "#20242c", mass: 0.03 })
+      let fl = makePart("block", { name: t("claw_finger") + " L", parent: l.id, pos: [0.03, y - 0.025, front + 0.075], size: [0.006, 0.05, 0.05], color: "#f0b429", mass: 0.01 })
+      let fr = makePart("block", { name: t("claw_finger") + " R", parent: r.id, pos: [-0.03, y - 0.025, front + 0.075], size: [0.006, 0.05, 0.05], color: "#f0b429", mass: 0.01 })
+      for p in [lift, arm, l, r, fl, fr] { self.project.setPart(p) }
+      toast(t("claw_added", { a: lift.port, b: l.port, c: r.port }))
+    }, "local")
+  }
+
+  async fn importModel(file) {
+    if not file { return }
+    try {
+      let m = await importModelFile(file)
+      let name = file.name.replace(RegExp(r"\.[^.]+$"), "").slice(0, 30)
+      let largest = Math.max(...m.size) * m.scale
+      var scale = m.scale
+      if largest > 0.5 { scale = m.scale * 0.2 / largest }  # keep huge models a sensible size
+      self.addPart("model", { name, data: m.data, format: m.format, size: m.size, hull: m.hull, scale, collider: "box", pos: [0, 0.1, 0] })
+      toast(t("model_imported"))
+    } catch e {
+      toast(e.message == "too_big" ? t("model_too_big") : t("model_failed"), "error")
+    }
+  }
+
+  fn duplicate() {
+    let p = self.selected and self.project.getPart(self.selected)
+    if not p { return }
+    let copy = makePart(p.type, { ...p, id: nil, n: nil, pos: [p.pos[0], p.pos[1], p.pos[2] + 0.02] })
+    if copy.port {
+      let used = Set(self.project.design.parts.filter(q => q.type == p.type).map(q => q.port))
+      let m = RegExp(r"^(.*?)(\d+)$").exec(copy.port)
+      if m != nil { var n = Number(m[2]); while used.has(m[1] + n) { n += 1 }; copy.port = m[1] + n }
+    }
+    self.project.setPart(copy)
+    self.select(copy.id)
+  }
+
+  fn mirror() {
+    let p = self.selected and self.project.getPart(self.selected)
+    if not p { return }
+    let copy = makePart(p.type, { ...p, id: nil, n: nil, pos: [-p.pos[0], p.pos[1], p.pos[2]], rot: [p.rot[0], -p.rot[1], -p.rot[2]] })
+    if p.name { copy.name = p.name.replace(RegExp(r"(left|esquerd[ao]|izquierd[ao])", "i"), "R").replace(RegExp(r"(right|direit[ao]|derech[ao])", "i"), "L") }
+    if copy.port {
+      let used = Set(self.project.design.parts.filter(q => q.type == p.type).map(q => q.port))
+      let m = RegExp(r"^(.*?)(\d+)$").exec(copy.port)
+      if m != nil { var n = Number(m[2]); while used.has(m[1] + n) { n += 1 }; copy.port = m[1] + n }
+    }
+    if copy.side { copy.side = copy.side == "left" ? "right" : "left" }
+    self.project.setPart(copy)
+    self.select(copy.id)
+  }
+
+  fn undoStep() { self.project.undo.undo(); self._afterHistory() }
+  fn redoStep() { self.project.undo.redo(); self._afterHistory() }
+  fn _afterHistory() {
+    # the selected part may be gone after undo/redo
+    if self.selected and not self.project.getPart(self.selected) { self.select(nil) }
+    self.renderAll()
+  }
+
+  fn removeSelected() {
+    if not self.selected { return }
+    self.project.removePart(self.selected)
+    self.select(nil)
+  }
+
+  fn show() { self.vp.active = true; self.vp.resize() }
+  fn hide() { self.vp.active = false }
+}
+
+fn isDescendant(design, id, ancestor) {
+  let byId = Map(design.parts.map(p => [p.id, p]))
+  var cur = byId.get(id)
+  while cur { if cur.parent == ancestor { return true }; cur = byId.get(cur.parent) }
+  return false
+}
+
+pub fn field(label, control) { return el("label", { class: "field" }, el("span", {}, label), control) }
+pub fn input(type_, value, onchange, attrs = {}) {
+  let i = el("input", { type: type_, class: "input", ...attrs })
+  i.value = value ?? ""
+  i.addEventListener("change", () => onchange(type_ == "checkbox" ? i.checked : i.value))
+  return i
+}
+pub fn select(options, value, onchange) {
+  let s = el("select", { class: "select" }, ...options.map(([v, l]) => el("option", { value: v }, l)))
+  s.value = value
+  s.addEventListener("change", () => onchange(s.value))
+  return s
+}

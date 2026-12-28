@@ -36,6 +36,7 @@
     "nostr-tools": "^2.26.1",
     "peerjs": "^1.5.5",
     "three": "^0.188.0",
+    "velo-lang": "github:iagolirapasssos/velo-lang#05ad390cd3ec302b607cf1116bfe1aaf749c0abd",
     "y-codemirror.next": "^0.3.6",
     "y-protocols": "^1.0.7",
     "yjs": "^13.6.33"

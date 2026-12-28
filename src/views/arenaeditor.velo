@@ -1,0 +1,568 @@
+# Arena editor: teachers and students build custom arenas from a library of pieces grouped
+# by competition, then use them in Program & test and in tournaments.
+use js "three" as THREE
+use js "three/examples/jsm/controls/TransformControls.js" { TransformControls }
+use "../render/viewport" { Viewport }
+use "../render/meshes" { buildArena, buildObjectMesh }
+use "../render/simscene" { label }
+use "../core/arena-pieces" {
+  PIECES, PIECE, CATEGORIES, RULE_TYPES, ARENA_TEMPLATES, ARENA_COLORS, HAZARDS, MAX_SIZE, compileArena, placePiece,
+  pieceParams, arenaIssues, newArenaDoc, arenaToDoc,
+}
+use "../core/competitions" { COMPETITIONS, getCompetition }
+use "../core/arenas" { getArena, arenaVariant }
+use "../core/arena-shapes" { borderWalls }
+use "../core/rules" { RESCUE_2026 }
+use "../core/custom-arenas" { listArenas, getArenaDoc, saveArenaDoc, deleteArenaDoc }
+use "../i18n" { t, getLang }
+use "../ui/dom" { el, ic, toast, confirmDialog, modal, pick, downloadJson, readFileText }
+
+let DEG = Math.PI / 180
+let L = o => o?.[getLang()] or o?.en or ""
+let uid = () => Math.random().toString(36).slice(2, 9)
+let r4 = v => Math.round(v * 10000) / 10000
+
+pub class ArenaEditorView {
+  fn init(root, app) {
+    self.app = app
+    self.root = root
+    root.className = "view arena-editor"
+    self.cat = "floor"
+    self.query = ""
+    self.sel = nil
+    self.hist = []
+    self.fut = []
+    self.left = el("aside", { class: "panel left" })
+    self.center = el("section", { class: "stage" })
+    self.right = el("aside", { class: "panel right" })
+    self.top = el("div", { class: "ae-top" })
+    root.append(el("div", { class: "ae-wrap" }, self.top, el("div", { class: "ae-body" }, self.left, self.center, self.right)))
+    self._stage()
+  }
+
+  fn open(arg) {
+    let id = decodeURIComponent(arg or "")
+    let saved = id and id != "new" ? getArenaDoc(id) : nil
+    let last = not id ? getArenaDoc(localStorage.getItem("rf:arena-last") or "") : nil
+    self.doc = structuredClone(saved or last or ARENA_TEMPLATES[0].doc())
+    self.dirty = false
+    self.hist = []
+    self.fut = []
+    self.sel = nil
+    self.renderAll()
+    self._fit()
+  }
+
+  fn show() { self.vp?.resize() }
+
+  # ---------- history ----------
+  fn change(fn_, { rebuild = true } = {}) {
+    self.hist.push(JSON.stringify(self.doc))
+    if self.hist.length > 120 { self.hist.shift() }
+    self.fut = []
+    fn_(self.doc)
+    self.dirty = true
+    if rebuild { self.rebuild() } else { self._side() }
+  }
+  fn undo() { if not self.hist.length { return }; self.fut.push(JSON.stringify(self.doc)); self.doc = JSON.parse(self.hist.pop()); self._afterHistory() }
+  fn redo() { if not self.fut.length { return }; self.hist.push(JSON.stringify(self.doc)); self.doc = JSON.parse(self.fut.pop()); self._afterHistory() }
+  fn _afterHistory() { if self.sel and not self.piece(self.sel) { self.sel = nil }; self.dirty = true; self.renderAll() }
+  fn piece(id) { return self.doc.pieces.find(p => p.id == id) }
+
+  # ---------- 3D stage ----------
+  fn _stage() {
+    self.vp = Viewport(self.center, { background: "#121620" })
+    let vp = self.vp
+    vp.controls.maxDistance = 14
+    self.arenaGroup = new THREE.Group()
+    self.hits = new THREE.Group()
+    self.marks = new THREE.Group()
+    vp.scene.add(self.arenaGroup, self.hits, self.marks)
+    self.selBox = new THREE.Box3Helper(new THREE.Box3(), "#ffd166")
+    self.selBox.visible = false
+    vp.scene.add(self.selBox)
+    self.proxy = new THREE.Object3D()
+    vp.scene.add(self.proxy)
+    self.tc = new TransformControls(vp.camera, vp.renderer.domElement)
+    let tc = self.tc
+    tc.setSize(0.8)
+    tc.showY = false
+    tc.setTranslationSnap(0.01)
+    tc.setRotationSnap(15 * DEG)
+    vp.scene.add(tc.getHelper())
+    tc.addEventListener("dragging-changed", e => {
+      vp.controls.enabled = not e.value
+      if not e.value { self._commitDrag() }
+    })
+    tc.addEventListener("objectChange", () => {
+      if self._dragHit { self._dragHit.position.set(self.proxy.position.x, self._dragHit.position.y, self.proxy.position.z) }
+    })
+    let ray = new THREE.Raycaster()
+    let mouse = new THREE.Vector2()
+    var down = nil
+    let cv = vp.renderer.domElement
+    cv.addEventListener("pointerdown", e => { down = [e.clientX, e.clientY] })
+    cv.addEventListener("pointerup", e => {
+      if not down or Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4 or tc.dragging { return }
+      let r = cv.getBoundingClientRect()
+      mouse.set((e.clientX - r.left) / r.width * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1)
+      ray.setFromCamera(mouse, vp.camera)
+      let hits = ray.intersectObjects(self.hits.children, false)
+      # the smallest piece under the pointer wins, so small pieces on big ones stay easy to pick
+      hits.sort((a, b) => a.object.userData.size - b.object.userData.size)
+      if self.placing {
+        let pt = ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3())
+        if pt { self._placeAt(self.placing, pt.x, pt.z) }
+        return
+      }
+      self.select(hits?.[0]?.object.userData.id or nil)
+    })
+    self._keys = e => {
+      if not self.root.isConnected or self.root.closest("[hidden]") != nil or RegExp(r"INPUT|TEXTAREA|SELECT").test(document.activeElement?.tagName) { return }
+      let k = e.key.toLowerCase()
+      if e.ctrlKey or e.metaKey {
+        if k == "z" and not e.shiftKey { e.preventDefault(); self.undo() } else if k == "y" or k == "z" and e.shiftKey { e.preventDefault(); self.redo() } else if k == "d" { e.preventDefault(); self.duplicate() } else if k == "s" { e.preventDefault(); self.save() }
+        return
+      }
+      if e.key == "Delete" or e.key == "Backspace" { self.remove() } else if k == "escape" { self.placing = nil; self._palette(); self.select(nil) } else if k == "r" { self.turn(90) } else if k == "w" or k == "g" { tc.setMode("translate") } else if k == "e" { tc.setMode("rotate") }
+    }
+    window.addEventListener("keydown", self._keys)
+    let bar = el("div", { class: "stage-bar" },
+      tool("open_with", t("move") + " (W)", () => tc.setMode("translate")),
+      tool("360", t("rotate") + " (E)", () => tc.setMode("rotate")),
+      tool("rotate_90_degrees_cw", t("ae_turn90") + " (R)", () => self.turn(90)),
+      el("span", { class: "sep" }),
+      tool("content_copy", t("duplicate") + " (Ctrl+D)", () => self.duplicate()),
+      tool("delete", t("delete"), () => self.remove()),
+      el("span", { class: "sep" }),
+      tool("undo", t("undo") + " (Ctrl+Z)", () => self.undo()),
+      tool("redo", t("redo") + " (Ctrl+Y)", () => self.redo()),
+      el("span", { class: "sep" }),
+      tool("grid_on", t("snap"), b => { let on = tc.translationSnap; tc.setTranslationSnap(on ? nil : 0.01); tc.setRotationSnap(on ? nil : 15 * DEG); b.classList.toggle("off", bool(on)) }),
+      tool("crop_free", t("ae_top_view"), () => self._fit(true)),
+      tool("center_focus_strong", t("reset_view"), () => self._fit()))
+    self.hint = el("div", { class: "ae-hint", hidden: true })
+    self.center.append(bar, self.hint)
+  }
+
+  fn _fit(top = false) {
+    let [W, D] = self.doc.size
+    let R = Math.max(W, D)
+    self.vp.controls.maxDistance = Math.max(14, R * 3)
+    self.vp.camera.far = Math.max(60, R * 8)
+    self.vp.camera.updateProjectionMatrix()
+    if self.vp.scene.fog { self.vp.scene.fog.near = Math.max(6, R * 2); self.vp.scene.fog.far = Math.max(18, R * 5) }
+    if top { self.vp.camera.position.set(0, R * 1.3, 0.001) } else { self.vp.camera.position.set(W * 0.45, R * 0.75, D * 0.9) }
+    self.vp.controls.target.set(0, 0, 0)
+  }
+
+  fn rebuild() {
+    clearTimeout(self._rb)
+    self._rb = setTimeout(() => self._rebuildNow(), 30)
+    self._side()
+  }
+
+  fn _rebuildNow() {
+    let doc = self.doc
+    self.arena = compileArena(doc)
+    let disposeTree = g => g.traverse(o => { o.geometry?.dispose?.(); if o.material { o.material.map?.dispose?.(); o.material.dispose?.() } })
+    disposeTree(self.arenaGroup)
+    self.arenaGroup.clear()
+    self.arenaGroup.add(buildArena(self.arena))
+    for o in self.arena.objects { let m = buildObjectMesh(o); m.position.set(...o.pos); self.arenaGroup.add(m) }
+    self.vp.setShadowArea(Math.max(...self.arena.size))
+    # invisible boxes used to pick pieces, plus markers for start positions and checkpoints
+    disposeTree(self.hits)
+    self.hits.clear()
+    disposeTree(self.marks)
+    self.marks.clear()
+    let box = new THREE.Box3()
+    for p in doc.pieces {
+      let o = placePiece(p)
+      box.makeEmpty()
+      let add = (x, y, z) => box.expandByPoint(new THREE.Vector3(x, y, z))
+      for s in o.floor ?? [] {
+        if s.type == "rect" { add(s.x - s.w / 2, 0, s.z - s.d / 2); add(s.x + s.w / 2, 0.01, s.z + s.d / 2) } else if s.type == "circle" { add(s.x - s.r, 0, s.z - s.r); add(s.x + s.r, 0.01, s.z + s.r) } else if s.type == "ring" { add(s.x - s.r2, 0, s.z - s.r2); add(s.x + s.r2, 0.01, s.z + s.r2) } else { for [x, z] in s.points { let pad = (s.width or 0) / 2; add(x - pad, 0, z - pad); add(x + pad, 0.01, z + pad) } }
+      }
+      for w in o.walls ?? [] { let r = Math.max(...w.size) / 2; add(w.pos[0] - r, 0, w.pos[2] - r); add(w.pos[0] + r, w.pos[1] + w.size[1] / 2, w.pos[2] + r) }
+      for ob in o.objects ?? [] {
+        let r = ob.r or Math.max(...(ob.size or [0.05])) / 2
+        add(ob.pos[0] - r, 0, ob.pos[2] - r)
+        add(ob.pos[0] + r, ob.pos[1] + (ob.h or r * 2) / 2, ob.pos[2] + r)
+      }
+      for pl in o.platforms ?? [] { add(pl.x - pl.r, -pl.height, pl.z - pl.r); add(pl.x + pl.r, 0.01, pl.z + pl.r) }
+      if box.isEmpty() { add(p.x - 0.04, 0, p.z - 0.04); add(p.x + 0.04, 0.06, p.z + 0.04) }
+      let size = box.getSize(new THREE.Vector3()).max(new THREE.Vector3(0.03, 0.02, 0.03))
+      let c = box.getCenter(new THREE.Vector3())
+      let hit = new THREE.Mesh(new THREE.BoxGeometry(size.x, size.y, size.z), new THREE.MeshBasicMaterial({ visible: false }))
+      hit.position.copy(c)
+      hit.userData = { id: p.id, size: size.x * size.z }
+      self.hits.add(hit)
+      if p.kind == "spawn" {
+        let n = Number(pieceParams(p).robot) or 1
+        let color = n == 2 ? "#e04f5f" : "#2f6fed"
+        let arrow = new THREE.ArrowHelper(new THREE.Vector3(Math.sin(p.rot * DEG), 0, Math.cos(p.rot * DEG)), new THREE.Vector3(p.x, 0.02, p.z), 0.14, color, 0.05, 0.04)
+        let s = label(t("robot") + " " + n, color)
+        s.position.set(p.x, 0.12, p.z)
+        self.marks.add(arrow, s)
+      } else if ["course_tile", "course_goal", "course_room"].includes(p.kind) or o.courseTile and doc.rules == "rescue_line" and o.courseTile.hazards.length {
+        let pr = pieceParams(p)
+        let w = p.kind == "course_tile" or o.courseTile ? 0.3 : pr.w
+        let dd = p.kind == "course_tile" or o.courseTile ? 0.3 : pr.d
+        let q = Math.round((p.rot or 0) / 90) % 2 != 0
+        let col = p.kind == "course_goal" ? "#ff6b6b" : p.kind == "course_room" ? "#4dabf7" : "#ffd166"
+        let box = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(q ? dd : w, 0.002, q ? w : dd)), new THREE.LineBasicMaterial({ color: col }))
+        box.position.set(p.x, 0.004, p.z)
+        self.marks.add(box)
+        let hz = o.courseTile?.hazards ?? []
+        let txt = p.kind == "course_goal" ? t("ae_mark_goal") : p.kind == "course_room" ? t("ae_mark_room") : hz.map(h => t("ch_" + h)).join(" + ")
+        let lb = label(txt or t("ae_mark_tile"), col)
+        lb.position.set(p.x, 0.07, p.z)
+        self.marks.add(lb)
+      } else if p.kind == "course_checkpoint" {
+        let s2 = label("CP " + (pieceParams(p).order | 0), "#f08c00")
+        s2.position.set(p.x, 0.1, p.z)
+        self.marks.add(s2)
+      } else if p.kind == "checkpoint" {
+        let pole = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.004, 0.12, 8), new THREE.MeshBasicMaterial({ color: "#ffd166" }))
+        pole.position.set(p.x, 0.06, p.z)
+        let s = label("#" + (pieceParams(p).order | 0), "#ffd166")
+        s.position.set(p.x, 0.15, p.z)
+        self.marks.add(pole, s)
+      }
+    }
+    if doc.rules == "line" and self.arena.track?.checkpoints?.length {
+      let pts = self.arena.track.checkpoints.map(([x, z]) => new THREE.Vector3(x, 0.006, z))
+      pts.push(pts[0].clone())
+      self.marks.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineDashedMaterial({ color: "#ffd166", dashSize: 0.03, gapSize: 0.02 })).computeLineDistances())
+    }
+    self._syncSelection()
+  }
+
+  fn _syncSelection() {
+    let p = self.sel and self.piece(self.sel)
+    let hit = p and self.hits.children.find(h => h.userData.id == p.id)
+    if not p or not hit { self.tc.detach(); self.selBox.visible = false; self._dragHit = nil; return }
+    self.selBox.box.setFromObject(hit)
+    self.selBox.visible = true
+    if not self.tc.dragging {
+      self.proxy.position.set(p.x, 0, p.z)
+      self.proxy.rotation.set(0, (p.rot or 0) * DEG, 0)
+      self.tc.attach(self.proxy)
+    }
+    self._dragHit = hit
+  }
+
+  fn _commitDrag() {
+    let p = self.sel and self.piece(self.sel)
+    if not p { return }
+    let x = r4(self.proxy.position.x)
+    let z = r4(self.proxy.position.z)
+    var rot = Math.round(self.proxy.rotation.y / DEG * 10) / 10
+    # holes and zones only turn in steps of 90 degrees
+    if ["pit", "rescue_zone", "goal"].includes(p.kind) { rot = Math.round(rot / 90) * 90 }
+    rot = (rot % 360 + 360) % 360
+    if x == p.x and z == p.z and rot == p.rot { return }
+    self.change(() => { p.x = x; p.z = z; p.rot = rot })
+  }
+
+  # ---------- actions ----------
+  fn select(id) { self.sel = id; self._syncSelection(); self._side() }
+
+  fn startPlacing(kind) {
+    self.placing = kind
+    self.hint.hidden = false
+    self.hint.replaceChildren(ic("touch_app"), t("ae_click_to_place", { name: L(PIECE[kind].name) }))
+    self._palette()
+  }
+
+  fn _placeAt(kind, x, z) {
+    let [W, D] = self.doc.size
+    let snap = v => Math.round(v * 100) / 100
+    let p = { id: uid(), kind, x: snap(Math.max(-W / 2, Math.min(W / 2, x))), z: snap(Math.max(-D / 2, Math.min(D / 2, z))), rot: 0, p: {} }
+    self.change(d => d.pieces.push(p))
+    self.sel = p.id
+    if not self._multi { self.placing = nil; self.hint.hidden = true; self._palette() }
+  }
+
+  fn duplicate() {
+    let p = self.sel and self.piece(self.sel)
+    if not p { return }
+    let q = { ...structuredClone(p), id: uid(), x: r4(p.x + 0.1), z: r4(p.z + 0.1) }
+    self.change(d => d.pieces.push(q))
+    self.sel = q.id
+  }
+  fn remove() {
+    if not self.sel { return }
+    let id = self.sel
+    self.sel = nil
+    self.change(d => { d.pieces = d.pieces.filter(p => p.id != id) })
+  }
+  fn turn(deg) {
+    let p = self.sel and self.piece(self.sel)
+    if not p { return }
+    self.change(() => { p.rot = (((p.rot or 0) + deg) % 360 + 360) % 360 })
+  }
+
+  fn save(silent = false) {
+    if not self.doc.name?.trim() { self.doc.name = t("ae_untitled") }
+    saveArenaDoc(self.doc)
+    localStorage.setItem("rf:arena-last", self.doc.id)
+    self.dirty = false
+    if not silent { toast(t("saved"), "ok") }
+    self._topbar()
+  }
+
+  async fn test() {
+    self.save(true)
+    localStorage.setItem("rf:comp", "custom:" + self.doc.id)
+    location.hash = "#/program"
+  }
+
+  async fn publish() {
+    if not self.app.user { toast(t("ae_need_account"), "error"); self.app.signIn?.("signin"); return }
+    self.save(true)
+    try {
+      let store = await use "../cloud/store"
+      await store.publishArena(self.doc)
+      toast(t("ae_published"), "ok")
+    } catch e { toast(String(e?.message or e).includes("too_big") ? t("ae_too_big") : t("err_offline"), "error") }
+  }
+
+  async fn openMenu() {
+    let mine = listArenas()
+    var close = nil
+    let shared = el("div", { class: "ae-list" }, el("p", { class: "muted" }, t("loading")))
+    var unsub = () => {}
+    (use "../cloud/store").then(store => {
+      unsub = store.watchArenas(items => {
+        shared.replaceChildren(...(items.length ? items.map(x => el("div", { class: "ae-row" },
+          ic("stadium"), el("div", {}, el("b", {}, x.doc.name), el("p", { class: "muted small" }, "{t("rules_" + x.doc.rules)} · {t("by")} {x.author or "?"}")),
+          el("button", { class: "btn small", onclick: () => {
+            let copy = structuredClone(x.doc)
+            if not x.mine { copy.id = uid() + uid() }
+            saveArenaDoc(copy)
+            close()
+            location.hash = "#/arenas/" + copy.id
+          } }, ic("download"), x.mine ? t("open") : t("ae_copy")),
+          x.mine ? el("button", { class: "icon-btn small", title: t("ae_unpublish"), onclick: async () => { await store.unpublishArena(x.doc.id); toast(t("ae_unpublished")) } }, ic("cloud_off")) : "")) : [el("p", { class: "muted" }, t("ae_no_shared"))]))
+      })
+    }).catch(() => shared.replaceChildren(el("p", { class: "muted" }, t("err_offline"))))
+    let body = el("div", { class: "ae-menu" },
+      el("h4", {}, ic("add"), t("ae_new_from")),
+      el("div", { class: "ae-templates" }, ...ARENA_TEMPLATES.map(tp => el("button", { class: "btn", onclick: () => {
+        close()
+        self.doc = tp.doc()
+        self.doc.name = L(tp.name)
+        self.hist = []
+        self.fut = []
+        self.sel = nil
+        self.dirty = true
+        self.renderAll()
+        self._fit()
+        history.replaceState(nil, "", "#/arenas/new")
+      } }, ic("stadium"), L(tp.name)))),
+      el("h4", {}, ic("content_copy"), t("ae_copy_comp")),
+      el("p", { class: "muted small" }, t("ae_copy_comp_help")),
+      el("div", { class: "ae-templates" }, ...COMPETITIONS.filter(c => c.id != "free").flatMap(c => {
+        let comp = getCompetition(c.id)
+        return Array.from({ length: comp.arenaCount }, (_, i) => el("button", { class: "btn small", onclick: () => {
+          close()
+          let a = getArena(arenaVariant(comp.arena, i + 1))
+          self.doc = arenaToDoc(a, "{L(c.name)} {i + 1}")
+          self.hist = []
+          self.fut = []
+          self.sel = nil
+          self.dirty = true
+          self.renderAll()
+          self._fit()
+          history.replaceState(nil, "", "#/arenas/new")
+          toast(t("ae_copied"), "ok")
+        } }, ic("stadium"), "{L(c.name)} {comp.arenaCount > 1 ? i + 1 : ""}".trim()))
+      })),
+      el("h4", {}, ic("folder"), t("ae_my_arenas")),
+      el("div", { class: "ae-list" }, ...(mine.length ? mine.map(a => el("div", { class: "ae-row" + (a.id == self.doc.id ? " sel" : "") },
+        ic("stadium"), el("div", {}, el("b", {}, a.name), el("p", { class: "muted small" }, "{t("rules_" + a.rules)} · {a.pieces.length} {t("ae_pieces")}")),
+        el("a", { class: "btn small", href: "#/arenas/" + a.id, onclick: () => close() }, ic("edit"), t("open")),
+        el("button", { class: "icon-btn small", title: t("delete"), onclick: async () => { if await confirmDialog(t("ae_delete_q", { name: a.name })) { deleteArenaDoc(a.id); close(); self.openMenu() } } }, ic("delete")))) : [el("p", { class: "muted" }, t("ae_none"))])),
+      el("h4", {}, ic("public"), t("ae_shared")), shared,
+      el("div", { class: "row-btns" },
+        el("button", { class: "btn", onclick: async () => {
+          let txt = await readFileText(".json")
+          if not txt { return }
+          try { let d = JSON.parse(txt); if not is_list(d.pieces) { throw 0 }; d.id = uid() + uid(); saveArenaDoc(d); close(); location.hash = "#/arenas/" + d.id } catch { toast(t("bad_file"), "error") }
+        } }, ic("upload_file"), t("import_file"))))
+    let p = modal(t("ae_arenas"), body, [{ label: t("close"), value: nil, cls: "primary" }])
+    # closing through the dialog's own button also ends the dialog's promise
+    close = () => { unsub(); let b = [...document.querySelectorAll(".modal-back")].pop(); b?.querySelector("header .icon-btn")?.click() }
+    await p
+    unsub()
+  }
+
+  # The border becomes four wall pieces that can be moved, resized or deleted one by one.
+  fn splitBorder() {
+    self.change(d => {
+      let [W, D] = d.size
+      let h = Number(d.border?.h) or 0.1
+      let color = d.border?.color or "#9aa4b2"
+      for w in borderWalls(W, D, h, color) {
+        d.pieces.push({ id: uid(), kind: "raw_wall", x: w.pos[0], z: w.pos[2], rot: 0, p: { w: w.size[0], h: w.size[1], d: w.size[2], y: w.pos[1], color } })
+      }
+      d.border = { ...(d.border ?? {}), on: false }
+    })
+    toast(t("ae_border_split"), "ok")
+  }
+
+  # Rescue Line / OBR: which 2026 rules, and the points the teacher can change.
+  fn _scoringUi() {
+    let doc = self.doc
+    let prof = el("select", { class: "select", onchange: e => self.change(d => { d.profile = e.target.value; d.scoring = nil }, { rebuild: false }) },
+      el("option", { value: "obr" }, "OBR 2026"), el("option", { value: "rcj" }, "RoboCup Junior 2026"))
+    prof.value = doc.profile == "rcj" ? "rcj" : "obr"
+    let base = RESCUE_2026[prof.value]
+    let cur = { ...base, ...(doc.scoring ?? {}), hazards: { ...base.hazards, ...(doc.scoring?.hazards ?? {}) } }
+    let save = fn_ => self.change(d => { let sc = structuredClone(d.scoring ?? { hazards: {} }); sc.hazards = sc.hazards ?? {}; fn_(sc); d.scoring = sc }, { rebuild: false })
+    let num = (v, fn_, step = 1) => {
+      let i = el("input", { class: "input", type: "number", step, value: v })
+      i.onchange = () => { let n = Number(i.value); if Number.isFinite(n) { save(sc => fn_(sc, n)) } }
+      return i
+    }
+    let rows = HAZARDS.map(h => el("label", { class: "field compact" }, el("span", {}, t("ch_" + h)), num(cur.hazards[h], (sc, n) => { sc.hazards[h] = n })))
+    return el("div", { class: "ae-scoring" },
+      el("h4", {}, ic("scoreboard"), t("ae_scoring")),
+      el("label", { class: "field" }, el("span", {}, t("ae_profile")), prof),
+      el("div", { class: "grid2" },
+        el("label", { class: "field compact" }, el("span", {}, t("ae_tile_points")), (() => {
+          let i = el("input", { class: "input", value: cur.tile.join(" / ") })
+          i.onchange = () => { let v = i.value.split(RegExp(r"[^0-9.]+")).filter(Boolean).map(Number).slice(0, 6); if v.length { save(sc => { sc.tile = v }) } }
+          return i
+        })()),
+        el("label", { class: "field compact" }, el("span", {}, t("ae_exit_bonus")), num(cur.exit, (sc, n) => { sc.exit = n })),
+        ...rows,
+        el("label", { class: "field compact" }, el("span", {}, t("ae_mult_alive")), num(cur.alive, (sc, n) => { sc.alive = n }, 0.05)),
+        el("label", { class: "field compact" }, el("span", {}, t("ae_mult_dead")), num(cur.dead, (sc, n) => { sc.dead = n }, 0.05))),
+      el("button", { class: "btn small", onclick: () => self.change(d => { d.scoring = nil }) }, ic("restart_alt"), t("ae_points_reset")),
+      el("p", { class: "muted small" }, t("ae_scoring_help")))
+  }
+
+  # ---------- panels ----------
+  fn renderAll() { self._topbar(); self._palette(); self.rebuild() }
+
+  fn _topbar() {
+    let name = el("input", { class: "input ae-name", value: self.doc.name or "", placeholder: t("ae_untitled"), onchange: e => self.change(d => { d.name = e.target.value.slice(0, 60) }, { rebuild: false }) })
+    self.top.replaceChildren(
+      el("h2", {}, ic("stadium"), t("ae_title")), name,
+      el("span", { class: "grow" }),
+      el("button", { class: "btn", onclick: () => self.openMenu() }, ic("folder_open"), t("ae_arenas")),
+      el("button", { class: "btn", onclick: () => self.save() }, ic("save"), t("save")),
+      el("button", { class: "btn", onclick: () => downloadJson("{(self.doc.name or "arena").replace(RegExp(r"[^\w-]+", "g"), "_")}.arena.json", self.doc) }, ic("download"), t("export_file")),
+      el("button", { class: "btn", onclick: () => self.publish(), title: t("ae_publish_tip") }, ic("public"), t("ae_publish")),
+      el("button", { class: "btn primary", onclick: () => self.test() }, ic("play_arrow"), t("ae_test")))
+  }
+
+  fn _palette() {
+    let q = self.query.trim().toLowerCase()
+    let list = PIECES.filter(d => q ? (L(d.name) + " " + d.kind + " " + L(CATEGORIES.find(c => c.id == d.cat).name)).toLowerCase().includes(q) : d.cat == self.cat)
+    let search = el("input", { class: "input", type: "search", placeholder: t("ae_search"), value: self.query, oninput: e => {
+      self.query = e.target.value
+      self._palette()
+      let s = self.left.querySelector("input[type=search]")
+      s.focus()
+      s.setSelectionRange(s.value.length, s.value.length)
+    } })
+    self.left.replaceChildren(
+      el("h3", {}, ic("category"), t("ae_library"), el("span", { class: "muted small" }, " ({PIECES.length})")),
+      search,
+      el("div", { class: "ae-cats" }, ...CATEGORIES.map(c => el("button", { class: "chip-btn" + (c.id == self.cat and not q ? " on" : ""), onclick: () => { self.cat = c.id; self.query = ""; self._palette() } }, ic(c.icon), L(c.name)))),
+      el("div", { class: "palette ae-palette" }, ...list.map(d => el("button", { class: "tile" + (self.placing == d.kind ? " on" : ""), title: L(d.name), onclick: () => self.startPlacing(d.kind) }, ic(d.icon), el("span", {}, L(d.name))))),
+      el("p", { class: "muted small" }, t("ae_palette_help")))
+  }
+
+  fn _side() {
+    let issues = arenaIssues(self.doc, self.arena or compileArena(self.doc))
+    let issueBox = issues.length ? el("div", { class: "notice warn small" }, ic("warning"), issues.map(k => t("ae_issue_" + k)).join(" ")) : ""
+    let p = self.sel and self.piece(self.sel)
+    if not p { return self.right.replaceChildren(self._settings(), issueBox) }
+    let d = PIECE[p.kind]
+    let vals = pieceParams(p)
+    let setP = (k, v) => self.change(() => { p.p = { ...(p.p ?? {}), [k]: v } })
+    let fields = d.edit.map(([k, kind]) => {
+      let label = t("ae_p_" + k)
+      if kind == "color" { return field(label, colorPick(vals[k], v => setP(k, v))) }
+      if kind == "bool" {
+        let c = el("input", { type: "checkbox" })
+        c.checked = bool(vals?.[k])
+        c.onchange = () => setP(k, c.checked)
+        return el("label", { class: "check" }, c, label)
+      }
+      if kind.startsWith("select:") {
+        let s = el("select", { class: "select" }, ...kind.slice(7).split(",").map(o => el("option", { value: o }, t("ae_o_" + o))))
+        s.value = String(vals[k])
+        s.onchange = () => setP(k, s.value)
+        return field(label, s)
+      }
+      let cm = kind == "cm"
+      let i = el("input", { class: "input", type: "number", step: cm ? 0.5 : kind == "num" ? 0.01 : 1, value: cm ? Math.round(vals[k] * 1000) / 10 : vals[k] })
+      i.onchange = () => { let n = Number(i.value); if not Number.isFinite(n) { return }; setP(k, cm ? Math.max(0.002, n / 100) : kind == "int" ? Math.round(n) : n) }
+      return field(label + (cm ? " (cm)" : kind == "deg" ? " (°)" : ""), i)
+    })
+    let num = (v, fn_) => {
+      let i = el("input", { class: "input", type: "number", step: 0.5, value: Math.round(v * 1000) / 10 })
+      i.onchange = () => fn_(Number(i.value) / 100)
+      return i
+    }
+    let rot = el("input", { class: "input", type: "number", step: 15, value: p.rot or 0, onchange: e => self.change(() => { p.rot = (Number(e.target.value) % 360 + 360) % 360 }) })
+    self.right.replaceChildren(
+      el("h3", {}, ic(d.icon), L(d.name)),
+      el("p", { class: "muted small" }, L(CATEGORIES.find(c => c.id == d.cat).name)),
+      field(t("ae_position"), el("div", { class: "vec two" }, num(p.x, v => self.change(() => { p.x = r4(v) })), num(p.z, v => self.change(() => { p.z = r4(v) })))),
+      field(t("ae_rot"), rot),
+      ...fields,
+      el("div", { class: "row-btns" },
+        el("button", { class: "btn small", onclick: () => self.duplicate() }, ic("content_copy"), t("duplicate")),
+        el("button", { class: "btn small danger", onclick: () => self.remove() }, ic("delete"), t("delete"))),
+      issueBox)
+  }
+
+  fn _settings() {
+    let doc = self.doc
+    let rules = el("select", { class: "select", onchange: e => self.change(d => { d.rules = e.target.value; if ["sumo", "combat"].includes(d.rules) { d.robots = 2 } }) },
+      ...RULE_TYPES.map(r => el("option", { value: r }, t("rules_" + r))))
+    rules.value = doc.rules
+    let size = i => {
+      let n = el("input", { class: "input", type: "number", step: 10, min: 30, max: MAX_SIZE * 100, value: Math.round(doc.size[i] * 100) })
+      n.onchange = () => { self.change(d => { d.size[i] = Math.max(0.3, Math.min(MAX_SIZE, Number(n.value) / 100)) }); self._fit() }
+      return n
+    }
+    let border = el("input", { type: "checkbox" })
+    border.checked = bool(doc.border?.on)
+    border.onchange = () => self.change(d => { d.border = { h: 0.1, color: "#9aa4b2", ...(d.border ?? {}), on: border.checked } })
+    let dur = el("input", { class: "input", type: "number", step: 10, min: 0, value: doc.duration or 0, onchange: e => self.change(d => { d.duration = Math.max(0, Number(e.target.value) or 0) }, { rebuild: false }) })
+    let robots = el("select", { class: "select", disabled: ["sumo", "combat"].includes(doc.rules), onchange: e => self.change(d => { d.robots = Number(e.target.value) }) }, el("option", { value: 1 }, "1"), el("option", { value: 2 }, "2"))
+    robots.value = String(["sumo", "combat"].includes(doc.rules) ? 2 : doc.robots or 1)
+    let desc = el("textarea", { class: "input", rows: 3, placeholder: t("ae_desc_ph"), onchange: e => self.change(d => { d.description = e.target.value.slice(0, 400) }, { rebuild: false }) })
+    desc.value = doc.description or ""
+    return el("div", {},
+      el("h3", {}, ic("tune"), t("ae_settings")),
+      field(t("ae_rules"), rules),
+      el("p", { class: "muted small" }, t("ae_rules_" + doc.rules)),
+      field(t("ae_size"), el("div", { class: "vec two" }, size(0), size(1))),
+      field(t("ae_floor_color"), colorPick(doc.base or "#e6e9ee", v => self.change(d => { d.base = v }))),
+      el("div", { class: "row-btns" }, el("label", { class: "check" }, border, t("ae_border")),
+        doc.border?.on ? el("button", { class: "btn small", title: t("ae_split_border_tip"), onclick: () => self.splitBorder() }, ic("call_split"), t("ae_split_border")) : ""),
+      doc.rules == "rescue_line" ? self._scoringUi() : "",
+      field(t("ae_duration"), dur),
+      field(t("ae_robots"), robots),
+      field(t("ae_description"), desc),
+      el("p", { class: "muted small" }, t("ae_help")),
+      el("div", { class: "kv" }, el("span", {}, t("ae_pieces_count")), el("b", {}, String(doc.pieces.length))))
+  }
+}
+
+fn tool(icon, title, fn_) { let b = el("button", { class: "icon-btn", title }); b.append(ic(icon)); b.onclick = () => fn_(b); return b }
+fn field(label, control) { return el("label", { class: "field" }, el("span", {}, label), control) }
+fn colorPick(value, onChange) {
+  let sw = Object.entries(ARENA_COLORS).slice(0, 14)
+  let input = el("input", { type: "color", value: RegExp(r"^#[0-9a-f]{6}$", "i").test(value or "") ? value : "#888888", onchange: e => onChange(e.target.value) })
+  return el("div", { class: "swatches" }, ...sw.map(([k, c]) => el("button", { type: "button", class: "sw" + (c == value ? " on" : ""), title: k, style: "background:{c}", onclick: () => onChange(c) })), input)
+}

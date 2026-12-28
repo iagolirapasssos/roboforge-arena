@@ -1,0 +1,124 @@
+# Lock-step program runner shared by the Web Worker and by tests.
+use "../lang/asyncify" { compileProgram }
+use "./api" { createRobotApi, seeded }
+use "./pyrt" { createPyRuntime }
+use "./pgrt" { createPortugolRuntime }
+
+pub fn createRunner(post) {
+  var snap = nil
+  var tick = -1
+  var acked = true
+  var waiters = []
+  var running = false
+  var iter = 0
+  var line = 0
+  var block = nil
+  var pending = { m: {}, s: {} }
+  var dirty = false
+  var extra = {}
+  var logCount = 0
+  var lastLogTick = -1
+
+  fn flushAck() {
+    if acked { return }
+    acked = true
+    let msg = { type: "ack", n: tick, line, block }
+    if dirty { msg.cmd = { ...pending, ...extra }; pending = { m: {}, s: {} }; extra = {}; dirty = false }
+    post(msg)
+  }
+
+  fn waitUntil(pred) {
+    return Promise(resolve => {
+      waiters.push({ pred, resolve })
+      flushAck()
+    })
+  }
+
+  fn onTick(n, s) {
+    snap = s
+    tick = n
+    acked = false
+    iter = 0
+    let ready = []
+    let rest = []
+    for w in waiters { (w.pred() ? ready : rest).push(w) }
+    waiters = rest
+    if not ready.length or not running { flushAck(); return }
+    for w in ready { w.resolve() }
+  }
+
+  fn print(text) {
+    if tick != lastLogTick { lastLogTick = tick; logCount = 0 }
+    logCount += 1
+    if logCount > 40 { return }  # avoid flooding the console
+    post({ type: "log", text: String(text).slice(0, 500), t: snap?.t ?? 0 })
+  }
+
+  async fn start(m) {
+    let { js, info, seed } = m
+    snap = m.snap
+    tick = m.n ?? 0
+    acked = false
+    let random = seeded(seed or 12345)
+    let ctx = {
+      info,
+      snap: () => snap,
+      setMotor: (port, v) => { pending.m[port] = v; dirty = true },
+      setServo: (port, a) => { pending.s[port] = a; dirty = true },
+      wait: ms => {
+        if not (ms > 0) { return waitUntil(() => true) }
+        let target = snap.t + ms / 1000 - 1e-6
+        return waitUntil(() => snap.t >= target)
+      },
+      nextTick: () => waitUntil(() => true),
+      print,
+      beep: (f, ms) => { extra.beep = [f, ms]; dirty = true },
+      led: c => { extra.led = c; dirty = true },
+      report: what => { extra.report = what; dirty = true },
+      random
+    }
+    let api = createRobotApi(ctx)
+    let { py, math, time, random as randomMod } = createPyRuntime({
+      print, wait: ctx.wait, nextTick: ctx.nextTick, time: () => snap.t, random
+    })
+    let pg = createPortugolRuntime({ print, clear: () => post({ type: "clear" }), wait: ctx.wait, time: () => snap.t, random })
+    let scope = {
+      ...api,
+      __py: py, math, random: randomMod,
+      time: m.lang == "python" ? time : api.time,
+      __pg: pg.__pg, escreva: pg.escreva, limpa: pg.limpa,
+      __ln: n => { line = n },
+      __B: id => { block = id },
+      __y: () => { iter += 1; return iter > 200 ? waitUntil(() => true) : nil }
+    }
+    let names = Object.keys(scope).filter(k => RegExp(r"^[A-Za-z_$][\w$]*$").test(k))
+    var fn_ = nil
+    try {
+      fn_ = compileProgram(js, names)
+    } catch e {
+      post({ type: "error", message: e.message, line: nil })
+      flushAck()
+      return
+    }
+    running = true
+    try {
+      await fn_(...names.map(k => scope[k]))
+      running = false
+      post({ type: "done" })
+    } catch e {
+      running = false
+      post({ type: "error", message: friendly(e), line, kind: e.pyName or e.name })
+    }
+    flushAck()
+  }
+
+  fn friendly(e) {
+    let msg = String(e and e.message or e)
+    let m = RegExp(r"^(\w+) is not defined$").exec(msg)
+    if m != nil { return "name_not_defined: {m[1]}" }
+    if e is RangeError and RegExp(r"call stack", "i").test(msg) { return "recursion_too_deep" }
+    return (e and e.pyName ? e.pyName + ": " : "") + msg
+  }
+
+  return { start, onTick }
+}

@@ -1,0 +1,235 @@
+use js "three" { Quaternion, Euler, Vector3 }
+# Robot design format, part defaults and ready-made robots.
+# Units: meters, kilograms, degrees. Robot frame: +Z forward, +Y up, +X left.
+
+pub let PART_TYPES = [
+  "block", "plate", "cylinder", "sphere", "wheel", "caster",
+  "distance", "color", "touch", "servo", "led", "model"
+]
+
+pub let SENSOR_TYPES = ["distance", "color", "touch"]
+
+let DEFAULTS = {
+  block: { size: [0.12, 0.04, 0.16], color: "#2f6fed" },
+  plate: { size: [0.12, 0.006, 0.16], color: "#9aa4b2" },
+  cylinder: { size: [0.04, 0.06, 0.04], color: "#e8a33d" },
+  sphere: { size: [0.04, 0.04, 0.04], color: "#e04f5f" },
+  wheel: { radius: 0.035, width: 0.025, color: "#222831", port: "M1", direction: "auto", rpm: 220, torque: 2.0, grip: 1.6 },
+  caster: { radius: 0.012, color: "#c0c6cf" },
+  distance: { size: [0.04, 0.02, 0.016], color: "#1aa37a", port: "D1", range: 2.0 },
+  color: { size: [0.02, 0.012, 0.02], color: "#6b4ce6", port: "C1", rot: [90, 0, 0], range: 0.06 },
+  touch: { size: [0.03, 0.02, 0.012], color: "#e04f5f", port: "T1" },
+  servo: { size: [0.024, 0.024, 0.04], color: "#20242c", port: "S1", min: -90, max: 90, start: 0, torque: 3.0 },
+  led: { size: [0.012, 0.012, 0.012], color: "#ffd166", port: "L1" },
+  model: { scale: 1, color: "#cccccc", collider: "box" }
+}
+
+var idCounter = 0
+pub fn newId(type_ = "p") {
+  idCounter = (idCounter + 1) % 1e6
+  return "{type_}-{Date.now().toString(36)}-{idCounter.toString(36)}"
+}
+
+pub fn makePart(type_, extra = {}) {
+  let d = DEFAULTS[type_]
+  if not d { throw Error("Unknown part type: " + type_) }
+  return structuredClone({
+    id: newId(type_),
+    type: type_,
+    name: "",
+    parent: nil,
+    pos: [0, 0, 0],
+    rot: [0, 0, 0],
+    mass: nil,
+    ...d,
+    ...extra
+  })
+}
+
+pub fn emptyDesign(name = "Robot") {
+  return { format: "roboforge-robot", version: 1, name, color: "#2f6fed", parts: [] }
+}
+
+# Normalise any loaded design so the simulator can trust it.
+pub fn normalizeDesign(input) {
+  let d = is_str(input) ? JSON.parse(input) : structuredClone(input ?? {})
+  let out = emptyDesign(String(d.name or "Robot").slice(0, 60))
+  out.color = is_str(d.color) ? d.color : out.color
+  let parts = is_list(d.parts) ? d.parts.slice(0, 200) : []
+  let ids = Set()
+  for p in parts {
+    if not p or not DEFAULTS?.[p.type] { continue }
+    let base = makePart(p.type)
+    let part = { ...base, ...p }
+    part.id = String(p.id or base.id).slice(0, 80)
+    if ids.has(part.id) { part.id = newId(p.type) }
+    ids.add(part.id)
+    part.pos = vec3(p.pos, [0, 0, 0])
+    part.rot = vec3(p.rot, base.rot ?? [0, 0, 0])
+    if base.size { part.size = vec3(p.size, base.size).map(v => clamp(v, 0.002, 2)) }
+    for k in ["radius", "width", "rpm", "torque", "range", "min", "max", "start", "scale", "grip"] {
+      if k in base { part[k] = num(p[k], base[k]) }
+    }
+    if part.mass != nil { part.mass = clamp(num(part.mass, 0.05), 0.001, 20) }
+    part.port = is_str(part.port) ? part.port.slice(0, 16) : base.port
+    part.name = String(part.name or "").slice(0, 40)
+    if part.type == "model" {
+      part.size = vec3(p.size, [0.05, 0.05, 0.05]).map(v => Math.max(1e-4, Math.abs(v)))
+      part.hull = is_list(p.hull) ? p.hull.slice(0, 768).map(Number).filter(Number.isFinite) : []
+      part.data = is_str(p.data) and p.data.length < 2.2e6 ? p.data : ""
+      part.format = ["glb", "stl", "obj"].includes(p.format) ? p.format : "glb"
+      part.collider = ["box", "hull", "none"].includes(p.collider) ? p.collider : "box"
+    }
+    out.parts.push(part)
+  }
+  # parent must exist and must not create cycles
+  let byId = Map(out.parts.map(p => [p.id, p]))
+  for p in out.parts {
+    if not byId.has(p.parent) or p.parent == p.id { p.parent = nil }
+  }
+  for p in out.parts {
+    let seen = Set([p.id])
+    var cur = byId.get(p.parent)
+    while cur {
+      if seen.has(cur.id) { p.parent = nil; break }
+      seen.add(cur.id)
+      cur = byId.get(cur.parent)
+    }
+  }
+  return out
+}
+
+fn vec3(v, def) {
+  if not is_list(v) or v.length != 3 { return def.slice() }
+  return v.map((x, i) => num(x, def[i]))
+}
+fn num(v, def) { let n = Number(v); return Number.isFinite(n) ? n : def }
+pub fn clamp(v, a, b) { return Math.min(b, Math.max(a, v)) }
+
+# Wheel side from its position (robot frame: +X is left).
+pub fn wheelSide(part) {
+  if part.side == "left" or part.side == "right" { return part.side }
+  if part.pos[0] > 0.002 { return "left" }
+  if part.pos[0] < -0.002 { return "right" }
+  return "none"
+}
+
+pub fn portsOf(design, type_) {
+  return design.parts.filter(p => p.type == type_).map(p => p.port)
+}
+
+# ---------- Ready-made robots ----------
+
+fn chassisBase(name, color, opts = {}) {
+  let d = emptyDesign(name)
+  d.color = color
+  let w = opts.width or 0.13
+  let l = opts.length or 0.16
+  let r = opts.wheel or 0.035
+  let ww = opts.wheelWidth or 0.025
+  let gap = opts.gap ?? 0.003
+  let h = opts.height or 0.035
+  let y = Math.max(r, h / 2 + 0.012)
+  d.parts.push(makePart("block", { name: "Chassis", pos: [0, y, 0], size: [w, h, l], color, mass: opts.mass ?? 0.45 }))
+  d.parts.push(makePart("plate", { name: "Top plate", pos: [0, y + h / 2 + 0.003, -0.005], size: [w - 0.01, 0.006, l - 0.03], color: "#d9dee7", mass: opts.plateMass ?? nil }))
+  let wx = w / 2 + gap + ww / 2
+  d.parts.push(makePart("wheel", { name: "Left wheel", port: "M1", pos: [wx, r, opts.wheelZ ?? 0.03], radius: r, width: ww }))
+  d.parts.push(makePart("wheel", { name: "Right wheel", port: "M2", pos: [-wx, r, opts.wheelZ ?? 0.03], radius: r, width: ww }))
+  let cr = opts.caster ?? 0.012
+  d.parts.push(makePart("caster", { name: "Caster", pos: [0, cr, -l / 2 + cr + 0.006], radius: cr }))
+  return d
+}
+
+pub fn presetSumo() {
+  let d = chassisBase("Sumo Bot", "#e04f5f", { width: 0.14, length: 0.16, mass: 1.6 })
+  d.parts.push(makePart("block", { name: "Blade", pos: [0, 0.016, 0.095], rot: [-25, 0, 0], size: [0.18, 0.004, 0.05], color: "#c0c6cf", mass: 0.2 }))
+  d.parts.push(makePart("distance", { name: "Front eye", port: "D1", pos: [0, 0.075, 0.07], range: 1.6 }))
+  d.parts.push(makePart("color", { name: "Edge left", port: "C1", pos: [0.05, 0.02, 0.07] }))
+  d.parts.push(makePart("color", { name: "Edge right", port: "C2", pos: [-0.05, 0.02, 0.07] }))
+  return d
+}
+
+pub fn presetMiniSumo() {
+  let d = chassisBase("Mini Sumo", "#f08a24", { width: 0.062, length: 0.085, wheel: 0.02, wheelWidth: 0.012, gap: 0.002, wheelZ: 0.01, caster: 0.008, height: 0.025, mass: 0.28, plateMass: 0.01 })
+  d.parts.push(makePart("block", { name: "Blade", pos: [0, 0.01, 0.045], rot: [-25, 0, 0], size: [0.086, 0.003, 0.02], color: "#c0c6cf", mass: 0.05 }))
+  d.parts.push(makePart("distance", { name: "Front eye", port: "D1", pos: [0, 0.042, 0.03], size: [0.03, 0.012, 0.01], range: 1.0 }))
+  d.parts.push(makePart("color", { name: "Edge left", port: "C1", pos: [0.022, 0.012, 0.035], size: [0.012, 0.008, 0.012] }))
+  d.parts.push(makePart("color", { name: "Edge right", port: "C2", pos: [-0.022, 0.012, 0.035], size: [0.012, 0.008, 0.012] }))
+  return d
+}
+
+pub fn presetLine() {
+  let d = chassisBase("Line Follower", "#2f6fed")
+  d.parts.push(makePart("color", { name: "Left eye", port: "C1", pos: [0.022, 0.02, 0.085] }))
+  d.parts.push(makePart("color", { name: "Right eye", port: "C2", pos: [-0.022, 0.02, 0.085] }))
+  d.parts.push(makePart("distance", { name: "Front", port: "D1", pos: [0, 0.07, 0.075] }))
+  d.parts.push(makePart("touch", { name: "Bumper", port: "T1", pos: [0, 0.03, 0.088], size: [0.09, 0.02, 0.012] }))
+  return d
+}
+
+pub fn presetGripper() {
+  let d = chassisBase("Rescue Gripper", "#1aa37a", { width: 0.14, length: 0.15 })
+  d.parts.push(makePart("distance", { name: "Front", port: "D1", pos: [0, 0.075, 0.07] }))
+  d.parts.push(makePart("distance", { name: "Right side", port: "D2", pos: [-0.07, 0.07, 0.02], rot: [0, -90, 0] }))
+  d.parts.push(makePart("color", { name: "Floor", port: "C1", pos: [0, 0.02, 0.07] }))
+  # Lift arm (servo S1, positive = up) carrying two claw servos (positive = open).
+  let lift = makePart("servo", { name: "Lift", port: "S1", pos: [0, 0.07, 0.07], rot: [0, 180, 0], min: -10, max: 80, start: 0 })
+  d.parts.push(lift)
+  d.parts.push(makePart("block", { name: "Arm", parent: lift.id, pos: [0, 0.07, 0.09], size: [0.07, 0.01, 0.03], color: "#20242c", mass: 0.03 }))
+  let cl = makePart("servo", { name: "Claw left", port: "S2", parent: lift.id, pos: [0.03, 0.06, 0.105], rot: [0, 0, 90], size: [0.016, 0.016, 0.016], min: -30, max: 60, start: 0 })
+  let cr = makePart("servo", { name: "Claw right", port: "S3", parent: lift.id, pos: [-0.03, 0.06, 0.105], rot: [0, 0, -90], size: [0.016, 0.016, 0.016], min: -30, max: 60, start: 0 })
+  d.parts.push(cl, cr)
+  d.parts.push(makePart("block", { name: "Finger left", parent: cl.id, pos: [0.03, 0.035, 0.14], size: [0.006, 0.05, 0.05], color: "#f0b429", mass: 0.01 }))
+  d.parts.push(makePart("block", { name: "Finger right", parent: cr.id, pos: [-0.03, 0.035, 0.14], size: [0.006, 0.05, 0.05], color: "#f0b429", mass: 0.01 }))
+  return d
+}
+
+pub let PRESETS = {
+  sumo: presetSumo,
+  minisumo: presetMiniSumo,
+  line: presetLine,
+  gripper: presetGripper
+}
+
+# ---------- size and mass ----------
+let STAT_MASS = { wheel: 0.04, caster: 0.01, distance: 0.015, color: 0.008, touch: 0.01, servo: 0.045, led: 0.003 }
+
+fn partCorners(p) {
+  let r = p.rot.map(v => v * Math.PI / 180)
+  let q = new Quaternion().setFromEuler(new Euler(r[0], r[1], r[2], "XYZ"))
+  var half = nil
+  if p.type == "wheel" { half = [p.width / 2, p.radius, p.radius] } else if p.type == "caster" { half = [p.radius, p.radius, p.radius] } else if p.type == "model" { half = (p.size or [0.05, 0.05, 0.05]).map(v => v * (p.scale or 1) / 2) } else { half = (p.size or [0.01, 0.01, 0.01]).map(v => v / 2) }
+  let out = []
+  for sx in [-1, 1] {
+    for sy in [-1, 1] {
+      for sz in [-1, 1] {
+        out.push(new Vector3(sx * half[0], sy * half[1], sz * half[2]).applyQuaternion(q).add(new Vector3(...p.pos)))
+      }
+    }
+  }
+  return out
+}
+
+pub fn partMass(p) {
+  if p.mass != nil { return p.mass }
+  if STAT_MASS?.[p.type] != nil { return STAT_MASS[p.type] }
+  if p.type == "model" and p.collider == "none" { return 0 }
+  let s = p.type == "model" ? (p.size or [0.05, 0.05, 0.05]).map(v => v * (p.scale or 1)) : p.size
+  var vol = s[0] * s[1] * s[2]
+  if p.type == "cylinder" { vol = Math.PI * (s[0] / 2) ** 2 * s[1] }
+  if p.type == "sphere" { vol = 4 / 3 * Math.PI * (s[0] / 2) ** 3 }
+  return vol * (p.type == "model" ? 300 : 550)
+}
+
+# Footprint is measured at the start pose: width across X, length along Z, height along Y.
+pub fn robotStats(design) {
+  let min = new Vector3(Infinity, Infinity, Infinity)
+  let max = new Vector3(-Infinity, -Infinity, -Infinity)
+  var mass = 0
+  for p in design.parts {
+    mass += partMass(p)
+    for c in partCorners(p) { min.min(c); max.max(c) }
+  }
+  if not design.parts.length { return { width: 0, length: 0, height: 0, mass: 0 } }
+  return { width: max.x - min.x, length: max.z - min.z, height: max.y - Math.min(min.y, 0), mass }
+}

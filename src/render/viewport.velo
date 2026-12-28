@@ -1,0 +1,73 @@
+# A resizable Three.js view with lights, shadows and orbit camera.
+use js "three" as THREE
+use js "three/examples/jsm/controls/OrbitControls.js" { OrbitControls }
+
+pub class Viewport {
+  fn init(container, opts = {}) {
+    self.container = container
+    self.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: bool(opts.capture) })
+    self.renderer.setPixelRatio(Math.min(window.devicePixelRatio or 1, 2))
+    self.renderer.shadowMap.enabled = true
+    self.renderer.shadowMap.type = THREE.PCFSoftShadowMap
+    self.renderer.outputColorSpace = THREE.SRGBColorSpace
+    self.renderer.toneMapping = THREE.ACESFilmicToneMapping
+    container.appendChild(self.renderer.domElement)
+    self.scene = new THREE.Scene()
+    self.scene.background = new THREE.Color(opts.background or "#141821")
+    self.scene.fog = new THREE.Fog(self.scene.background, 6, 18)
+    self.camera = new THREE.PerspectiveCamera(50, 1, 0.005, 60)
+    self.camera.position.set(0.9, 0.9, 1.3)
+    self.controls = new OrbitControls(self.camera, self.renderer.domElement)
+    self.controls.enableDamping = true
+    self.controls.target.set(0, 0.05, 0)
+    self.controls.maxPolarAngle = Math.PI * 0.495
+    let hemi = new THREE.HemisphereLight("#dfe9ff", "#30343d", 1.1)
+    self.scene.add(hemi)
+    let sun = new THREE.DirectionalLight("#ffffff", 2.2)
+    sun.position.set(2, 4, 1.5)
+    sun.castShadow = true
+    sun.shadow.mapSize.set(2048, 2048)
+    let s = 2.5
+    Object.assign(sun.shadow.camera, { left: -s, right: s, top: s, bottom: -s, near: 0.5, far: 12 })
+    sun.shadow.bias = -0.0004
+    self.scene.add(sun)
+    self.sun = sun
+    self.onFrame = []
+    self._resize = () => self.resize()
+    self.ro = ResizeObserver(self._resize)
+    self.ro.observe(container)
+    self.resize()
+    self.active = true
+    let loop_ = () => {
+      self.raf = requestAnimationFrame(loop_)
+      if not self.active { return }
+      let now = performance.now()
+      let dt = self.last ? Math.min(0.1, (now - self.last) / 1000) : 0
+      self.last = now
+      for f in self.onFrame { f(dt) }
+      self.controls.update()
+      self.renderer.render(self.scene, self.camera)
+    }
+    loop_()
+  }
+  fn resize() {
+    let w = self.container.clientWidth or 1
+    let h = self.container.clientHeight or 1
+    self.renderer.setSize(w, h, false)
+    self.renderer.domElement.style.width = "100%"
+    self.renderer.domElement.style.height = "100%"
+    self.camera.aspect = w / h
+    self.camera.updateProjectionMatrix()
+  }
+  fn setShadowArea(size) {
+    let s = Math.max(1, size * 0.65)
+    Object.assign(self.sun.shadow.camera, { left: -s, right: s, top: s, bottom: -s })
+    self.sun.shadow.camera.updateProjectionMatrix()
+  }
+  fn dispose() {
+    cancelAnimationFrame(self.raf)
+    self.ro.disconnect()
+    self.renderer.dispose()
+    self.renderer.domElement.remove()
+  }
+}

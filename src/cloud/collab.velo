@@ -1,0 +1,216 @@
+# Live team editing of one project.
+# - Teammates online are connected directly (WebRTC through PeerJS) and exchange Yjs
+#   updates and cursors instantly.
+# - Who is online is announced with short encrypted relay messages signed by the team key.
+# - The project is saved, encrypted, on the Nostr relays every few seconds by one member
+#   (the "leader"). If direct connections fail, edits also travel through the relays.
+use js "yjs" as Y
+use js "y-protocols/awareness" { Awareness, encodeAwarenessUpdate, applyAwarenessUpdate, removeAwarenessStates }
+use js "peerjs" { Peer }
+use "./store" as store
+use "../project" { toB64, fromB64 }
+
+let COLORS = ["#ff6b6b", "#4dabf7", "#51cf66", "#fcc419", "#cc5de8", "#ff922b", "#20c997", "#f06595"]
+let SAVE_MS = 8000
+let HEARTBEAT_MS = 20000
+
+pub class CloudSync {
+  fn init(project, { pid, user, onPeers, onStatus }) {
+    self.project = project
+    self.doc = project.doc
+    self.pid = pid
+    self.user = user
+    self.onPeers = onPeers ?? (() => {})
+    self.onStatus = onStatus ?? (() => {})
+    self.awareness = new Awareness(self.doc)
+    let color = COLORS[Math.abs(hash(user.uid)) % COLORS.length]
+    self.awareness.setLocalStateField("user", { name: user.displayName or "Student", color, colorLight: color + "33", uid: user.uid })
+    self.conns = Map()
+    self.dirty = false
+    self.closed = false
+    project.local = false
+  }
+
+  async fn open() {
+    let saved = await store.loadProject(self.pid)
+    if saved { Y.applyUpdate(self.doc, saved.state, "remote"); self.lastHash = saved.h }
+    self._onUpdate = (u, origin) => {
+      if origin == "remote" { return }
+      self.dirty = true
+      let msg = { t: "up", u: toB64(u) }
+      for c in self.conns.values() { if c.open { c.send(msg) } }
+      if self._needsRelay() { self._relayQueue.push(u); self._flushRelay() }
+    }
+    self._relayQueue = []
+    self.doc.on("update", self._onUpdate)
+    self._onAw = ({ added, updated, removed }, origin) => {
+      if origin == "remote" { return }
+      let ids = added.concat(updated, removed)
+      let msg = { t: "aw", u: toB64(encodeAwarenessUpdate(self.awareness, ids)) }
+      for c in self.conns.values() { if c.open { c.send(msg) } }
+    }
+    self.awareness.on("update", self._onAw)
+    # saves by other members (and the fallback when peers can not connect)
+    self.unsubDoc = store.watchProject(self.pid, (bytes, h) => { if h != self.lastHash { self.lastHash = h; Y.applyUpdate(self.doc, bytes, "remote") } })
+    self.present = []
+    self.unsubSignals = store.watchTeamSignals(self.pid, (type_, m) => {
+      if m.peerId == self.peerId { return }
+      if type_ == "presence" { self._onPresence(m) } else if type_ == "update" and m.u {
+        try { Y.applyUpdate(self.doc, fromB64(m.u), "remote") } catch {
+          # ignore
+        }
+      }
+    })
+    self.saveTimer = setInterval(() => self._maybeSave(), SAVE_MS)
+    self._unload = () => { self._saveNow(true); self._sendPresence(true) }
+    window.addEventListener("beforeunload", self._unload)
+    self._startPeer()
+    self._heartbeat()
+    return self
+  }
+
+  fn _needsRelay() {
+    let open = [...self.conns.values()].filter(c => c.open).length
+    return self.present.length > open
+  }
+
+  fn _flushRelay() {
+    if self._relayTimer { return }
+    self._relayTimer = setTimeout(() => {
+      self._relayTimer = nil
+      if not self._relayQueue.length { return }
+      let u = Y.mergeUpdates(self._relayQueue.splice(0))
+      store.sendTeamSignal(self.pid, "update", { peerId: self.peerId, u: toB64(u) }).catch(() => {})
+    }, 400)
+  }
+
+  fn _startPeer() {
+    let id = "rfa-{self.pid.slice(0, 20)}-{self.doc.clientID}".replace(RegExp(r"[^A-Za-z0-9_-]", "g"), "")
+    self.peerId = id
+    try {
+      self.peer = new Peer(id, { debug: 0 })
+    } catch { self.peer = nil; return }
+    self.peer.on("open", () => {
+      self.onStatus("online")
+      for p in self.present { if not self.conns.has(p.peerId) and self.peerId < p.peerId { self._setupConn(self.peer.connect(p.peerId, { reliable: true })) } }
+      self._sendPresence()
+    })
+    self.peer.on("connection", c => self._setupConn(c))
+    self.peer.on("error", e => { if e?.type != "peer-unavailable" { self.onStatus("degraded") } })
+    self.peer.on("disconnected", () => { if not self.closed { setTimeout(() => self.peer?.reconnect(), 2000) } })
+  }
+
+  fn _sendPresence(leaving = false) {
+    store.sendTeamSignal(self.pid, "presence", { peerId: self.peerId, uid: self.user.uid, name: self.user.displayName or "Student", at: Date.now(), leaving }).catch(() => {})
+  }
+
+  fn _heartbeat() {
+    self._sendPresence()
+    self.hb = setInterval(() => { self._sendPresence(); self._prune() }, HEARTBEAT_MS)
+  }
+
+  fn _onPresence(p) {
+    let others = self.present.filter(x => x.peerId != p.peerId)
+    if not p.leaving {
+      let isNew = not self.present.some(x => x.peerId == p.peerId)
+      others.push({ ...p, seen: Date.now() })
+      if isNew { self._sendPresence() }  # answer so the newcomer sees us at once
+    }
+    self.present = others
+    self._prune()
+    if not p.leaving and self.peer?.open and not self.conns.has(p.peerId) and self.peerId < p.peerId { self._setupConn(self.peer.connect(p.peerId, { reliable: true })) }
+    self._peersChanged()
+  }
+
+  fn _prune() {
+    let now = Date.now()
+    self.present = self.present.filter(p => now - p.seen < HEARTBEAT_MS * 2.5)
+  }
+
+  fn _watchPresence() {
+    # presence arrives through watchTeamSignals
+  }
+
+  fn _setupConn(c) {
+    if not c { return }
+    self.conns.set(c.peer, c)
+    c.on("open", () => {
+      c.send({ t: "sv", sv: toB64(Y.encodeStateVector(self.doc)) })
+      c.send({ t: "aw", u: toB64(encodeAwarenessUpdate(self.awareness, [self.doc.clientID])) })
+      self._peersChanged()
+    })
+    c.on("data", m => self._onData(c, m))
+    let drop = () => {
+      self.conns.delete(c.peer)
+      let ids = [...self.awareness.getStates().keys()].filter(k => self.awareness.meta.get(k) and k != self.doc.clientID and c.clientIds?.has(k))
+      if ids.length { removeAwarenessStates(self.awareness, ids, "remote") }
+      self._peersChanged()
+    }
+    c.on("close", drop)
+    c.on("error", drop)
+  }
+
+  fn _onData(c, m) {
+    if not m or not is_object(m) { return }
+    try {
+      if m.t == "sv" { c.send({ t: "up", u: toB64(Y.encodeStateAsUpdate(self.doc, fromB64(m.sv))) }) } else if m.t == "up" { Y.applyUpdate(self.doc, fromB64(m.u), "remote") } else if m.t == "aw" {
+        let before = Set(self.awareness.getStates().keys())
+        applyAwarenessUpdate(self.awareness, fromB64(m.u), "remote")
+        if not c.clientIds { c.clientIds = Set() }
+        for k in self.awareness.getStates().keys() { if not before.has(k) { c.clientIds.add(k) } }
+        self._peersChanged()
+      }
+    } catch e { console.warn("sync message ignored", e) }
+  }
+
+  fn _peersChanged() {
+    let users = []
+    self.awareness.getStates().forEach((s, id) => { if id != self.doc.clientID and s.user { users.push(s.user) } })
+    for p in self.present ?? [] { if not users.some(u => u.uid == p.uid) { users.push({ name: p.name, uid: p.uid, color: "#868e96", offline: true }) } }
+    self.onPeers(users)
+  }
+
+  # The member with the smallest peer id among those connected saves.
+  fn _isLeader() {
+    let open = [...self.conns.values()].filter(c => c.open).map(c => c.peer)
+    return open.every(p => self.peerId < p)
+  }
+
+  fn _maybeSave() {
+    if not self.dirty { return }
+    if self._isLeader() or self._needsRelay() { self._saveNow() }
+  }
+
+  fn _saveNow(force = false) {
+    if not self.dirty and not force { return }
+    if self.saving { self.dirty = true; return }
+    let bytes = Y.encodeStateAsUpdate(self.doc)
+    if bytes.length > 6e6 { self.onStatus("too_big"); return }
+    self.dirty = false
+    self.saving = true
+    store.saveProject(self.pid, bytes)
+      .then(h => { self.lastHash = h; self.onStatus("saved") })
+      .catch(e => { self.dirty = true; self.onStatus("save_failed"); console.warn(e) })
+      .finally(() => { self.saving = false })
+  }
+
+  fn close() {
+    if self.closed { return }
+    self.closed = true
+    self._saveNow(true)
+    self._sendPresence(true)
+    clearInterval(self.saveTimer)
+    clearInterval(self.hb)
+    clearTimeout(self._relayTimer)
+    self.unsubDoc?.()
+    self.unsubSignals?.()
+    self.doc.off("update", self._onUpdate)
+    self.awareness.off("update", self._onAw)
+    removeAwarenessStates(self.awareness, [self.doc.clientID], "local")
+    window.removeEventListener("beforeunload", self._unload)
+    for c in self.conns.values() { c.close() }
+    self.peer?.destroy()
+  }
+}
+
+fn hash(s) { var h = 0; for c in String(s) { h = h * 31 + c.charCodeAt(0) | 0 }; return h }

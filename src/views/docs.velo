@@ -1,0 +1,40 @@
+# Documentation: languages, robot building guides, competitions and tournaments.
+use "../docs/content" { DOCS }
+use "../runtime/api" { API }
+use "../i18n" { t, getLang }
+use "../ui/dom" { el, ic }
+use "../ui/markdown" { renderMarkdown }
+
+pub class DocsView {
+  fn init(root, app) { self.root = root; self.app = app; root.className = "view docs" }
+
+  fn render(slug) {
+    let lang = getLang() == "pt" ? "pt" : getLang() == "es" ? "es" : "en"
+    let pages = DOCS.map(p => ({ ...p, title: p.title[lang] or p.title.en, body: p.body[lang] or p.body.en }))
+    let page = pages.find(p => p.slug == slug) or pages?.[0]
+    let nav = el("nav", { class: "docs-nav" }, ...groupBy(pages).map(([g, list]) => el("div", {},
+      el("h4", {}, t("docs_" + g)),
+      ...list.map(p => el("a", { href: "#/docs/" + p.slug, class: same(p, page) ? "on" : "" }, ic(p.icon), p.title)))))
+    let article = el("article", { class: "doc" })
+    article.innerHTML = renderMarkdown(page.body.replace("\{\{API_TABLE}}", apiTable(lang)))
+    let i = pages.indexOf(page)
+    let pager = el("div", { class: "pager" },
+      i > 0 ? el("a", { class: "btn", href: "#/docs/" + pages[i - 1].slug }, ic("arrow_back"), pages[i - 1].title) : el("span"),
+      i < pages.length - 1 ? el("a", { class: "btn primary", href: "#/docs/" + pages[i + 1].slug }, pages[i + 1].title, ic("arrow_forward")) : el("span"))
+    self.root.replaceChildren(nav, el("div", { class: "doc-wrap" }, article, pager))
+    article.scrollIntoView?.({ block: "start" })
+    self.root.scrollTop = 0
+  }
+}
+
+fn groupBy(pages) {
+  let m = Map()
+  for p in pages { if not m.has(p.group) { m.set(p.group, []) }; m.get(p.group).push(p) }
+  return [...m]
+}
+
+fn apiTable(lang) {
+  let head = lang == "pt" ? "| Português | English | Español | O que faz |" : lang == "es" ? "| Português | English | Español | Qué hace |" : "| Português | English | Español | What it does |"
+  let rows = API.map(a => "| `{a.pt}({a.args.join(", ")})` | `{a.en}` | `{a.es}` | {a.doc?.[lang] or a.doc.en} |")
+  return [head, "|---|---|---|---|", ...rows].join("\n")
+}

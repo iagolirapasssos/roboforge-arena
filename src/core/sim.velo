@@ -1,0 +1,532 @@
+# Physics simulation of an arena with robots, built on Rapier.
+# Runs the same way in the browser and in Node (tests and match hosts).
+use js "@dimforge/rapier3d-compat" { default as RAPIER }
+use js "three" { Quaternion, Vector3, Euler }
+use "./arenas" { getArena }
+use "./arena-shapes" { floorColorAt, hexToRgb }
+use "./robot" { normalizeDesign, wheelSide }
+use "./rules" { createRules }
+
+var initPromise = nil
+pub fn initPhysics() {
+  if not initPromise { initPromise = RAPIER.init() }
+  return initPromise
+}
+
+pub let DT = 1 / 120
+let DEG = Math.PI / 180
+let G_FLOOR = 1
+let G_WALL = 2
+let G_OBJ = 4
+let robotBit = i => 1 << 3 + i
+let groups = (member, filter) => ((member & 0xffff) << 16 | filter & 0xffff) >>> 0
+pub let NO_HIT = 999
+let WHEEL_GAIN = 0.05
+let SERVO_K = 4
+let SERVO_D = 0.25
+
+let v3 = a => new Vector3(a[0], a[1], a[2])
+let qFromDeg = r => new Quaternion().setFromEuler(new Euler(r[0] * DEG, r[1] * DEG, r[2] * DEG, "XYZ"))
+let qZ90 = new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), Math.PI / 2)
+let toR = q => ({ x: q.x, y: q.y, z: q.z, w: q.w })
+let toV = v => ({ x: v.x, y: v.y, z: v.z })
+
+let DEFAULT_MASS = { wheel: 0.04, caster: 0.01, distance: 0.015, color: 0.008, touch: 0.01, servo: 0.045, led: 0.003 }
+
+# ---------- colour names ----------
+pub let COLOR_NAMES = {
+  en: { none: "none", black: "black", white: "white", gray: "gray", red: "red", orange: "orange", yellow: "yellow", green: "green", blue: "blue", purple: "purple" },
+  pt: { none: "nenhuma", black: "preto", white: "branco", gray: "cinza", red: "vermelho", orange: "laranja", yellow: "amarelo", green: "verde", blue: "azul", purple: "roxo" },
+  es: { none: "ninguno", black: "negro", white: "blanco", gray: "gris", red: "rojo", orange: "naranja", yellow: "amarillo", green: "verde", blue: "azul", purple: "morado" }
+}
+
+pub fn classifyColor([r, g, b]) {
+  let max = Math.max(r, g, b) / 255
+  let min = Math.min(r, g, b) / 255
+  let v = max
+  let s = max == 0 ? 0 : (max - min) / max
+  if v < 0.22 { return "black" }
+  if s < 0.22 { return v > 0.72 ? "white" : "gray" }
+  var h = nil
+  let R = r / 255
+  let G = g / 255
+  let B = b / 255
+  let d = max - min
+  if max == R { h = (G - B) / d % 6 } else if max == G { h = (B - R) / d + 2 } else { h = (R - G) / d + 4 }
+  h *= 60
+  if h < 0 { h += 360 }
+  if h < 18 or h >= 335 { return "red" }
+  if h < 42 { return "orange" }
+  if h < 72 { return "yellow" }
+  if h < 165 { return "green" }
+  if h < 265 { return "blue" }
+  return "purple"
+}
+
+# Lowest point of a part in robot frame (approximate, used to place robots on the floor).
+fn partBottom(p) {
+  let q = qFromDeg(p.rot)
+  if p.type == "wheel" { return p.pos[1] - p.radius }
+  if p.type == "caster" { return p.pos[1] - p.radius }
+  if p.type == "sphere" { return p.pos[1] - p.size[0] / 2 }
+  let s = p.size ? p.size.map(x => x / 2) : [0.01, 0.01, 0.01]
+  var min = Infinity
+  for sx in [-1, 1] {
+    for sy in [-1, 1] {
+      for sz in [-1, 1] {
+        let c = new Vector3(sx * s[0], sy * s[1], sz * s[2]).applyQuaternion(q)
+        min = Math.min(min, c.y)
+      }
+    }
+  }
+  return p.pos[1] + min
+}
+
+pub class Simulation {
+  fn init(arenaId, robots = [], opts = {}) {
+    self.arena = is_object(arenaId) ? arenaId : getArena(arenaId)
+    self.world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+    self.world.timestep = DT
+    self.world.integrationParameters.numSolverIterations = 8
+    self.t = 0
+    self.steps = 0
+    self.info = Map()  # collider handle -> { kind, color }
+    self.dynamics = []  # { key, body, kind, robot }
+    self.objects = []  # arena movable objects
+    self.robots = []
+    self.noise = opts.noise ?? 0
+    self.lang = opts.lang or "pt"
+    self.comp = opts.comp or nil
+    self._buildArena()
+    robots.slice(0, Math.max(1, self.arena.maxRobots)).forEach((r, i) => self._buildRobot(r, i))
+    # let everything settle on the floor before the clock starts
+    for i in 0..24 { self.world.step() }
+    self.rules = createRules(self)
+  }
+
+  # ---------- arena ----------
+  fn _fixedCollider(desc, kind, color, group) {
+    desc.setCollisionGroups(groups(group, 0xffff)).setFriction(0.8)
+    let c = self.world.createCollider(desc)
+    self.info.set(c.handle, { kind, color })
+    return c
+  }
+
+  fn _buildArena() {
+    let a = self.arena
+    let [W, D] = a.size
+    if a.ground {
+      self._fixedCollider(RAPIER.ColliderDesc.cuboid(W * 2, 0.05, D * 2).setTranslation(0, a.ground.y - 0.05, 0), "solid", a.ground.color, G_FLOOR)
+    }
+    if a.platforms {
+      for p in a.platforms {
+        self._fixedCollider(RAPIER.ColliderDesc.cylinder(p.height / 2, p.r).setTranslation(p.x, p.top - p.height / 2, p.z), "floor", nil, G_FLOOR)
+      }
+    } else if a.holes and a.holes.length {
+      # floor split into strips around rectangular holes (holes are axis aligned)
+      let xs = Set([-W / 2, W / 2])
+      let zs = Set([-D / 2, D / 2])
+      for h in a.holes { xs.add(h.x - h.w / 2); xs.add(h.x + h.w / 2); zs.add(h.z - h.d / 2); zs.add(h.z + h.d / 2) }
+      let X = [...xs].sort((p, q) => p - q)
+      let Z = [...zs].sort((p, q) => p - q)
+      for i in 0..X.length - 1 {
+        for j in 0..Z.length - 1 {
+          let cx = (X[i] + X[i + 1]) / 2
+          let cz = (Z[j] + Z[j + 1]) / 2
+          if a.holes.some(h => Math.abs(cx - h.x) < h.w / 2 and Math.abs(cz - h.z) < h.d / 2) { continue }
+          self._fixedCollider(RAPIER.ColliderDesc.cuboid((X[i + 1] - X[i]) / 2, 0.05, (Z[j + 1] - Z[j]) / 2).setTranslation(cx, -0.05, cz), "floor", nil, G_FLOOR)
+        }
+      }
+    } else {
+      self._fixedCollider(RAPIER.ColliderDesc.cuboid(W / 2 + 0.2, 0.05, D / 2 + 0.2).setTranslation(0, -0.05, 0), "floor", nil, G_FLOOR)
+    }
+    for w in a.walls ?? [] {
+      let d = RAPIER.ColliderDesc.cuboid(w.size[0] / 2, w.size[1] / 2, w.size[2] / 2).setTranslation(...w.pos)
+      if w.rot { d.setRotation(toR(qFromDeg(w.rot))) }
+      self._fixedCollider(d, "solid", w.color, G_WALL)
+    }
+    (a.objects ?? []).forEach((o, i) => {
+      let body = self.world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(...o.pos).setLinearDamping(0.3).setAngularDamping(0.6))
+      var d = nil
+      if o.type == "ball" { d = RAPIER.ColliderDesc.ball(o.r) } else if o.type == "can" { d = RAPIER.ColliderDesc.cylinder(o.h / 2, o.r) } else { d = RAPIER.ColliderDesc.cuboid(o.size[0] / 2, o.size[1] / 2, o.size[2] / 2) }
+      d.setMass(o.mass or 0.05).setFriction(0.6).setRestitution(0.1).setCollisionGroups(groups(G_OBJ, 0xffff))
+      let c = self.world.createCollider(d, body)
+      self.info.set(c.handle, { kind: o.floorColor ? "floor" : "solid", color: o.floorColor or o.color })
+      if o.rot { body.setRotation(toR(qFromDeg(o.rot)), true) }
+      # seesaw plank: turns around a fixed hinge (axis in world coordinates)
+      if o.hinge {
+        let anchor = self.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(...o.hinge.at))
+        let local = new Vector3(o.hinge.at[0] - o.pos[0], o.hinge.at[1] - o.pos[1], o.hinge.at[2] - o.pos[2])
+        let j = RAPIER.JointData.revolute({ x: 0, y: 0, z: 0 }, toV(local), toV(v3(o.hinge.axis)))
+        j.limitsEnabled = true
+        j.limits = [-(o.hinge.limit or 20) * DEG, (o.hinge.limit or 20) * DEG]
+        self.world.createImpulseJoint(j, anchor, body, true)
+      }
+      let rec = { key: "obj:" + i, body, kind: "object", robot: -1, def: o }
+      self.objects.push(rec)
+      self.dynamics.push(rec)
+    })
+  }
+
+  # ---------- robots ----------
+  fn _buildRobot(entry, index) {
+    let design = normalizeDesign(entry.design or entry)
+    let spawn = self.arena.spawns?.[index] or self.arena.spawns?.[0]
+    let spawnQ = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), (spawn.heading or 0) * DEG)
+    let floorTop = 0
+    var minY = Infinity
+    for p in design.parts { if p.type != "model" or p.collider != "none" { minY = Math.min(minY, partBottom(p)) } }
+    if not Number.isFinite(minY) { minY = 0 }
+    let lift = floorTop - minY + 0.004
+    let spawnPos = new Vector3(spawn.pos[0], lift, spawn.pos[1])
+    let bit = robotBit(index)
+    let robot = {
+      index, name: String(entry.name or design.name), design, bit,
+      bodies: Map(), wheels: [], servos: [], sensors: [], leds: [],
+      parts: Map(design.parts.map(p => [p.id, p])),
+      encoders: {}, led: nil, out: false, spawn: { pos: spawnPos.clone(), q: spawnQ.clone() }
+    }
+    let byId = robot.parts
+    let ownerKey = p => {
+      var cur = byId.get(p.parent)
+      while cur {
+        if cur.type == "servo" { return "servo:" + cur.id }
+        cur = byId.get(cur.parent)
+      }
+      return "chassis"
+    }
+    let makeBody = (key, origin) => {
+      let wp = origin.clone().applyQuaternion(spawnQ).add(spawnPos)
+      let desc = RAPIER.RigidBodyDesc.dynamic().setTranslation(wp.x, wp.y, wp.z).setRotation(toR(spawnQ))
+        .setCanSleep(false).setLinearDamping(0.05).setAngularDamping(0.2)
+      if key == "chassis" { desc.setCcdEnabled(true) }
+      let body = self.world.createRigidBody(desc)
+      let rec = { key: "r{index}:{key}", body, origin, kind: "robot", robot: index, bodyKey: key }
+      robot.bodies.set(key, rec)
+      self.dynamics.push(rec)
+      return rec
+    }
+    makeBody("chassis", new Vector3())
+    # servo arm bodies must exist before their children; create in dependency order
+    let servos = design.parts.filter(p => p.type == "servo")
+    let pending = Set(servos.map(s => s.id))
+    var guard = 0
+    while pending.size and guard < 300 {
+      guard += 1
+      for s in servos {
+        if not pending.has(s.id) { continue }
+        let ok = ownerKey(s)
+        if ok != "chassis" and not robot.bodies.has(ok) { continue }
+        makeBody("servo:" + s.id, v3(s.pos))
+        pending.delete(s.id)
+      }
+    }
+    for w in design.parts.filter(p => p.type == "wheel") { makeBody("wheel:" + w.id, v3(w.pos)) }
+
+    let robotGroups = groups(bit, 0xffff & ~bit)
+    for p in design.parts {
+      let key = p.type == "wheel" ? "wheel:" + p.id : ownerKey(p)
+      let rec = robot.bodies.get(key) or robot.bodies.get("chassis")
+      let local = v3(p.pos).sub(rec.origin)
+      var q = qFromDeg(p.rot)
+      var desc = nil
+      match p.type {
+        "block" | "plate" | "distance" | "color" | "touch" | "servo" | "led" => { desc = RAPIER.ColliderDesc.cuboid(p.size[0] / 2, p.size[1] / 2, p.size[2] / 2) }
+        "cylinder" => { desc = RAPIER.ColliderDesc.cylinder(p.size[1] / 2, p.size[0] / 2) }
+        "sphere" => { desc = RAPIER.ColliderDesc.ball(p.size[0] / 2) }
+        "caster" => { desc = RAPIER.ColliderDesc.ball(p.radius) }
+        "wheel" => { desc = RAPIER.ColliderDesc.cylinder(p.width / 2, p.radius); q = q.clone().multiply(qZ90) }
+        "model" => {
+          if p.collider == "hull" and is_list(p.hull) and p.hull.length >= 12 {
+            let s = p.scale or 1
+            desc = RAPIER.ColliderDesc.convexHull(Float32Array(p.hull.map(v => v * s)))
+          }
+          if not desc and p.collider != "none" {
+            let sz = (p.size or [0.05, 0.05, 0.05]).map(v => v * (p.scale or 1) / 2)
+            desc = RAPIER.ColliderDesc.cuboid(Math.max(sz[0], 0.002), Math.max(sz[1], 0.002), Math.max(sz[2], 0.002))
+          }
+        }
+      }
+      if desc {
+        desc.setTranslation(local.x, local.y, local.z).setRotation(toR(q)).setCollisionGroups(robotGroups)
+        let mass = p.mass ?? DEFAULT_MASS?.[p.type]
+        if mass != nil { desc.setMass(mass) } else { desc.setDensity(p.type == "model" ? 300 : 550) }
+        desc.setFriction(p.type == "wheel" ? p.grip ?? 1.6 : p.type == "caster" ? 0.02 : 0.45)
+        if p.type == "caster" { desc.setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min) }
+        if p.type == "wheel" { desc.setFrictionCombineRule(RAPIER.CoefficientCombineRule.Max) }
+        let c = self.world.createCollider(desc, rec.body)
+        self.info.set(c.handle, { kind: "robot", color: p.color, robot: index })
+      }
+      if p.type == "wheel" { self._wheel(robot, p, rec) }
+      if p.type == "servo" { self._servo(robot, p, ownerKey(p)) }
+      if p.type == "distance" or p.type == "color" or p.type == "touch" { robot.sensors.push({ part: p, rec }) }
+      if p.type == "led" { robot.leds.push(p.port) }
+    }
+    self.robots.push(robot)
+  }
+
+  fn _wheel(robot, p, rec) {
+    let owner = robot.bodies.get(self._ownerKeyOf(robot, p)) or robot.bodies.get("chassis")
+    let axis = new Vector3(1, 0, 0).applyQuaternion(qFromDeg(p.rot)).normalize()
+    let anchor1 = v3(p.pos).sub(owner.origin)
+    let data = RAPIER.JointData.revolute(toV(anchor1), { x: 0, y: 0, z: 0 }, toV(axis))
+    let joint = self.world.createImpulseJoint(data, owner.body, rec.body, true)
+    joint.setContactsEnabled(false)
+    joint.configureMotorModel(RAPIER.MotorModel.ForceBased)
+    joint.setMotorMaxForce(p.torque ?? 2)
+    joint.configureMotorVelocity(0, WHEEL_GAIN)
+    let dir = p.direction == "inverted" ? -1 : p.direction == "normal" ? 1 : axis.x >= 0 ? 1 : -1
+    robot.wheels.push({ part: p, port: p.port, side: wheelSide(p), joint, rec, owner, axis, dir, cmd: 0, enc: 0 })
+    robot.encoders[p.port] = 0
+  }
+
+  fn _ownerKeyOf(robot, p) {
+    var cur = robot.parts.get(p.parent)
+    while cur {
+      if cur.type == "servo" { return "servo:" + cur.id }
+      cur = robot.parts.get(cur.parent)
+    }
+    return "chassis"
+  }
+
+  fn _servo(robot, p, ownerKey) {
+    let owner = robot.bodies.get(ownerKey) or robot.bodies.get("chassis")
+    let arm = robot.bodies.get("servo:" + p.id)
+    let axis = new Vector3(1, 0, 0).applyQuaternion(qFromDeg(p.rot)).normalize()
+    let anchor1 = v3(p.pos).sub(owner.origin)
+    let data = RAPIER.JointData.revolute(toV(anchor1), { x: 0, y: 0, z: 0 }, toV(axis))
+    let joint = self.world.createImpulseJoint(data, owner.body, arm.body, true)
+    joint.setContactsEnabled(false)
+    joint.setLimits(p.min * DEG, p.max * DEG)
+    joint.configureMotorModel(RAPIER.MotorModel.ForceBased)
+    joint.setMotorMaxForce(p.torque ?? 3)
+    joint.configureMotorPosition(p.start * DEG, SERVO_K, SERVO_D)
+    robot.servos.push({ part: p, port: p.port, joint, target: p.start, owner, arm, axis })
+  }
+
+  # ---------- commands ----------
+  fn applyCommands(index, cmd = {}) {
+    let robot = self.robots?.[index]
+    if not robot or robot.out { return }
+    if cmd.m {
+      for w in robot.wheels { if w.port in cmd.m { w.cmd = clampN(cmd.m[w.port], -100, 100) } }
+    }
+    if cmd.s {
+      for s in robot.servos {
+        if not (s.port in cmd.s) { continue }
+        s.target = clampN(cmd.s[s.port], s.part.min, s.part.max)
+        s.joint.configureMotorPosition(s.target * DEG, SERVO_K, SERVO_D)
+      }
+    }
+    if "led" in cmd { robot.led = cmd.led }
+  }
+
+  fn stopRobot(index) {
+    let robot = self.robots?.[index]
+    if not robot { return }
+    for w in robot.wheels { w.cmd = 0 }
+  }
+
+  # ---------- stepping ----------
+  fn step() {
+    for r in self.robots {
+      for w in r.wheels {
+        let omega = w.dir * (w.cmd / 100) * ((w.part.rpm or 220) * 2 * Math.PI / 60)
+        w.joint.configureMotorVelocity(omega, WHEEL_GAIN)
+      }
+    }
+    self.world.step()
+    self.t += DT
+    self.steps += 1
+    for r in self.robots {
+      for w in r.wheels {
+        let rel = self._relSpin(w)
+        w.enc += w.dir * rel * DT / DEG
+        r.encoders[w.port] = w.enc
+      }
+    }
+    self.rules.update()
+  }
+
+  fn _relSpin(w) {
+    let a = w.rec.body.angvel()
+    let b = w.owner.body.angvel()
+    let ax = w.axis.clone().applyQuaternion(quat(w.owner.body.rotation()))
+    return (a.x - b.x) * ax.x + (a.y - b.y) * ax.y + (a.z - b.z) * ax.z
+  }
+
+  # ---------- sensors ----------
+  fn partPose(rec, p) {
+    let bq = quat(rec.body.rotation())
+    let bt = rec.body.translation()
+    let pos = v3(p.pos).sub(rec.origin).applyQuaternion(bq).add(new Vector3(bt.x, bt.y, bt.z))
+    let q = bq.clone().multiply(qFromDeg(p.rot))
+    return { pos, q }
+  }
+
+  fn _ray(robot, origin, dir, maxToi) {
+    let ray = new RAPIER.Ray(toV(origin), toV(dir))
+    return self.world.castRay(ray, maxToi, true, nil, groups(0xffff, 0xffff & ~robot.bit))
+  }
+
+  fn readSensors(index) {
+    let robot = self.robots?.[index]
+    let out = {}
+    if not robot { return out }
+    for s in robot.sensors {
+      let p = s.part
+      let { pos, q } = self.partPose(s.rec, p)
+      let dir = new Vector3(0, 0, 1).applyQuaternion(q)
+      if p.type == "distance" {
+        let start = pos.clone().addScaledVector(dir, p.size[2] / 2)
+        let hit = self._ray(robot, start, dir, p.range or 2)
+        var d = hit ? hit.timeOfImpact * 100 : NO_HIT
+        if hit and self.noise { d += (Math.random() - 0.5) * self.noise }
+        out[p.port] = Math.round(d * 10) / 10
+      } else if p.type == "color" {
+        let start = pos.clone().addScaledVector(dir, p.size[2] / 2)
+        let hit = self._ray(robot, start, dir, p.range or 0.06)
+        var rgb = [0, 0, 0]
+        if hit {
+          let info = self.info.get(hit.collider.handle) ?? {}
+          var hex = info.color
+          if info.kind == "floor" {
+            let hp = start.clone().addScaledVector(dir, hit.timeOfImpact)
+            hex = floorColorAt(self.arena, hp.x, hp.z)
+          }
+          if hex {
+            rgb = hexToRgb(hex)
+            let fade = 1 - Math.min(0.45, hit.timeOfImpact / (p.range or 0.06) * 0.45)
+            rgb = rgb.map(c => Math.round(c * fade))
+          }
+        }
+        let name = hit ? classifyColor(rgb) : "none"
+        let light = Math.round((0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 2.55)
+        out[p.port] = { name, rgb, light }
+      } else if p.type == "touch" {
+        let half = { x: p.size[0] / 2 + 0.003, y: p.size[1] / 2 + 0.003, z: p.size[2] / 2 + 0.003 }
+        let shape = new RAPIER.Cuboid(half.x, half.y, half.z)
+        var touched = false
+        self.world.intersectionsWithShape(toV(pos), toR(q), shape, () => { touched = true; return false },
+          nil, groups(0xffff, 0xffff & ~robot.bit & ~G_FLOOR))
+        out[p.port] = touched
+      }
+    }
+    return out
+  }
+
+  # Sensor beams for drawing: [{ type, from, to, hit }]
+  fn debugRays(index) {
+    let robot = self.robots?.[index]
+    if not robot { return [] }
+    let out = []
+    for s in robot.sensors {
+      let p = s.part
+      if p.type == "touch" { continue }
+      let { pos, q } = self.partPose(s.rec, p)
+      let dir = new Vector3(0, 0, 1).applyQuaternion(q)
+      let start = pos.clone().addScaledVector(dir, p.size[2] / 2)
+      let max = p.range or (p.type == "color" ? 0.06 : 2)
+      let hit = self._ray(robot, start, dir, max)
+      let end = start.clone().addScaledVector(dir, hit ? hit.timeOfImpact : max)
+      out.push({ type: p.type, from: start.toArray(), to: end.toArray(), hit: bool(hit) })
+    }
+    return out
+  }
+
+  fn snapshot(index) {
+    let robot = self.robots?.[index]
+    if not robot { return nil }
+    let ch = robot.bodies.get("chassis").body
+    let q = quat(ch.rotation())
+    let f = new Vector3(0, 0, 1).applyQuaternion(q)
+    var heading = -Math.atan2(f.x, f.z) / DEG  # compass style: grows when turning right
+    heading = (heading % 360 + 360) % 360
+    let tilt = Math.asin(Math.max(-1, Math.min(1, f.y))) / DEG
+    let odoL = []
+    let odoR = []
+    for w in robot.wheels {
+      let cm = w.enc * DEG * (w.part.radius or 0.035) * 100
+      if w.side == "right" { odoR.push(cm) } else { odoL.push(cm) }
+    }
+    let avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0
+    let odo = (avg(odoL) + avg(odoR.length ? odoR : odoL)) / 2
+    let enc = {}
+    for k in Object.keys(robot.encoders) { enc[k] = Math.round(robot.encoders[k] * 10) / 10 }
+    return {
+      t: Math.round(self.t * 1000) / 1000,
+      sensors: self.readSensors(index),
+      enc, odo: Math.round(odo * 10) / 10,
+      gyro: Math.round(heading * 10) / 10,
+      tilt: Math.round(tilt * 10) / 10,
+      servo: Object.fromEntries(robot.servos.map(s => [s.port, s.target])),
+      out: robot.out
+    }
+  }
+
+  # Static description of a robot for the code runner.
+  fn robotInfo(index) {
+    let r = self.robots?.[index]
+    let by = t => r.design.parts.filter(p => p.type == t).map(p => p.port)
+    return {
+      name: r.name,
+      wheels: r.wheels.map(w => ({ port: w.port, side: w.side })),
+      distance: by("distance"), color: by("color"), touch: by("touch"),
+      servo: by("servo"), led: by("led"),
+      servoRange: Object.fromEntries(r.servos.map(s => [s.port, [s.part.min, s.part.max]]))
+    }
+  }
+
+  # Positions of all moving bodies, in a stable order (see dynamics).
+  fn transforms() {
+    let out = Float32Array(self.dynamics.length * 7)
+    self.dynamics.forEach((d, i) => {
+      let t = d.body.translation()
+      let q = d.body.rotation()
+      out.set([t.x, t.y, t.z, q.x, q.y, q.z, q.w], i * 7)
+    })
+    return out
+  }
+
+  # Puts a robot back on the field (lack of progress): position on the floor, heading in degrees.
+  fn placeRobot(index, x, z, heading = 0) {
+    let robot = self.robots?.[index]
+    if not robot { return }
+    let q = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), heading * DEG)
+    let base = new Vector3(x, robot.spawn.pos.y, z)
+    for rec in robot.bodies.values() {
+      let p = rec.origin.clone().applyQuaternion(q).add(base)
+      rec.body.setTranslation(toV(p), true)
+      rec.body.setRotation(toR(q), true)
+      rec.body.setLinvel({ x: 0, y: 0, z: 0 }, true)
+      rec.body.setAngvel({ x: 0, y: 0, z: 0 }, true)
+    }
+    robot.out = false
+  }
+
+  fn chassisSpeed(index) {
+    let v = self.robots?.[index]?.bodies.get("chassis").body.linvel()
+    return v ? Math.hypot(v.x, v.z) : 0
+  }
+
+  fn chassisHeading(index) {
+    let r = self.robots?.[index]?.bodies.get("chassis").body.rotation()
+    if not r { return 0 }
+    let f = new Vector3(0, 0, 1).applyQuaternion(quat(r))
+    return Math.atan2(f.x, f.z) / DEG
+  }
+
+  fn chassisPos(index) {
+    let t = self.robots?.[index]?.bodies.get("chassis").body.translation()
+    return t ? { x: t.x, y: t.y, z: t.z } : nil
+  }
+
+  fn free() {
+    try { self.world.free() } catch {
+      # already freed
+    }
+  }
+}
+
+fn quat(r) { return new Quaternion(r.x, r.y, r.z, r.w) }
+fn clampN(v, a, b) { let n = Number(v); return Number.isFinite(n) ? Math.min(b, Math.max(a, n)) : 0 }

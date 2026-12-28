@@ -1,0 +1,157 @@
+# Draws a running match (local or received from a live broadcast).
+use js "three" as THREE
+use "./meshes" { buildArena, buildObjectMesh, buildRobotBodies }
+use "../core/arenas" { getArena }
+use "../core/robot" { normalizeDesign }
+
+pub fn label(text, color) {
+  let c = document.createElement("canvas")
+  c.width = 256
+  c.height = 64
+  let g = c.getContext("2d")
+  g.fillStyle = "rgba(15,18,25,0.78)"
+  g.beginPath()
+  g.roundRect(4, 8, 248, 48, 22)
+  g.fill()
+  g.fillStyle = color
+  g.beginPath()
+  g.arc(34, 32, 10, 0, Math.PI * 2)
+  g.fill()
+  g.fillStyle = "#fff"
+  g.font = "600 26px system-ui, sans-serif"
+  g.textBaseline = "middle"
+  g.fillText(String(text).slice(0, 14), 54, 33)
+  let tex = new THREE.CanvasTexture(c)
+  tex.colorSpace = THREE.SRGBColorSpace
+  let s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }))
+  s.scale.set(0.2, 0.05, 1)
+  s.renderOrder = 10
+  return s
+}
+
+pub class SimScene {
+  fn init(viewport) {
+    self.vp = viewport
+    self.root = new THREE.Group()
+    viewport.scene.add(self.root)
+    self.nodes = []
+    self.labels = []
+    self.rays = new THREE.Group()
+    self.root.add(self.rays)
+    self.follow = -1
+    self.prev = nil
+    self.next = nil
+    self.alpha = 1
+  }
+
+  fn load({ arena, robots, keys }) {
+    self.clear()
+    let a = is_str(arena) ? getArena(arena) : arena
+    self.arena = a
+    self.root.add(buildArena(a))
+    self.vp.setShadowArea(Math.max(...a.size))
+    let objMeshes = (a.objects ?? []).map(o => buildObjectMesh(o))
+    let robotGroups = robots.map(r => buildRobotBodies(normalizeDesign(r.design)))
+    self.leds = robots.map(() => [])
+    robotGroups.forEach((groups, i) => groups.forEach(g => g.traverse(o => { if o.userData.led { self.leds[i].push(o) } })))
+    self.nodes = keys.map(k => {
+      var obj = nil
+      if k.startsWith("obj:") { obj = objMeshes?.[Number(k.slice(4))] } else {
+        let m = RegExp(r"^r(\d+):(.+)$").exec(k)
+        if m != nil { obj = robotGroups?.[Number(m[1])]?.get(m[2]) }
+      }
+      obj = obj ?? new THREE.Group()
+      self.root.add(obj)
+      return obj
+    })
+    self.labels = robots.map((r, i) => {
+      let s = label(r.name or "Robot {i + 1}", r.color or (i ? "#e04f5f" : "#2f6fed"))
+      self.root.add(s)
+      return s
+    })
+    self.chassisIndex = robots.map((_, i) => keys.indexOf("r{i}:chassis"))
+    let [W, D] = a.size
+    self.vp.camera.position.set(W * 0.45, Math.max(W, D) * 0.55, D * 0.75)
+    self.vp.controls.target.set(0, 0, 0)
+  }
+
+  # transforms: Float32Array of 7 numbers per node
+  fn apply(tf) {
+    for i in 0..self.nodes.length {
+      let n = self.nodes[i]
+      let o = i * 7
+      if o + 6 >= tf.length { break }
+      n.position.set(tf[o], tf[o + 1], tf[o + 2])
+      n.quaternion.set(tf[o + 3], tf[o + 4], tf[o + 5], tf[o + 6])
+    }
+    self.labels.forEach((s, i) => {
+      let ci = self.chassisIndex[i]
+      if ci < 0 { return }
+      s.position.set(tf[ci * 7], tf[ci * 7 + 1] + 0.16, tf[ci * 7 + 2])
+    })
+    if self.follow >= 0 {
+      let ci = self.chassisIndex[self.follow]
+      if ci >= 0 {
+        let t = new THREE.Vector3(tf[ci * 7], tf[ci * 7 + 1], tf[ci * 7 + 2])
+        let delta = t.clone().sub(self.vp.controls.target)
+        self.vp.controls.target.add(delta)
+        self.vp.camera.position.add(delta)
+      }
+    }
+  }
+
+  # Smooth playback for live viewers: push frames, call update(dt) each render.
+  fn pushFrame(tf) {
+    self.prev = self.next or tf
+    self.next = tf
+    self.alpha = 0
+  }
+  fn update(dt, frameInterval = 1 / 20) {
+    if not self.next { return }
+    self.alpha = Math.min(1, self.alpha + dt / frameInterval)
+    let a = self.prev
+    let b = self.next
+    let out = Float32Array(b.length)
+    let qa = new THREE.Quaternion()
+    let qb = new THREE.Quaternion()
+    for i in 0..b.length step 7 {
+      for k in 0..3 { out[i + k] = a[i + k] + (b[i + k] - a[i + k]) * self.alpha }
+      qa.set(a[i + 3], a[i + 4], a[i + 5], a[i + 6])
+      qb.set(b[i + 3], b[i + 4], b[i + 5], b[i + 6])
+      qa.slerp(qb, self.alpha)
+      out[i + 3] = qa.x
+      out[i + 4] = qa.y
+      out[i + 5] = qa.z
+      out[i + 6] = qa.w
+    }
+    self.apply(out)
+  }
+
+  fn setLed(i, color) {
+    for m in self.leds?.[i] ?? [] {
+      let c = new THREE.Color(color or "#333333")
+      m.material.color.copy(c)
+      m.material.emissive.copy(c)
+      m.material.emissiveIntensity = color ? 1.4 : 0.1
+    }
+  }
+
+  fn showRays(list) {
+    while self.rays.children.length { let c = self.rays.children.pop(); c.geometry.dispose() }
+    for r in list ?? [] {
+      let geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(...r.from), new THREE.Vector3(...r.to)])
+      let color = r.type == "color" ? "#ffe14d" : r.hit ? "#2bd96b" : "#ff5a5a"
+      self.rays.add(new THREE.Line(geo, new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.85 })))
+    }
+  }
+
+  fn clear() {
+    self.root.clear()
+    self.rays = new THREE.Group()
+    self.root.add(self.rays)
+    self.nodes = []
+    self.labels = []
+    self.next = nil
+    self.prev = nil
+  }
+}

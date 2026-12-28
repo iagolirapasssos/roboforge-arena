@@ -1,0 +1,189 @@
+# Runs matches in the browser with a 3D view, a scoreboard and live hooks.
+use "../render/viewport" { Viewport }
+use "../render/simscene" { SimScene }
+use "../runtime/match" { Match }
+use "../core/sim" { initPhysics, Simulation, DT }
+use "../core/arenas" { getArena }
+use "../runtime/browser-worker"
+use "../i18n" { t, getLang }
+use "../ui/dom" { el, ic }
+
+var audio = nil
+fn beep(freq = 880, ms = 150) {
+  try {
+    if not audio { audio = AudioContext() }
+    let o = audio.createOscillator()
+    let g = audio.createGain()
+    o.frequency.value = Math.max(80, Math.min(4000, freq))
+    g.gain.value = 0.06
+    o.connect(g).connect(audio.destination)
+    o.start()
+    o.stop(audio.currentTime + Math.min(2, ms / 1000))
+  } catch {
+    # no audio
+  }
+}
+
+pub fn fmtTime(s) {
+  if s == nil { return "--:--" }
+  let m = Math.floor(s / 60)
+  let r = Math.floor(s % 60)
+  return "{m}:{String(r).padStart(2, "0")}"
+}
+
+pub class ArenaRunner {
+  fn init(container, opts = {}) {
+    self.container = container
+    container.classList.add("arena-stage")
+    self.vp = Viewport(container, { capture: true })
+    self.scene = SimScene(self.vp)
+    self.board = el("div", { class: "scoreboard" })
+    self.banner = el("div", { class: "banner", hidden: true })
+    container.append(self.board, self.banner)
+    self.speed = 1
+    self.showRays = true
+    self.match = nil
+    self.events = opts.events ?? {}
+    self.listeners = opts.listeners ?? {}  # onFrame(transforms, status), onSetup(setup)
+    self.vp.onFrame.push(dt => self._frame(dt))
+  }
+
+  # Draws the arena with robots at their start positions.
+  async fn preview(comp, robots) {
+    await initPhysics()
+    if self.match?.running { return }
+    self.stop()
+    let sim = Simulation(comp.arena, robots.map(r => ({ design: r.design, name: r.name })), { comp })
+    self._load(comp, robots, sim)
+    self.scene.apply(sim.transforms())
+    self.scene.showRays(self.showRays ? sim.robots.flatMap((_, i) => sim.debugRays(i)) : [])
+    self._board(sim.rules.status, comp, robots)
+    sim.free()
+  }
+
+  fn _load(comp, robots, sim) {
+    let setup = {
+      arena: comp.arena, comp,
+      robots: robots.map((r, i) => ({ name: r.name, color: r.color or (i ? "#e04f5f" : "#2f6fed"), design: r.design })),
+      keys: sim.dynamics.map(d => d.key)
+    }
+    self.setup = setup
+    self.scene.load(setup)
+    self.listeners.onSetup?.(setup)
+  }
+
+  async fn start(comp, robots, extra = {}) {
+    self.stop()
+    self.comp = comp
+    self.robots = robots
+    self.banner.hidden = true
+    let ev = self.events
+    let m = Match({
+      comp, robots, lang: getLang(), seed: extra.seed, remote: extra.remote,
+      events: {
+        onLog: (i, text, tm) => ev.onLog?.(i, text, tm),
+        onClear: i => ev.onClear?.(i),
+        onError: (i, e) => ev.onError?.(i, e),
+        onDone: i => ev.onDone?.(i),
+        onLine: (i, line, block) => ev.onLine?.(i, line, block),
+        onBeep: (i, [f, ms]) => { if not extra.mute { beep(f, ms) } },
+        onLed: (i, c) => self.scene.setLed(i, c),
+        onRuleEvent: e => ev.onRuleEvent?.(e),
+        onEnd: s => { self._ended(s) }
+      }
+    })
+    await m.prepare()
+    self.match = m
+    self._load(comp, robots, m.sim)
+    self.scene.apply(m.sim.transforms())
+    self.acc = 0
+    self.busy = false
+    self.paused = false
+    self.lastSent = 0
+    ev.onStart?.()
+    return m
+  }
+
+  async fn _frame(dt) {
+    let m = self.match
+    if not m or not m.running or self.paused or self.busy { return }
+    self.busy = true
+    try {
+      self.acc = Math.min(self.acc + dt * self.speed, DT * 24)
+      var n = 0
+      while self.acc >= DT and m.running and n < 24 {
+        await m.step()
+        self.acc -= DT
+        n += 1
+      }
+      let tf = m.sim.transforms()
+      self.scene.apply(tf)
+      if self.showRays and m.sim { self.scene.showRays(m.sim.robots.flatMap((_, i) => m.sim.debugRays(i))) }
+      let st = m.sim.rules.status
+      self._board(st, self.comp, self.robots)
+      self.events.onTick?.(m)
+      let now = performance.now()
+      if now - self.lastSent > 50 { self.lastSent = now; self.listeners.onFrame?.(tf, st) }
+    } finally {
+      self.busy = false
+    }
+  }
+
+  fn _ended(st) {
+    self.listeners.onFrame?.(self.match?.sim?.transforms(), st)
+    self._board(st, self.comp, self.robots)
+    self.showResult(st, self.robots)
+    self.events.onEnd?.(st)
+  }
+
+  fn showResult(st, robots) {
+    let reason = t("reason_" + (st.reason or "stopped"))
+    var head = nil
+    if st.winner != nil and robots.length > 1 { head = t("winner_is", { name: robots?.[st.winner]?.name or "?" }) } else if robots.length > 1 { head = t("draw") } else { head = t("finished") }
+    self.banner.replaceChildren(el("h2", {}, head), el("p", {}, reason), robots.length == 1 ? el("p", { class: "big" }, "{st.scores[0]} {t("points")}") : "")
+    self.banner.hidden = false
+  }
+
+  fn _board(st, comp, robots) {
+    if not st { return }
+    let lang = getLang()
+    let name = comp?.name?.[lang] or comp?.name?.en or ""
+    let rows = robots.map((r, i) => el("div", { class: "sb-row" },
+      el("span", { class: "dot", style: "background:{r.color or (i ? "#e04f5f" : "#2f6fed")}" }),
+      el("span", { class: "sb-name" }, r.name or "Robot {i + 1}"),
+      el("b", {}, String(st.scores?.[i] ?? 0)),
+      st.progress?.[i] ? el("span", { class: "sb-prog" }, "{st.progress[i]}%") : ""))
+    let notes = (st.notes ?? []).map(n => el("span", { class: "chip" }, "{t("note_" + n.key)}: {n.value}"))
+    self.board.replaceChildren(
+      el("div", { class: "sb-head" }, el("span", {}, name), el("span", { class: "clock" }, ic("timer"), fmtTime(st.timeLeft ?? st.t))),
+      ...rows, notes.length ? el("div", { class: "sb-notes" }, ...notes) : "")
+  }
+
+  fn stop() {
+    if self.match { self.match.dispose(); self.match = nil }
+  }
+  fn setPaused(p) { self.paused = p }
+  fn setCamera(mode) {
+    self.scene.follow = mode == "follow" ? 0 : -1
+    let a = is_object(self.setup?.arena) ? self.setup.arena : getArena(self.setup?.arena or "free")
+    let [W, D] = a.size
+    if mode == "top" { self.vp.camera.position.set(0, Math.max(W, D) * 1.15, 0.001); self.vp.controls.target.set(0, 0, 0) }
+    if mode == "free" { self.vp.camera.position.set(W * 0.45, Math.max(W, D) * 0.55, D * 0.75); self.vp.controls.target.set(0, 0, 0) }
+  }
+  fn record() {
+    let stream = self.vp.renderer.domElement.captureStream(30)
+    let rec = MediaRecorder(stream, { mimeType: MediaRecorder.isTypeSupported("video/webm;codecs=vp9") ? "video/webm;codecs=vp9" : "video/webm" })
+    let chunks = []
+    rec.ondataavailable = e => chunks.push(e.data)
+    rec.onstop = () => {
+      let a = el("a", { href: URL.createObjectURL(Blob(chunks, { type: "video/webm" })), download: "roboforge-match.webm" })
+      document.body.append(a)
+      a.click()
+      a.remove()
+    }
+    rec.start()
+    return rec
+  }
+  fn show() { self.vp.active = true; self.vp.resize() }
+  fn hide() { self.vp.active = false }
+}
