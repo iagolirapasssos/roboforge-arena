@@ -7,7 +7,7 @@ pub let DOCS = [
 
 # Primeiros passos
 
-O RoboForge Arena é uma plataforma de competição de robôs em 3D que roda no navegador. Tudo é feito em JavaScript: abre em poucos segundos, funciona em computadores simples da escola e pode ser **instalado como aplicativo** (botão :icon:install_desktop: no topo, quando o navegador oferecer).
+O RoboForge Arena é uma plataforma de competição de robôs em 3D que roda no navegador. Ele é feito em VelloScript: abre em poucos segundos, funciona em computadores simples da escola e pode ser **instalado como aplicativo** (botão :icon:install_desktop: no topo, quando o navegador oferecer).
 
 ![Visão geral](./docs/overview.gif)
 
@@ -38,7 +38,7 @@ Cada projeto guarda **um robô e seus programas** (um em cada linguagem). O bot�
 
 # First steps
 
-RoboForge Arena is a 3D robot competition platform that runs in the browser. Everything is JavaScript: it opens in seconds, runs on simple school computers and can be **installed as an app** (the :icon:install_desktop: button at the top, when the browser offers it).
+RoboForge Arena is a 3D robot competition platform that runs in the browser. It is written in VelloScript: it opens in seconds, runs on simple school computers and can be **installed as an app** (the :icon:install_desktop: button at the top, when the browser offers it).
 
 ![Overview](./docs/overview.gif)
 
