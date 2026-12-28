@@ -2,6 +2,8 @@
 
 **Build, program and compete with 3D robots in the browser.** A free robot competition platform for schools, written entirely in JavaScript: it opens in seconds, runs on simple computers and phones, and installs as an app (PWA) that keeps working offline.
 
+<a href="https://buy.stripe.com/14A8wO2Efb9teHd2JK04802"><img src=".github/donate.svg" width="236" height="48" alt="Donate with Stripe"></a>
+
 ![RoboForge Arena](https://raw.githubusercontent.com/iagolirapasssos/roboforge-arena/ci-shots/home.png)
 
 ## Features
@@ -62,7 +64,9 @@ Windows, macOS, Linux, Android and iOS builds are on the [Releases](https://gith
 
 ## Support the project
 
-RoboForge Arena is free for schools and students. If it helps you, you can donate any amount: [donate with Stripe](https://buy.stripe.com/14A8wO2Efb9teHd2JK04802).
+RoboForge Arena is free for schools and students. If it helps you, you can donate any amount.
+
+<a href="https://buy.stripe.com/14A8wO2Efb9teHd2JK04802"><img src=".github/donate.svg" width="236" height="48" alt="Donate with Stripe"></a>
 
 ## License
 
