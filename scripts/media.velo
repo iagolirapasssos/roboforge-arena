@@ -393,6 +393,12 @@ await step("mobile", async () => {
   await shot("mobile-home")
   await go("#/program", 3000)
   await shot("mobile-program")
+  await page.evaluate(() => window.__rfa.views.program.setLang("blocks"))
+  await page.waitForTimeout(900)
+  await shot("mobile-blocks")
+  await page.evaluate(() => window.__rfa.views.program.blocks.ed.toggle_shelf(true))
+  await page.waitForTimeout(500)
+  await shot("mobile-drawers")
 })
 
 writeFileSync(join(out, "report.txt"), steps.join("\n") + "\n\nerrors:\n" + errors.join("\n") + "\n\nhints:\n" + hints.join("\n"))
