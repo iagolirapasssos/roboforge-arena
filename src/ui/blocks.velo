@@ -54,14 +54,22 @@ pub class BlocksEditor {
 
   # json: what the project saved (this editor's document, or the one of the old editor). code: VelloScript, used
   # when there is no document yet, as in a new project or an example.
-  fn load(json, code = "") {
+  # keep: a teammate changed the program that is open, so the view stays where it is.
+  fn load(json, code = "", keep = false) {
     self.loading = true
     clearTimeout(self.t)
     try {
       if self.lang != getLang() { self.ed.destroy(); self.build() }
+      let view = { ...self.ed.view }
+      let sheet = self.ed.sheet_at
       let doc = json ? openBlocks(json, self.lang) : nil
       if doc { self.ed.load(doc) } else if code.trim() { self.ed.load(codeToBlocks(code, self.lang)) } else { self.ed.start_new() }
       if not json or json.format != "cordel" { self.ed.tidy(true) }
+      if keep and doc {
+        if sheet > 0 and sheet < doc.sheets.length { self.ed.go_sheet(sheet) }
+        self.ed.view = view
+        self.ed.apply_view()
+      }
     } finally { self.loading = false }
   }
 

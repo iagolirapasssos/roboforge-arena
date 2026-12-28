@@ -110,7 +110,7 @@ pub class ProgramView {
     self.unsub = p.onChange(origin => {
       if origin != "blocks" and origin != "local" and self.lang == "blocks" and p.lang == "blocks" {
         let json = p.blocksJson
-        if json and JSON.stringify(json) != JSON.stringify(self.blocks.json()) { self.blocks.load(json, p.blocksCode) }
+        if json and JSON.stringify(json) != JSON.stringify(self.blocks.json()) { self.blocks.load(json, p.blocksCode, true) }
       }
       if p.lang != self.lang { self.setLang(p.lang, false) }
     })
