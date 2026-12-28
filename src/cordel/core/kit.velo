@@ -198,6 +198,15 @@ pub class Kit {
     return false
   }
 
+  # Does this kind of block have the gear, where people choose its parts and their order?
+  # Blocks with one simple extra part need only the plus button.
+  fn has_gear(type_id) {
+    let list = self.blocks[type_id]?.clauses ?? []
+    return list.length > 1 or list.some(c => c.many == true)
+  }
+  # The clauses that this block can still receive.
+  fn free_clauses(block) = (self.blocks[block.type]?.clauses ?? []).filter(c => c.many == true or not (block.clauses ?? []).includes(c.id))
+
   fn rows_of(text) {
     if self.says[text] == nil { self.says[text] = read_say(text) }
     return self.says[text]

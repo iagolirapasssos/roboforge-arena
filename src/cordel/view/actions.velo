@@ -3,7 +3,7 @@ use "./el" { h, icon }
 use "./draw" { sentence, title_of, draw_thread }
 use "./style" { CSS }
 use "../core/util" { uid, clone, same, pick, base_name, del, drop_from }
-use "../core/doc" { find, take, put_thread, put_body, put_slot, copy_blocks, with_ids, fill, walk, walk_doc, walk_inside, add_var, var_by_name, var_uses, var_name, add_clause, drop_clause, drop_item, new_sheet }
+use "../core/doc" { find, take, put_thread, put_body, put_slot, copy_blocks, with_ids, fill, walk, walk_doc, walk_inside, add_var, var_by_name, var_uses, var_name, add_clause, drop_clause, move_clause, drop_item, new_sheet }
 use "../core/to_blocks" { expression_to_block, code_to_doc }
 use "../core/generate" { generate }
 
@@ -272,7 +272,38 @@ pub fn install(ed) {
     add_clause(b, kit.spec(b.type), cid)
     fill(kit, doc, b, ed.lang)
   })
-  ed.remove_clause = (id, i) => ed.change("part", doc => drop_clause(find(doc, id).block, i))
+  # The blocks that were in the removed part stay on the canvas, beside their string.
+  ed.remove_clause = (id, i) => {
+    var left = []
+    ed.change("part", doc => {
+      left = drop_clause(find(doc, id).block, i)
+      ed.set_aside(doc, id, left)
+    })
+    if left.length > 0 { ed.toast(ed.say("set_aside")) }
+  }
+  ed.move_clause = (id, from, to) => {
+    if from != to { ed.change("part", doc => { move_clause(find(doc, id).block, from, to) }) }
+  }
+  # Give each of these lists of blocks a string of its own, in a free place beside the string of a block.
+  ed.set_aside = (doc, id, lists) => {
+    let at = find(doc, id)
+    let x = at.thread.x + (ed.drawn[at.thread.id]?.el.offsetWidth ?? 260) + 40
+    var y = at.thread.y
+    for list in lists {
+      let tall = 44 * list.length + 20
+      for _ in 0..40 {
+        let hit = at.sheet.threads.some(t => {
+          let el = ed.drawn[t.id]?.el
+          let w = el?.offsetWidth ?? 200
+          let hh = el?.offsetHeight ?? 44 * t.blocks.length + 20
+          return x < t.x + w and x + 160 > t.x and y < t.y + hh and y + tall > t.y
+        })
+        if not hit { break }
+        y += 40
+      }
+      put_thread(at.sheet, x, y, list)
+    }
+  }
   ed.count_part = (id, name, by) => ed.change("part", doc => {
     let b = find(doc, id).block
     let info = kit.spec(b.type).repeat[name]
@@ -613,6 +644,7 @@ pub fn install(ed) {
     if swaps.length > 0 { items.push({label: ed.say("swap") + "...", icon: "swap_horiz", run: () => ed.menu(anchor, swaps.map(s => ({label: title_of(kit, s.id, ed.lang), run: () => ed.swap(id, s.id)})), {search: swaps.length > 9})}) }
     if ed.can_wrap() { items.push({label: ed.say("wrap") + "...", icon: "select_all", run: () => ed.menu(anchor, ed.wrappers().map(s => ({label: title_of(kit, s.id, ed.lang), run: () => ed.wrap(s.id)})), {search: true})}) }
     if one and spec != nil and spec.role != "start" and kit.names(b, ed.doc).some(x => x.t == "body") { items.push({label: ed.say("unwrap"), icon: "move_up", run: () => ed.unwrap(id)}) }
+    if one and kit.has_gear(b.type) and b.fold != true { items.push({label: ed.say("parts") + "...", icon: "settings", run: () => ed.open_parts(id)}) }
     if one { items.push({label: ed.say("note") + "...", icon: "sticky_note_2", run: () => ed.edit_note(id)}) }
     if one and spec?.role != "value" { items.push({label: ed.say(b.stop == true ? "no_stop" : "stop_here"), icon: "pause_circle", run: () => ed.toggle("stop", [id])}) }
     items.push({label: ed.say(b.off == true ? "turn_on" : "turn_off"), icon: "visibility_off", keys: "Ctrl /", run: () => ed.toggle("off")})

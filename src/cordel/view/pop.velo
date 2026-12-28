@@ -38,6 +38,8 @@ pub fn install(ed) {
     }
   }
   ed.listen(document, "pointerdown", e => {
+    # a button that opens and closes its own window does both by itself
+    if e.target.closest?.("[aria-haspopup='dialog'][aria-expanded='true']") != nil { return nil }
     if ed.pops.length > 0 and not ed.pops.some(p => p.box.contains(e.target)) { ed.close_pop() }
   }, true)
 

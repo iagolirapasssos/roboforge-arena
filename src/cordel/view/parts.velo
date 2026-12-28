@@ -1,0 +1,199 @@
+# The gear of a block: a small window with the parts of the block, one per line, in the order they run.
+# People add parts ("else if", "else", "case"...), take them away and change their order.
+# Each line says what the block says, so it is easy to know which part is which.
+use "./el" { h, icon, icon_button }
+use "./draw" { row_words, look_of }
+use "../core/util" { pick, safe_color, same }
+use "../core/doc" { can_move_clause }
+
+pub fn install(ed) {
+  let kit = ed.kit
+  var open = nil      # {id, wrap, lines, adds, box, focus, held}
+
+  # The block that has the window open, if any.
+  ed.parts_of = () => open?.id
+
+  # Open the window of a block, or close it when it is already open.
+  ed.open_parts = id => {
+    if open?.id == id { return ed.close_pop() }
+    ed.close_pop()
+    let b = ed.block(id)
+    if b == nil or ed.opts.readonly == true or not kit.has_gear(b.type) or b.fold == true { return nil }
+    ed.select(id)
+    let lines = h("div", {class: "cd-plines", role: "list"})
+    let adds = h("div", {class: "cd-padd"})
+    let title = h("header", {}, icon("settings", 17), h("span", {}, ed.say("parts")), icon_button("close", ed.say("close"), () => ed.close_pop()))
+    let wrap = h("div", {class: "cd-parts", role: "dialog", "aria-label": ed.say("parts")}, title, lines, adds)
+    wrap.style.setProperty("--c", safe_color(look_of(kit, b, ed.doc).color) ?? "#6b7280")
+    open = {id: id, wrap: wrap, lines: lines, adds: adds}
+    paint()
+    open.box = ed.pop(card() ?? {x: 40, y: 40}, wrap, {closed: () => {
+      open = nil
+      let g = gear(id)
+      if g != nil {
+        g.setAttribute("aria-expanded", "false")
+        if document.activeElement == nil or same(document.activeElement, document.body) { g.focus({preventScroll: true}) }
+      }
+    }})
+    gear(id)?.setAttribute("aria-expanded", "true")
+    place()
+    first_button()?.focus({preventScroll: true})
+  }
+
+  let gear = id => {
+    let el = ed.el_of(id)
+    return el == nil ? nil : [...el.querySelectorAll(".cd-gear")].find(g => same(g.closest(".cd-b"), el))
+  }
+  let card = () => ed.el_of(open?.id)?.querySelector(".cd-card")
+  let first_button = () => open?.adds.querySelector("button:not(:disabled)") ?? open?.wrap.querySelector("button:not(:disabled)")
+
+  # Beside the block, so both can be seen. On small screens, at the bottom.
+  let place = () => {
+    let c = card()
+    if c == nil or open?.box == nil { return nil }
+    let r = c.getBoundingClientRect()
+    let box = open.box
+    let w = box.offsetWidth
+    let hh = box.offsetHeight
+    let vw = window.innerWidth
+    let vh = window.innerHeight
+    let after = r.right + 12
+    let before = r.left - w - 12
+    let [x1, x2] = ed.rtl ? [before, after] : [after, before]
+    let ok = x => x >= 8 and x + w <= vw - 8
+    if ok(x1) or ok(x2) {
+      box.style.left = "{ok(x1) ? x1 : x2}px"
+      box.style.top = "{clamp(r.top, 8, max(8, vh - hh - 8))}px"
+    } else {
+      box.style.left = "{max(8, (vw - w) / 2)}px"
+      box.style.top = "{max(8, vh - hh - 10)}px"
+    }
+  }
+
+  let paint = () => {
+    let b = ed.block(open.id)
+    let spec = kit.spec(b.type)
+    # the keyboard stays where it was: on the same button of the same part
+    let key = open.focus ?? (open.wrap.contains(document.activeElement) ? document.activeElement.dataset.key : nil)
+    open.focus = nil
+    let button = (name, label, k, run, off = false) => {
+      let x = icon_button(name, label, run)
+      x.dataset.key = k
+      if off { x.disabled = true }
+      return x
+    }
+    let rows = kit.layout(b, ed.lang, ed.doc)
+    let words = clause => {
+      let out = []
+      for r in rows {
+        if r.clause != clause { continue }
+        if r.items[0].t == "body" { break }
+        out.push(row_words(kit, b, r, ed.lang, ed.doc))
+      }
+      return out.join(" ")
+    }
+    let top = words(nil)
+    let made = [h("div", {class: "cd-pline main", role: "listitem"}, h("span", {title: top}, top))]
+    for i, cid in b.clauses ?? [] {
+      let c = spec.clauses.find(x => x.id == cid)
+      if c == nil { continue }
+      let text = words(i)
+      let line = h("div", {class: "cd-pline", role: "listitem"})
+      line.dataset.at = str(i)
+      line.dataset.kind = cid
+      let up = can_move_clause(b, i, -1)
+      let down = can_move_clause(b, i, 1)
+      if up or down {
+        let hold = h("div", {class: "cd-hold", title: ed.say("drag_part")}, icon("drag_indicator", 18))
+        hold.addEventListener("pointerdown", e => grab(e, hold, line, i))
+        line.append(hold)
+      }
+      line.append(h("span", {title: text}, text))
+      if up or down {
+        line.append(button("arrow_upward", "{ed.say("move_up")}: {text}", "up{i}", () => move(i, i - 1, "up"), not up))
+        line.append(button("arrow_downward", "{ed.say("move_down")}: {text}", "down{i}", () => move(i, i + 1, "down"), not down))
+      }
+      if c.required != true {
+        line.append(button("close", "{ed.say("remove_part")}: {text}", "remove{i}", () => {
+          ed.tell(text + " " + ed.say("said_removed"))
+          ed.remove_clause(open.id, i)
+        }))
+      }
+      made.push(line)
+    }
+    open.lines.replaceChildren(...made)
+    let free = kit.free_clauses(b)
+    open.adds.replaceChildren(...spec.clauses.filter(c => c.required != true or free.includes(c)).map(c => {
+      let label = pick(c.label ?? c.id, ed.lang)
+      let x = h("button", {type: "button", class: "cd-btn small"}, icon("add", 16), label)
+      x.dataset.key = "add " + c.id
+      if not free.includes(c) { x.disabled = true }
+      x.addEventListener("click", () => {
+        ed.add_clause(open.id, c.id)
+        ed.tell(label + " " + ed.say("said_added"))
+        [...(open?.lines.children ?? [])].filter(x => x.dataset.kind == c.id).at(-1)?.scrollIntoView({block: "nearest"})
+      })
+      return x
+    }))
+    if key != nil {
+      let same_one = [...open.wrap.querySelectorAll("button:not(:disabled)")].find(x => x.dataset.key == key)
+      let next = same_one ?? first_button()
+      next?.focus({preventScroll: true})
+    }
+  }
+
+  let move = (from, to, way) => {
+    # at the end of the way, the button that still works gets the keyboard
+    let b = ed.block(open.id)
+    let more = can_move_clause(b, to, to > from ? 1 : -1)
+    open.focus = (more ? way : (way == "up" ? "down" : "up")) + str(to)
+    ed.move_clause(open.id, from, to)
+    ed.tell(ed.say("said_moved"))
+  }
+
+  # Dragging a line: the others make room while the finger or the mouse moves.
+  let grab = (e, hold, line, from) => {
+    if e.button != 0 { return nil }
+    e.preventDefault()
+    hold.setPointerCapture(e.pointerId)
+    line.classList.add("cd--dragging")
+    open.wrap.classList.add("cd--dragging")
+    var to = from
+    var e_y = e.clientY
+    let passed = (other, down) => {
+      if other?.dataset.kind != line.dataset.kind { return false }
+      let r = other.getBoundingClientRect()
+      return down ? e_y > r.top + r.height / 2 : e_y < r.top + r.height / 2
+    }
+    let go = m => {
+      e_y = m.clientY
+      while passed(line.previousElementSibling, false) {
+        line.after(line.previousElementSibling)
+        to -= 1
+      }
+      while passed(line.nextElementSibling, true) {
+        line.before(line.nextElementSibling)
+        to += 1
+      }
+    }
+    let drop = done => {
+      hold.removeEventListener("pointermove", go)
+      open?.wrap.classList.remove("cd--dragging")
+      line.classList.remove("cd--dragging")
+      if open == nil { return nil }
+      if done and to != from { ed.move_clause(open.id, from, to) } else { paint() }
+    }
+    hold.addEventListener("pointermove", go)
+    hold.addEventListener("pointerup", () => drop(true), {once: true})
+    hold.addEventListener("pointercancel", () => drop(false), {once: true})
+  }
+
+  # undo, redo and every other change show here too
+  ed.on("render", () => {
+    if open == nil { return nil }
+    let b = ed.block(open.id)
+    if b == nil or b.fold == true or not kit.has_gear(b.type) { return ed.close_pop() }
+    paint()
+    place()
+  })
+}

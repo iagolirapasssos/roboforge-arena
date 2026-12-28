@@ -207,6 +207,80 @@ await step("blocks-by-hand", async () => {
   let code = await page.evaluate(() => window.__rfa.project.program().source)
   if not RegExp(r"(frente|forward|adelante)\(50\)").test(code) { throw Error("the block was not saved: {code}") }
 })
+# The gear of the "if" block: parts added, moved and taken away, on a computer and with a finger on a phone.
+let IF_GEAR = ".cd-stage .cd-b[data-type='decide.if'] .cd-gear"
+let gearCode = p => p.evaluate(() => window.__rfa.views.program.blocks.code().replace(RegExp("\\s+", "g"), " ").trim())
+let expectCode = async (p, want, what) => { let got = await gearCode(p); if got != want { throw Error("{what}: {got}") } }
+let openIf = (p, code) => p.evaluate(code => {
+  let v = window.__rfa.views.program
+  v.setLang("blocks")
+  v.blocks.load(nil, code)
+}, code)
+await step("blocks-gear", async () => {
+  await go("#/program", 2500)
+  await openIf(page, "if distance(1) < 10 \{\n  stop()\n} else if distance(1) < 30 \{\n  forward(20)\n}")
+  await page.waitForTimeout(600)
+  let cmd = await page.evaluate(() => window.__rfa.views.program.blocks.code().match(RegExp("[a-zA-Z]+(?=\\()", "g")))
+  let [dist, stop, _, fwd] = cmd
+  await page.click(IF_GEAR)
+  await page.waitForSelector(".cd-parts")
+  await page.click(".cd-padd button >> nth=0")
+  await page.click(".cd-padd button >> nth=1")
+  await expectCode(page, "if {dist}(1) < 10 \{ {stop}() } else if {dist}(1) < 30 \{ {fwd}(20) } else if false \{ } else \{ }", "parts not added")
+  if not await page.locator(".cd-padd button >> nth=1").isDisabled() { throw Error("a second else was offered") }
+  await page.screenshot({ path: join(out, "blocks-gear.png") })
+  # drag the last "else if" above the first one
+  let from = await page.locator(".cd-pline[data-at='1'] .cd-hold").boundingBox()
+  let to = await page.locator(".cd-pline[data-at='0']").boundingBox()
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(from.x + from.width / 2, to.y + 4, { steps: 8 })
+  await page.mouse.up()
+  let turned = "if {dist}(1) < 10 \{ {stop}() } else if false \{ } else if {dist}(1) < 30 \{ {fwd}(20) } else \{ }"
+  await expectCode(page, turned, "the part did not move")
+  # the blocks of a part that goes away stay on the screen, and one undo brings the part back
+  let strings = await page.locator(".cd-stage .cd-thread").count()
+  await page.click("[data-key='remove1']")
+  await expectCode(page, "if {dist}(1) < 10 \{ {stop}() } else if false \{ } else \{ }", "the part did not go away")
+  if await page.locator(".cd-stage .cd-thread").count() != strings + 2 { throw Error("the blocks of the part were lost") }
+  await page.keyboard.press("Control+z")
+  await expectCode(page, turned, "undo did not bring the part back")
+  await page.keyboard.press("Escape")
+  if await page.locator(".cd-parts").count() { throw Error("Escape did not close the window") }
+  # the project keeps it, and the robot runs it
+  await page.waitForTimeout(500)
+  let kept = await page.evaluate(() => window.__rfa.project.program().source)
+  if not kept.includes("else if false") { throw Error("not saved: {kept}") }
+  await page.click(".run-bar .btn.primary")
+  await page.waitForTimeout(2500)
+  let bad = await page["$$eval"](".console .log.error", els => els.map(e => e.textContent))
+  if bad.length { throw Error("program error: " + bad.join(" | ")) }
+  await page.evaluate(() => window.__rfa.views.program.stopRun())
+
+  let phone = await newPage({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true, locale: process.env.LOCALE or "pt-BR" })
+  phone.on("pageerror", e => errors.push("phone pageerror: " + e.message))
+  await phone.goto(base + "#/program")
+  await phone.waitForTimeout(3500)
+  await openIf(phone, "if distance(1) < 10 \{\n  stop()\n}")
+  await phone.waitForTimeout(700)
+  # the gear of a long "if" is past the edge: move the canvas, as a finger does
+  let empty = await phone.locator(".cd-stage").boundingBox()
+  await phone.mouse.move(empty.x + empty.width - 12, empty.y + 16)
+  await phone.mouse.down()
+  await phone.mouse.move(empty.x + 30, empty.y + 16, { steps: 10 })
+  await phone.mouse.up()
+  await phone.tap(IF_GEAR)
+  await phone.tap(".cd-padd button >> nth=0")
+  await phone.tap(".cd-padd button >> nth=0")
+  await phone.tap(".cd-padd button >> nth=1")
+  await phone.waitForTimeout(300)
+  await phone.screenshot({ path: join(out, "mobile-gear.png") })
+  let r = await phone.locator(".cd-pop").boundingBox()
+  if r.x < 0 or r.x + r.width > 390 or r.y < 0 or r.y + r.height > 780 { throw Error("the window of the gear does not fit: {JSON.stringify(r)}") }
+  await phone.tap("[data-key='remove0']")
+  await expectCode(phone, "if {dist}(1) < 10 \{ {stop}() } else if false \{ } else \{ }", "phone")
+  await phone.close()
+})
 await step("more-room", async () => {
   await go("#/program", 2500)
   let width = q => page.evaluate(q => document.querySelector(q).getBoundingClientRect().width, q)

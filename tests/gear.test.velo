@@ -1,0 +1,117 @@
+# The gear of the "if" block (Cordel 1.4.0) in robot programs: parts added, moved and taken away, and the
+# code that robots run with many "else if" parts, in every language.
+use js "vitest" { describe, it, expect }
+use js "node:fs" { readFileSync }
+use "../src/blocks/program" { openBlocks, blocksToCode, codeToBlocks, savedCode, kitFor }
+use "../src/cordel/core/doc" { add_clause, move_clause, drop_clause, walk_doc }
+use "../src/cordel/core/check" { check }
+use "../src/runtime/match" { Match, makeInlineTransport }
+use "../src/core/robot" { PRESETS }
+use "../src/core/competitions" { getCompetition }
+
+async fn runProgram(lang, source) {
+  let logs = []
+  let errors = []
+  let m = new Match({ comp: getCompetition("free"), transport: makeInlineTransport, robots: [{ design: PRESETS.line(), program: { lang, source } }],
+    events: { onLog: (i, t) => logs.push(t), onError: (i, e) => errors.push(e) } })
+  await m.prepare()
+  await m.runFor(0.3)
+  m.dispose()
+  return { logs, errors }
+}
+let read = name => readFileSync("tests/data/" + name, "utf8")
+let ifOf = doc => { var found = nil; walk_doc(kitFor("en"), doc, (b, p) => { if found == nil and b.type == "decide.if" { found = b }; return nil }); return found }
+let short = code => code.replace(RegExp(r"\s+", "g"), " ").trim()
+
+# x is each of 1 to 5 in turn; 5 has no part of its own.
+let CHAIN = {
+  velloscript: "for x in 1..=5 \{\n  if x == 1 \{\n    print(\"a\")\n  } else if x == 2 \{\n    print(\"b\")\n  } else if x == 3 \{\n    print(\"c\")\n  } else if x == 4 \{\n    print(\"d\")\n  } else \{\n    print(\"e\")\n  }\n}\n",
+  javascript: "for (let x = 1; x <= 5; x++) \{\n  if (x == 1) escrever('a');\n  else if (x == 2) escrever('b');\n  else if (x == 3) escrever('c');\n  else if (x == 4) escrever('d');\n  else escrever('e');\n}",
+  python: "for x in range(1, 6):\n    if x == 1:\n        print('a')\n    elif x == 2:\n        print('b')\n    elif x == 3:\n        print('c')\n    elif x == 4:\n        print('d')\n    else:\n        print('e')\n",
+  portugol: "programa \{\n  funcao inicio() \{\n    para (inteiro x = 1; x <= 5; x++) \{\n      se (x == 1) \{ escreva(\"a\") }\n      senao se (x == 2) \{ escreva(\"b\") }\n      senao se (x == 3) \{ escreva(\"c\") }\n      senao se (x == 4) \{ escreva(\"d\") }\n      senao \{ escreva(\"e\") }\n    }\n  }\n}"
+}
+
+describe("many else if parts", () => {
+  for lang, source in CHAIN {
+    it("choose the right one in {lang}", async () => {
+      let { logs, errors } = await runProgram(lang, source)
+      expect(errors).toEqual([])
+      expect(logs).toEqual(["a", "b", "c", "d", "e"])
+    })
+  }
+  for ui in ["en", "pt", "es"] {
+    it("choose the right one in blocks ({ui})", async () => {
+      let doc = codeToBlocks(CHAIN.velloscript, ui)
+      expect(ifOf(doc).clauses).toEqual(["elif", "elif", "elif", "else"])
+      let { code } = blocksToCode(doc, ui)
+      expect(code).toBe(CHAIN.velloscript)
+      let { logs, errors } = await runProgram("velloscript", code)
+      expect(errors).toEqual([])
+      expect(logs).toEqual(["a", "b", "c", "d", "e"])
+    })
+    it("made with the gear run in the order that the block shows ({ui})", async () => {
+      let kit = kitFor(ui)
+      let doc = codeToBlocks("if distancia(1) > 100000 \{\n  print(\"far\")\n}\n", ui)
+      let b = ifOf(doc)
+      expect(kit.has_gear(b.type)).toBe(true)
+      for word in ["one", "two", "three"] {
+        let i = add_clause(b, kit.spec("decide.if"), "elif")
+        let say = { ...kit.make("talk.say"), id: "say_" + word, vals: { what: word } }
+        b.vals["cond@{i}"] = true
+        b.bodies["then@{i}"] = [say]
+      }
+      expect(add_clause(b, kit.spec("decide.if"), "else")).toBe(3)
+      expect(kit.free_clauses(b).map(c => c.id)).toEqual(["elif"])
+      let ran = async () => {
+        # what the page saves and opens again
+        let again = openBlocks(JSON.parse(JSON.stringify(doc)), ui)
+        expect(blocksToCode(again, ui).code).toBe(blocksToCode(doc, ui).code)
+        let { logs, errors } = await runProgram("velloscript", blocksToCode(again, ui).code)
+        expect(errors).toEqual([])
+        return logs
+      }
+      expect(await ran(), blocksToCode(doc, ui).code).toEqual(["one"])
+      move_clause(b, 2, 0)
+      expect(await ran()).toEqual(["three"])
+      # "else" is always the last
+      expect(move_clause(b, 0, 3)).toBe(2)
+      expect(await ran()).toEqual(["one"])
+      expect(drop_clause(b, 0).map(l => l.map(x => x.id))).toEqual([["say_one"]])
+      expect(await ran()).toEqual(["two"])
+      expect(b.clauses).toEqual(["elif", "elif", "else"])
+    })
+  }
+})
+
+describe("programs from before the gear", () => {
+  let saved = JSON.parse(read("saved-1.2.1.json"))
+  let code = read("saved-1.2.1.velo.txt")
+  it("saved by RoboForge 1.2.1 give the same code", () => {
+    expect(savedCode(saved, "pt")).toBe(code)
+    expect(short(savedCode(saved, "en"))).toContain('} else if color(2) == "black" \{ turnLeft(40) } else if light(1) > 60 \{')
+    let doc = openBlocks(saved, "pt")
+    expect(keys(check(kitFor("pt"), doc, false))).toEqual([])
+    # and their parts can be moved
+    move_clause(ifOf(doc), 1, 0)
+    let turned = short(blocksToCode(doc, "pt").code)
+    expect(turned).toContain("if distancia(1) < 10 \{ parar() bip() } else if luz(1) > 60 \{ if toque(3)")
+    expect(turned).toContain('} else if cor(2) == "preto" \{ girarEsquerda(40) } else \{ frente(50) }')
+  })
+  it("saved by the first block editor keep every else if", async () => {
+    let n = v => ({ block: { type: "math_number", fields: { NUM: v } } })
+    let x = { block: { type: "variables_get", fields: { VAR: { id: "x" } } } }
+    let is_ = v => ({ block: { type: "logic_compare", fields: { OP: "EQ" }, inputs: { A: x, B: n(v) } } })
+    let say = s => ({ block: { type: "rf_print", inputs: { TEXT: { shadow: { type: "text", fields: { TEXT: s } } } } } })
+    let old = { variables: [{ id: "x", name: "x" }], blocks: { languageVersion: 0, blocks: [{
+      type: "controls_for", fields: { VAR: { id: "x" } }, inputs: { FROM: n(1), TO: n(5), BY: n(1), DO: { block: {
+        type: "controls_if", extraState: { elseIfCount: 3, hasElse: true },
+        inputs: { IF0: is_(1), DO0: say("a"), IF1: is_(2), DO1: say("b"), IF2: is_(3), DO2: say("c"), IF3: is_(4), DO3: say("d"), ELSE: say("e") }
+      } } }
+    }] } }
+    let doc = openBlocks(old, "pt")
+    expect(ifOf(doc).clauses).toEqual(["elif", "elif", "elif", "else"])
+    let { logs, errors } = await runProgram("velloscript", blocksToCode(doc, "pt").code)
+    expect(errors).toEqual([])
+    expect(logs).toEqual(["a", "b", "c", "d", "e"])
+  })
+})

@@ -137,13 +137,14 @@ fn draw_tools(dc, b, spec, line, rows) {
   }
   let has_body = rows.some(r => r.items[0].t == "body")
   if spec.clauses.length > 0 and b.fold != true {
-    let free = spec.clauses.filter(c => c.many == true or not (b.clauses ?? []).includes(c.id))
-    if free.length > 0 {
-      let add = icon_button("add", dc.ed.say("add_part"), () => {
-        if free.length == 1 { dc.ed.add_clause(b.id, free[0].id) }
-        else { dc.ed.menu(add, free.map(c => ({label: pick(c.label ?? c.id, dc.lang), icon: "add", run: () => dc.ed.add_clause(b.id, c.id)}))) }
-      }, "tiny")
-      line.append(add)
+    let free = dc.kit.free_clauses(b)
+    # one kind of part: the plus button adds it at once
+    if spec.clauses.length == 1 and free.length == 1 { line.append(icon_button("add", dc.ed.say("add_part"), () => dc.ed.add_clause(b.id, free[0].id), "tiny")) }
+    if dc.kit.has_gear(b.type) {
+      let gear = icon_button("settings", dc.ed.say("choose_parts"), () => dc.ed.open_parts(b.id), "tiny cd-gear")
+      gear.setAttribute("aria-haspopup", "dialog")
+      gear.setAttribute("aria-expanded", str(dc.ed.parts_of() == b.id))
+      line.append(gear)
     }
   }
   if has_body {
@@ -270,25 +271,31 @@ fn with(el, kid) {
 pub fn sentence(kit, b, lang, doc, deep = true) {
   let out = []
   for row in kit.layout(b, lang, doc) {
-    for it in row.items {
-      if it.t == "word" { out.push(it.s) }
-      else if it.t == "socket" or it.t == "field" {
-        let part = kit.part(b, it.n, doc)
-        let inside = b.slots?.[it.n]
-        if inside != nil and deep { out.push(sentence(kit, inside, lang, doc)) }
-        else {
-          let v = value_of(b, it.n, part, lang)
-          if part.field == "choice" {
-            let list = is_fn(part.options) ? part.options(b, doc) : part.options
-            let o = list.find(x => str(x[0]) == str(v))
-            out.push(o == nil ? "" : pick(is_map(o[1]) and o[1].text != nil ? o[1].text : o[1], lang))
-          } else if part.field == "name" { out.push(doc?.vars.find(x => x.id == v)?.name ?? pick(part.suggest ?? "", lang)) }
-          else if is_list(v) { out.push("") }
-          else { out.push(str(v ?? "")) }
-        }
+    out.push(row_words(kit, b, row, lang, doc, deep))
+    if row.items[0].t == "body" { break }
+  }
+  return out.filter(x => x != "").join(" ")
+}
+# One row of a block as words: "else if x > 5".
+pub fn row_words(kit, b, row, lang, doc, deep = true) {
+  let out = []
+  for it in row.items {
+    if it.t == "word" { out.push(it.s) }
+    else if it.t == "socket" or it.t == "field" {
+      let part = kit.part(b, it.n, doc)
+      let inside = b.slots?.[it.n]
+      if inside != nil and deep { out.push(sentence(kit, inside, lang, doc)) }
+      else {
+        let v = value_of(b, it.n, part, lang)
+        if part.field == "choice" {
+          let list = is_fn(part.options) ? part.options(b, doc) : part.options
+          let o = list.find(x => str(x[0]) == str(v))
+          out.push(o == nil ? "" : pick(is_map(o[1]) and o[1].text != nil ? o[1].text : o[1], lang))
+        } else if part.field == "name" { out.push(doc?.vars.find(x => x.id == v)?.name ?? pick(part.suggest ?? "", lang)) }
+        else if is_list(v) { out.push("") }
+        else { out.push(str(v ?? "")) }
       }
     }
-    if row.items[0].t == "body" { break }
   }
   return out.filter(x => x != "").join(" ")
 }

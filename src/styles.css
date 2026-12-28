@@ -326,6 +326,9 @@ input[type=color].input { padding: 2px; height: 34px; width: 60px; }
   .palette { grid-template-columns: repeat(6, 1fr); }
   .view.program { flex-direction: column; }
   .editor-pane { flex: none !important; height: 52vh; min-width: 0; border-right: 0; }
+  /* the languages scroll inside their row: a page wider than the screen puts small windows out of it */
+  .editor-head .tabs { max-width: 100%; overflow-x: auto; }
+  .editor-head .tab { flex: none; }
   .splitter { display: none; }
   .arena-pane { min-height: 60vh; min-width: 0; }
   .no-arena .editor-pane { height: auto; min-height: 0; }

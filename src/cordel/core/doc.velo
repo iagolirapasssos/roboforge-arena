@@ -183,28 +183,55 @@ pub fn add_clause(b, spec, cid) {
   # clauses keep the order of the block's description: "else" stays last
   var at = b.clauses.length
   while at > 0 and order.indexOf(b.clauses[at - 1]) > order.indexOf(cid) { at -= 1 }
-  shift_clauses(b, at, 1)
+  renumber(b, i => i >= at ? i + 1 : i)
   b.clauses.splice(at, 0, cid)
   return at
 }
+# Take a clause away. Returns the blocks that were in it, as lists: nobody loses work.
 pub fn drop_clause(b, i) {
-  for m in [b.vals, b.slots, b.bodies] {
-    for k in keys(m) { if k.endsWith("@{i}") { del(m, k) } }
+  let left = []
+  for m in [b.slots ?? {}, b.bodies ?? {}] {
+    for k in keys(m) {
+      if not k.endsWith("@{i}") { continue }
+      let list = is_list(m[k]) ? m[k] : [m[k]]
+      if list.length > 0 { left.push(list) }
+    }
   }
-  shift_clauses(b, i + 1, -1)
+  renumber(b, n => n == i ? nil : (n > i ? n - 1 : n))
   b.clauses.splice(i, 1)
+  return left
 }
-fn shift_clauses(b, from, by) {
+# Can this clause change places with the next one (by: 1) or the one before (by: -1)?
+# Only with one of its own kind: "else if" with "else if", never with "else".
+pub fn can_move_clause(b, i, by) {
+  let n = (b.clauses ?? []).length
+  return i >= 0 and i < n and i + by >= 0 and i + by < n and b.clauses[i] == b.clauses[i + by]
+}
+# Move a clause, with everything in it, to another place among the ones of its kind.
+pub fn move_clause(b, from, to) {
+  let step = to > from ? 1 : -1
+  var at = from
+  while at != to {
+    if not can_move_clause(b, at, step) { break }
+    let [x, y] = [at, at + step]
+    renumber(b, n => n == x ? y : (n == y ? x : n))
+    at = y
+  }
+  return at
+}
+# Every part of a clause has its place in the name ("cond@0"). f gives the new place, or nil to forget the part.
+fn renumber(b, f) {
   for m in [b.vals, b.slots, b.bodies] {
+    if m == nil { continue }
     let moved = {}
     for k in keys(m) {
       let at = k.indexOf("@")
       if at < 0 { continue }
       let i = int(k.slice(at + 1))
-      if i >= from {
-        moved[k.slice(0, at) + "@{i + by}"] = m[k]
-        del(m, k)
-      }
+      let to = f(i)
+      if to == i { continue }
+      if to != nil { moved[k.slice(0, at) + "@{to}"] = m[k] }
+      del(m, k)
     }
     for k, v in moved { m[k] = v }
   }

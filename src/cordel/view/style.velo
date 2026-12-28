@@ -262,6 +262,23 @@ button.cd-choice:hover{background:color-mix(in srgb,var(--c) 38%,var(--cd-paper)
 .cd-pcode{display:flex;gap:8px;align-items:center;min-width:0}
 .cd-pcode code{font:12.5px var(--cd-mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .cd-prow small{color:var(--cd-soft);white-space:nowrap}
+.cd-gear{position:relative}
+.cd-gear::after{content:"";position:absolute;inset:-7px -3px}
+.cd-gear[aria-expanded=true]{opacity:1!important;background:color-mix(in srgb,var(--cd-accent) 24%,transparent)}
+.cd-parts{width:min(330px,calc(100vw - 30px));display:flex;flex-direction:column;gap:7px;padding:3px}
+.cd-parts header{display:flex;align-items:center;gap:8px;font-weight:700;padding-inline-start:7px}
+.cd-parts header span{flex:1}
+.cd-parts header .cd-ib{width:30px;height:30px}
+.cd-plines{position:relative;display:flex;flex-direction:column;gap:4px;max-height:min(330px,46vh);overflow:auto}
+.cd-pline{display:flex;align-items:center;gap:1px;flex:none;min-height:38px;padding-inline-end:3px;border:1.5px solid color-mix(in srgb,var(--c) var(--cd-edge),var(--cd-card));border-radius:9px;background:color-mix(in srgb,var(--c) var(--cd-tint),var(--cd-card))}
+.cd-pline>span{flex:1;min-width:0;padding-inline-start:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cd-pline .cd-ib{width:30px;height:32px;flex:none}
+.cd-pline.cd--main{font-weight:700}
+.cd-pline.cd--dragging{outline:2.5px solid var(--cd-accent);box-shadow:0 5px 14px var(--cd-shade);z-index:1}
+.cd-hold{display:grid;place-items:center;width:28px;min-height:36px;flex:none;color:var(--cd-soft);cursor:grab;touch-action:none}
+.cd-hold+span{padding-inline-start:0}
+.cd-padd{display:flex;flex-wrap:wrap;gap:6px}
+.cd-parts.cd--dragging .cd-hold{cursor:grabbing}
 .cd-colors{display:flex;flex-direction:column;gap:9px;padding:5px;width:256px;box-sizing:border-box}
 .cd-cs{position:relative;height:132px;border-radius:10px;background:linear-gradient(transparent,#000),linear-gradient(90deg,#fff,var(--h,red));touch-action:none;cursor:crosshair;box-shadow:inset 0 0 0 1px #0002}
 .cd-cs i{position:absolute;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;border:2.5px solid #fff;box-shadow:0 0 0 1px #0009,0 1px 4px #0006;box-sizing:border-box;pointer-events:none}

@@ -4,6 +4,7 @@ use "./el" { h, icon, icon_button }
 use "./style" { CSS }
 use "./draw" { draw_thread, draw_block, sentence, title_of }
 use "./pop" as pop
+use "./parts" as parts
 use "./notes" as notes
 use "./actions" as actions
 use "./drag" as drag
@@ -59,6 +60,7 @@ pub class Editor {
     self.build(target)
     for k, v in self.opts.widths ?? {} { self.set_width(k, v) }
     pop.install(self)
+    parts.install(self)
     actions.install(self)
     notes.install(self)
     palette.install(self)

@@ -1,0 +1,28 @@
+esperar(100)
+if distancia(1) < 10 {
+  parar()
+  bip()
+} else if cor(2) == "preto" {
+  girarEsquerda(40)
+} else if luz(1) > 60 {
+  if toque(3) {
+    led("azul")
+  } else if giroscopio() > 90 {
+    led("roxo")
+  } else {
+    led("verde")
+  }
+} else {
+  frente(50)
+}
+match distancia(1) {
+  5 => {
+    print("five")
+  }
+  6 => {
+    print("six")
+  }
+  _ => {
+    print("other")
+  }
+}
