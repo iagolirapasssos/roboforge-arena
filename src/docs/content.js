@@ -781,7 +781,7 @@ Fields are **practice** fields inspired by the public rules of each event. Teach
   P('teams', 'school', 'groups', { pt: 'Equipes: trabalhar juntos', en: 'Teams: working together', es: 'Equipos' }, `
 # Equipes: trabalhar juntos
 
-1. Clique em **Entrar** > **Criar conta**, escolha um nome de usuário e **Aluno(a)**. O app mostra um código secreto: anote ou baixe, porque é com o nome e esse código que você entra em qualquer aparelho.
+1. Clique em **Entrar** > **Criar conta**, escolha um nome de usuário e **Aluno(a)**. O app mostra um código secreto: guarde uma cópia com **Enviar para meu e-mail**, **Salvar no navegador** ou **Baixar**, porque é com o nome e esse código que você entra em qualquer aparelho.
 2. Em **Equipe**, clique em **Criar equipe**. Você recebe um **código da equipe** com 12 letras e números (ex.: ABCD-EFGH-JKMN).
 3. Os colegas entram em **Equipe** e digitam o código em **Entrar numa equipe**.
 4. Clique em **Trabalhar no robô**. Todos que estiverem online editam **o mesmo robô e os mesmos programas ao mesmo tempo**.
@@ -796,7 +796,7 @@ Fields are **practice** fields inspired by the public rules of each event. Teach
 `, `
 # Teams: working together
 
-1. Click **Sign in** > **Create account**, pick a user name and **Student**. The app shows a secret code: write it down or download it, because the name and that code are how you sign in on any device.
+1. Click **Sign in** > **Create account**, pick a user name and **Student**. The app shows a secret code: keep a copy with **Send to my e-mail**, **Save in the browser** or **Download**, because the name and that code are how you sign in on any device.
 2. In **Team**, click **Create team**. You get a **team code** with 12 letters and digits (e.g. ABCD-EFGH-JKMN). Anyone with the code can edit the robot, so share it only with your team.
 3. Teammates open **Team** and type the code in **Join a team**.
 4. Click **Work on the robot**. Everyone online edits **the same robot and programs at the same time**, with coloured cursors and names in the code.

@@ -3,6 +3,8 @@ import * as store from '../cloud/store.js';
 import { t } from '../i18n.js';
 import { el, ic, toast } from '../ui/dom.js';
 
+const SITE = 'https://iagolirapasssos.github.io/roboforge-arena/';
+
 function sheet(title, body) {
   let back;
   const close = () => back.remove();
@@ -41,7 +43,14 @@ export function openSignIn(app, mode = 'signin') {
 
   function signinPane() {
     const name = el('input', { class: 'input', autocomplete: 'username', maxlength: 40, placeholder: t('username_ph') });
-    const code = el('input', { class: 'input mono', autocomplete: 'current-password', placeholder: 'XXXX-XXXX-XXXX-XXXX', spellcheck: 'false' });
+    // a password field, so that the browser can offer the saved code
+    const code = el('input', { class: 'input mono', type: 'password', autocomplete: 'current-password', placeholder: 'XXXX-XXXX-XXXX-XXXX', spellcheck: 'false' });
+    const eye = el('button', { type: 'button', class: 'icon-btn', title: t('show_code'), onclick: () => {
+      const hidden = code.type === 'password';
+      code.type = hidden ? 'text' : 'password';
+      eye.title = t(hidden ? 'hide_code' : 'show_code');
+      eye.replaceChildren(ic(hidden ? 'visibility_off' : 'visibility'));
+    } }, ic('visibility'));
     const msg = el('p', { class: 'form-msg' });
     const go = el('button', { class: 'btn primary', type: 'submit' }, ic('login'), t('sign_in'));
     const form = el('form', { class: 'form', onsubmit: async (e) => {
@@ -53,9 +62,15 @@ export function openSignIn(app, mode = 'signin') {
       finally { busy(go, false); }
     } },
       el('label', { class: 'field' }, el('span', {}, t('username')), name),
-      el('label', { class: 'field' }, el('span', {}, t('your_code')), code),
+      el('label', { class: 'field' }, el('span', {}, t('your_code')), el('div', { class: 'code-row' }, code, eye)),
       msg, el('div', { class: 'row-btns' }, go),
-      el('p', { class: 'muted small' }, t('signin_note')));
+      el('p', { class: 'muted small' }, t('signin_note')),
+      el('details', { class: 'lost-code' },
+        el('summary', {}, t('lost_code')),
+        el('p', { class: 'small' }, t('lost_code_intro')),
+        el('ul', { class: 'small' },
+          el('li', {}, t('lost_code_mail')), el('li', {}, t('lost_code_browser')), el('li', {}, t('lost_code_device'))),
+        el('p', { class: 'muted small' }, t('lost_code_none'))));
     return form;
   }
 
@@ -90,6 +105,23 @@ export function openSignIn(app, mode = 'signin') {
   show(mode);
 }
 
+/** Link that opens the person's own e-mail app with the code written. The app sends nothing. */
+export function codeMailLink(name, code, app = location.origin + location.pathname) {
+  const site = /^https:/.test(app) && !/^https:\/\/localhost/.test(app) ? app : SITE;
+  const body = `RoboForge Arena\n${site}\n\n${t('username')}: ${name}\n${t('your_code')}: ${code}\n\n${t('mail_code_warning')}\n`;
+  return `mailto:?subject=${encodeURIComponent(t('mail_code_subject'))}&body=${encodeURIComponent(body.replace(/\n/g, '\r\n'))}`;
+}
+
+// Chrome, Edge and other Chromium browsers let a page hand a name and password to the
+// browser's own password manager. The desktop and phone apps have no such manager.
+const canSaveInBrowser = () => 'PasswordCredential' in window && !!navigator.credentials?.store && !window.Capacitor?.isNativePlatform?.() && !/Electron/i.test(navigator.userAgent);
+async function saveInBrowser(name, code) {
+  try {
+    await navigator.credentials.store(new window.PasswordCredential({ id: name, name, password: code }));
+    toast(t('browser_save_hint'), 'info', 7000);
+  } catch { toast(t('browser_save_failed'), 'error', 6000); }
+}
+
 export function codeCard(name, code, onDone) {
   const ok = el('input', { type: 'checkbox' });
   const cont = el('button', { class: 'btn primary', disabled: true, onclick: onDone }, ic('arrow_forward'), t('continue'));
@@ -104,7 +136,10 @@ export function codeCard(name, code, onDone) {
     el('div', { class: 'big-code mono' }, code),
     el('div', { class: 'row-btns' },
       el('button', { class: 'btn', onclick: () => { navigator.clipboard?.writeText(code); toast(t('copied')); } }, ic('content_copy'), t('copy')),
-      el('button', { class: 'btn', onclick: download }, ic('download'), t('download_code'))),
+      el('button', { class: 'btn', onclick: download }, ic('download'), t('download_code')),
+      el('a', { class: 'btn', href: codeMailLink(name, code) }, ic('forward_to_inbox'), t('mail_code')),
+      canSaveInBrowser() ? el('button', { class: 'btn', onclick: () => saveInBrowser(name, code) }, ic('password'), t('browser_save')) : ''),
+    el('p', { class: 'muted small' }, t('mail_code_note')),
     el('p', { class: 'notice warn' }, ic('warning'), t('code_warning')),
     onDone ? el('label', { class: 'check' }, ok, t('i_saved_code')) : '',
     onDone ? el('div', { class: 'row-btns' }, cont) : '');

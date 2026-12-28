@@ -157,6 +157,12 @@ await step('program-remote-blocks', async () => {
 await step('sensors', async () => { await runIn('line_race', 'python', 'line', 4, 'sensors', 'line'); });
 await step('docs', async () => { await go('#/docs/code-basics', 1500); await shot('docs'); });
 await step('tournaments-signed-out', async () => { await go('#/tournaments', 1500); await shot('tournaments'); });
+await step('sign-in-help', async () => {
+  await go('#/team', 1500);
+  await page.click('.center-card .row-btns .btn:nth-child(1)');
+  await page.click('.lost-code summary');
+  await shot('sign-in', '.modal');
+});
 await step('account-and-team', async () => {
   await go('#/team', 1500);
   await page.click('.center-card .row-btns .btn:nth-child(2)');
@@ -164,6 +170,10 @@ await step('account-and-team', async () => {
   await page.click('.account-flow form button[type=submit]');
   await page.waitForSelector('.big-code', { timeout: 30000 });
   await shot('account-code', '.modal');
+  const mail = await page.getAttribute('.acct-code a[href^="mailto:"]', 'href');
+  const shown = (await page.textContent('.big-code')).trim();
+  if (!decodeURIComponent(mail).includes(shown)) throw new Error('the e-mail link does not carry the code');
+  if (!(await page.locator('.acct-code .btn', { hasText: 'password' }).count())) throw new Error('no button to save in the browser');
   await page.check('.acct-code label.check input');
   await page.click('.acct-code .btn.primary');
   await page.waitForSelector('.team-actions', { timeout: 30000 });
