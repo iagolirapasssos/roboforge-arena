@@ -144,7 +144,19 @@ input[type=color].input { padding: 2px; height: 34px; width: 60px; }
 .code-host .cm-editor { height: 100%; }
 .console-wrap { height: 150px; display: flex; flex-direction: column; border-top: 1px solid var(--line); background: #0b0f19; }
 .console-head { display: flex; align-items: center; gap: 6px; padding: 3px 8px; font-size: 12px; color: var(--muted); border-bottom: 1px solid #1c2336; }
-.console-head .icon-btn { margin-left: auto; }
+.last-log { visibility: hidden; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.no-console .last-log { visibility: visible; }
+.no-console .console-wrap { height: auto; }
+.no-console .console { display: none; }
+.no-console .console-head { border-bottom: 0; }
+.blocks-host.no-rail .cd-rail, .blocks-host.no-rail .cd-shelf > .cd-edge { display: none; }
+.blocks-host.no-rail .cd-shelf { border: 0; }
+.arena-back { display: none; flex: none; flex-direction: column; align-items: center; gap: 10px; width: 40px; padding: 12px 0; border: 0; border-left: 1px solid var(--line); background: var(--bg2); color: var(--muted); cursor: pointer; font: inherit; font-size: 12px; }
+.arena-back:hover { color: var(--text); background: var(--panel); }
+.arena-back span:not(.ms) { writing-mode: vertical-rl; }
+.no-arena .arena-back { display: flex; }
+.no-arena .arena-pane, .no-arena .splitter { display: none; }
+.no-arena .editor-pane { flex: 1 1 auto !important; }
 .console { flex: 1; overflow: auto; padding: 4px 8px; font: 12.5px/1.45 ui-monospace, monospace; }
 .log { white-space: pre-wrap; word-break: break-word; }
 .log .tm { color: #5c6b8a; margin-right: 8px; }
@@ -316,6 +328,9 @@ input[type=color].input { padding: 2px; height: 34px; width: 60px; }
   .editor-pane { flex: none !important; height: 52vh; min-width: 0; border-right: 0; }
   .splitter { display: none; }
   .arena-pane { min-height: 60vh; min-width: 0; }
+  .no-arena .editor-pane { height: auto; min-height: 0; }
+  .arena-back { flex-direction: row; justify-content: center; width: auto; padding: 8px; border-left: 0; border-top: 1px solid var(--line); }
+  .arena-back span:not(.ms) { writing-mode: horizontal-tb; }
   .steps, .feat-grid, .team-actions, .role-pick, .two-col, .form .grid4 { grid-template-columns: 1fr; }
   .entry { grid-template-columns: 1fr; }
   .view.docs { flex-direction: column; }

@@ -51,14 +51,15 @@ pub class ProgramView {
     let editorPane = el("section", { class: "editor-pane" },
       el("div", { class: "editor-head" }, self.tabs, self.tools),
       el("div", { class: "editor-body" }, self.blocksHost, self.codeHost),
-      el("div", { class: "console-wrap" }, el("div", { class: "console-head" }, ic("terminal"), t("console"), el("button", { class: "icon-btn small", title: t("clear"), onclick: () => self.console.replaceChildren() }, ic("mop"))), self.console))
+      self._consolePane())
     # ----- arena side -----
     self.stage = el("div", { class: "stage" })
     self.sensors = el("div", { class: "sensors" })
     self.controls = el("div", { class: "run-bar" })
     let arenaPane = el("section", { class: "arena-pane" }, self.controls, self.stage, self.sensors)
+    self.arenaBack = el("button", { class: "arena-back", title: t("show_arena"), onclick: () => self.showArena(true) }, ic("right_panel_open"), el("span", {}, t("arena")))
     let splitter = el("div", { class: "splitter", title: t("drag_resize") })
-    root.append(editorPane, splitter, arenaPane)
+    root.append(editorPane, splitter, arenaPane, self.arenaBack)
     self._splitter(splitter, editorPane)
 
     self.code = CodeEditor(self.codeHost, { onRun: () => self.run() })
@@ -68,7 +69,7 @@ pub class ProgramView {
     self.runner = ArenaRunner(self.stage, {
       events: {
         onLog: (i, text, tm) => self.log(i, text, "log", tm),
-        onClear: () => self.console.replaceChildren(),
+        onClear: () => self.clearConsole(),
         onError: (i, e) => {
           let msg = translateError(e.message)
           self.log(i, (e.line ? "{t("line")} {e.line}: " : "") + msg, "error")
@@ -88,7 +89,32 @@ pub class ProgramView {
       listeners: app.liveListeners
     })
     self._buildControls()
+    self.showArena(localStorage.getItem("rf:arenaPane") != "off")
     self.bindProject()
+  }
+
+  # The console and the arena can be put away, to give their room to the program.
+  fn _consolePane() {
+    self.lastLog = el("span", { class: "last-log" })
+    self.consoleBtn = el("button", { class: "icon-btn small", onclick: () => self.showConsole(self.root.classList.contains("no-console")) })
+    let clear = el("button", { class: "icon-btn small", title: t("clear"), onclick: () => self.clearConsole() }, ic("mop"))
+    let pane = el("div", { class: "console-wrap" }, el("div", { class: "console-head" }, ic("terminal"), t("console"), self.lastLog, clear, self.consoleBtn), self.console)
+    self.showConsole(localStorage.getItem("rf:console") != "off")
+    return pane
+  }
+  fn showConsole(on) {
+    localStorage.setItem("rf:console", on ? "on" : "off")
+    self.root.classList.toggle("no-console", not on)
+    self.consoleBtn.title = t(on ? "hide_console" : "show_console")
+    self.consoleBtn.setAttribute("aria-expanded", String(on))
+    self.consoleBtn.replaceChildren(ic(on ? "expand_more" : "expand_less"))
+    if on { self.console.scrollTop = self.console.scrollHeight }
+  }
+  fn clearConsole() { self.console.replaceChildren(); self.lastLog.textContent = "" }
+  fn showArena(on) {
+    localStorage.setItem("rf:arenaPane", on ? "on" : "off")
+    self.root.classList.toggle("no-arena", not on)
+    self.blocks?.resize()
   }
 
   fn _splitter(bar, left) {
@@ -261,7 +287,8 @@ pub class ProgramView {
       modal(c.name?.[getLang()] or c.name.en, el("div", {}, el("p", {}, c.info?.[getLang()] or c.info.en), el("p", { class: "muted" }, t("rules_editable_note"))), [{ label: t("close"), value: nil, cls: "primary" }])
     } }, ic("info"))
     self.remoteBtn = el("button", { class: "icon-btn" + (self.app.remote ? " on" : ""), title: t("remote_title"), onclick: () => self.remotePanel() }, ic("stadia_controller"))
-    self.controls.replaceChildren(ic("emoji_events"), self.compSel, self.arenaSel, info, self.oppWrap, el("span", { class: "grow" }), self.runBtn, self.pauseBtn, self.stopBtn, self.lopBtn, speed, cam, rays, recBtn, self.remoteBtn)
+    let hide = el("button", { class: "icon-btn", title: t("hide_arena"), onclick: () => self.showArena(false) }, ic("right_panel_close"))
+    self.controls.replaceChildren(hide, ic("emoji_events"), self.compSel, self.arenaSel, info, self.oppWrap, el("span", { class: "grow" }), self.runBtn, self.pauseBtn, self.stopBtn, self.lopBtn, speed, cam, rays, recBtn, self.remoteBtn)
     self._opponentUi()
   }
 
@@ -337,7 +364,8 @@ pub class ProgramView {
   async fn run() {
     clearTimeout(self._pv)
     if self.lang == "blocks" { self.app.project.setBlocks(self.blocks.json(), self.blocks.code()) }
-    self.console.replaceChildren()
+    self.clearConsole()
+    self.showArena(true)
     self.paused = false
     try {
       await self.runner.start(self.comp(), self.robots(), { remote: () => self.app.remote?.state or nil })
@@ -386,6 +414,8 @@ pub class ProgramView {
     let who = i > 0 ? (self.runner.robots?.[i]?.name or "#{i + 1}") + ": " : ""
     let line = el("div", { class: "log " + kind }, tm != nil ? el("span", { class: "tm" }, tm.toFixed(1) + "s") : "", who + text)
     self.console.append(line)
+    self.lastLog.className = "last-log " + kind
+    self.lastLog.textContent = who + text
     while self.console.childElementCount > 400 { self.console.firstChild.remove() }
     self.console.scrollTop = self.console.scrollHeight
   }

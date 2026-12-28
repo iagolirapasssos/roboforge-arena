@@ -207,6 +207,32 @@ await step("blocks-by-hand", async () => {
   let code = await page.evaluate(() => window.__rfa.project.program().source)
   if not RegExp(r"(frente|forward|adelante)\(50\)").test(code) { throw Error("the block was not saved: {code}") }
 })
+await step("more-room", async () => {
+  await go("#/program", 2500)
+  let width = q => page.evaluate(q => document.querySelector(q).getBoundingClientRect().width, q)
+  let height = q => page.evaluate(q => document.querySelector(q).getBoundingClientRect().height, q)
+  await page.evaluate(() => window.__rfa.views.program.setLang("blocks"))
+  await page.waitForTimeout(500)
+  let before = [await width(".cd-stage"), await height(".cd-stage")]
+  await page.click(".cd-bar button:nth-child(1)")
+  await page.click(".console-head button:last-child")
+  await page.click(".run-bar button:nth-child(1)")
+  await page.waitForTimeout(500)
+  await page.screenshot({ path: join(out, "more-room.png") })
+  let after = [await width(".cd-stage"), await height(".cd-stage")]
+  if after[0] < before[0] + 300 or after[1] < before[1] + 80 { throw Error("the program did not get more room: {before} {after}") }
+  # the page opens the way it was left, and everything comes back
+  await page.reload()
+  await page.waitForTimeout(3000)
+  if await page.isVisible(".cd-rail") or await page.isVisible(".console") or await page.isVisible(".stage") { throw Error("the page forgot what was put away") }
+  await page.click(".cd-bar button:nth-child(1)")
+  await page.click(".console-head button:last-child")
+  await page.click(".arena-back")
+  await page.waitForTimeout(500)
+  let end = [await width(".cd-stage"), await height(".cd-stage")]
+  if Math.abs(end[0] - before[0]) > 2 or Math.abs(end[1] - before[1]) > 2 { throw Error("the page did not come back: {before} {end}") }
+  if await width(".stage canvas") < 200 { throw Error("the arena did not come back") }
+})
 await step("sensors", async () => { await runIn("line_race", "python", "line", 4, "sensors", "line") })
 await step("docs", async () => { await go("#/docs/code-basics", 1500); await shot("docs") })
 await step("tournaments-signed-out", async () => { await go("#/tournaments", 1500); await shot("tournaments") })
@@ -397,6 +423,9 @@ await step("mobile", async () => {
   await page.evaluate(() => window.__rfa.views.program.blocks.ed.toggle_shelf(true))
   await page.waitForTimeout(500)
   await shot("mobile-drawers")
+  await page.evaluate(() => { let v = window.__rfa.views.program; v.blocks.showRail(false); v.showConsole(false); v.showArena(false) })
+  await page.waitForTimeout(500)
+  await shot("mobile-more-room")
 })
 
 writeFileSync(join(out, "report.txt"), steps.join("\n") + "\n\nerrors:\n" + errors.join("\n"))

@@ -47,6 +47,30 @@ describe("the block editor on the page", () => {
   })
 })
 
+describe("the menu at the side of the blocks", () => {
+  it("can be put away and comes back with the drawers", () => {
+    let host = document.createElement("div")
+    document.body.append(host)
+    let ed = BlocksEditor(host, {})
+    ed.ed.toggle_shelf(true)
+    let [side, drawers] = ed.ed.top.querySelectorAll("button")
+    side.click()
+    expect(host.classList.contains("no-rail")).toBe(true)
+    expect(host.querySelector(".cd-shelf").classList.contains("cd--open")).toBe(false)
+    expect(localStorage.getItem("rf:rail")).toBe("off")
+    # another language builds the editor again: the menu stays away
+    setLang("es")
+    ed.load(nil, line)
+    expect(host.classList.contains("no-rail")).toBe(true)
+    expect(ed.railBtn.title).toBe("Mostrar el menú de bloques")
+    let again = ed.ed.top.querySelectorAll("button")[1]
+    again.click()
+    expect(host.classList.contains("no-rail")).toBe(false)
+    expect(host.querySelector(".cd-shelf").classList.contains("cd--open")).toBe(true)
+    setLang("en")
+  })
+})
+
 describe("the text editor", () => {
   it("colours VelloScript and shows its mistakes", async () => {
     let { CodeEditor } = await use "../src/ui/codeeditor"

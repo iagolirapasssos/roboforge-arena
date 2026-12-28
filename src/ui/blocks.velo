@@ -15,6 +15,7 @@ pub class BlocksEditor {
     self.container = container
     self.onChange = onChange
     self.loading = false
+    self.rail = localStorage.getItem("rf:rail") != "off"
     self.build()
   }
 
@@ -41,12 +42,27 @@ pub class BlocksEditor {
     let button = (icon, key, run) => el("button", { type: "button", class: "icon-btn small", title: t(key), onclick: run }, ic(icon))
     let undo = button("undo", "undo", () => ed.undo())
     let redo = button("redo", "redo", () => ed.redo())
-    ed.top.append(button("widgets", "blocks_drawers", () => ed.toggle_shelf()), undo, redo,
+    self.railBtn = button("left_panel_close", "hide_side_menu", () => self.showRail(not self.rail))
+    self.showRail(self.rail)
+    let drawers = button("widgets", "blocks_drawers", () => { if self.rail { ed.toggle_shelf() } else { self.showRail(true); ed.toggle_shelf(true) } })
+    ed.top.append(self.railBtn, drawers, undo, redo,
       button("search", "search", () => ed.open_find()), button("cleaning_services", "blocks_tidy", () => ed.tidy()),
       el("span", { class: "cd-grow" }), button("code", "see_code", () => self.showCode()))
     let fresh = () => { undo.disabled = ed.hist.back.length == 0; redo.disabled = ed.hist.ahead.length == 0 }
     for e in ["change", "load"] { ed.on(e, fresh) }
     fresh()
+  }
+
+  # The list of drawers at the side can be put away, to give its room to the program.
+  fn showRail(on) {
+    self.rail = on
+    localStorage.setItem("rf:rail", on ? "on" : "off")
+    if not on { self.ed.close_shelf() }
+    self.container.classList.toggle("no-rail", not on)
+    self.railBtn.title = t(on ? "hide_side_menu" : "show_side_menu")
+    self.railBtn.setAttribute("aria-expanded", String(on))
+    self.railBtn.replaceChildren(ic(on ? "left_panel_close" : "left_panel_open"))
+    self.ed.resized()
   }
 
   fn json() = self.ed.save()

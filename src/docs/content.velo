@@ -517,7 +517,8 @@ Every command has a Portuguese, English and Spanish name and works in every lang
 
 O editor de blocos é o [Cordel](https://iagolirapasssos.github.io/cordel/). Cada bloco fica pendurado num cordão e vira código **VelloScript** de verdade.
 
-- Abra as gavetas pelo primeiro botão da barra. **Movimento**, **Sensores**, **Servos**, **Celular** e **Controle** têm os blocos do robô. As outras gavetas têm decisões, repetições, números, texto, variáveis, listas e os seus próprios blocos.
+- Precisa de mais espaço? O primeiro botão da barra minimiza o menu de blocos. O console e a arena também têm um botão de minimizar, e a página lembra a sua escolha.
+- Abra as gavetas pelo segundo botão da barra. **Movimento**, **Sensores**, **Servos**, **Celular** e **Controle** têm os blocos do robô. As outras gavetas têm decisões, repetições, números, texto, variáveis, listas e os seus próprios blocos.
 - Pendure tudo embaixo de **quando o programa começar**. O que ficar solto não roda.
 - Comece com **repetir para sempre** e coloque dentro um **se**. O botão de mais do bloco acrescenta **senão se** e **senão**.
 - O bloco **sensor de cor vê** compara a cor com uma lista (preto, branco, verde...).
@@ -543,7 +544,8 @@ Os projetos feitos no editor de blocos antigo abrem sozinhos no novo.
 
 The block editor is [Cordel](https://iagolirapasssos.github.io/cordel/). Each block hangs on a string and becomes real **VelloScript** code.
 
-- Open the drawers with the first button of the bar. **Movement**, **Sensors**, **Servos**, **Phone** and **Control** have the robot blocks. The others have decisions, loops, numbers, text, variables, lists and blocks of your own.
+- Need more room? The first button of the bar minimizes the block menu. The console and the arena have a minimize button too, and the page remembers your choice.
+- Open the drawers with the second button of the bar. **Movement**, **Sensors**, **Servos**, **Phone** and **Control** have the robot blocks. The others have decisions, loops, numbers, text, variables, lists and blocks of your own.
 - Hang everything below **when the program starts**. Loose blocks do not run.
 - Start with **repeat forever** and put an **if** inside. The plus button of the block adds **else if** and **else**.
 - The block **colour sensor sees** compares the colour with a list (black, white, green...).
