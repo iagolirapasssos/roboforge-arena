@@ -30,6 +30,7 @@ for k, path in ICONS { CORDEL_ICONS[k] = path }
 
 pub fn robotKit(lang = "en") {
   let kit = standard_kit()
+  kit.endless = true
   # these belong to a page, not to a robot
   for id in keys(kit.blocks) { if id.startsWith("draw.") or id.startsWith("page.") { kit.remove(id) } }
   for id in ["talk.ask", "talk.say_more", "time.now", "time.today", "time.clock"] { kit.remove(id) }

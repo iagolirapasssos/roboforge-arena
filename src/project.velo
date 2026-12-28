@@ -2,7 +2,7 @@
 # same object works offline (saved in this browser) and in a team (synced live).
 use js "yjs" as Y
 use "./core/robot" { normalizeDesign, PRESETS, emptyDesign }
-use "./examples" { EXAMPLES }
+use "./examples" { EXAMPLES, exampleCode }
 
 let LS_INDEX = "rf:projects"
 let LS_DOC = id => "rf:proj:" + id
@@ -209,8 +209,8 @@ pub fn createProject(name, presetKey = "line") {
     p.setDesign(PRESETS?.[presetKey] ? PRESETS[presetKey]() : emptyDesign(name))
     p.name = name
     let ex = EXAMPLES.find(e => e.preset == presetKey) or EXAMPLES[0]
-    for l in CODE_LANGS { p.setCode(l, ex.code[l]) }
-    p.setBlocks(nil, ex.code.velloscript)
+    for l in CODE_LANGS { p.setCode(l, exampleCode(ex, l)) }
+    p.setBlocks(nil, exampleCode(ex, "velloscript"))
     p.lang = "blocks"
   }, "init")
   p.undo.clear()

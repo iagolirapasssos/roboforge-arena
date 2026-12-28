@@ -180,7 +180,7 @@ await step("program-velloscript", async () => {
   await shot("velloscript", ".code-host")
   # from text to blocks and back
   await page.evaluate(() => window.__rfa.views.program.stopRun())
-  await page.click('.editor-tools button:has-text("Blocos")')
+  await page.click(".editor-tools button:last-child")
   await page.click(".modal button.primary")
   await page.waitForTimeout(900)
   let n = await page.evaluate(() => document.querySelectorAll(".blocks-host .cd-b").length)
@@ -194,7 +194,8 @@ await step("blocks-by-hand", async () => {
   await page.waitForTimeout(500)
   await page.screenshot({ path: join(out, "blocks-drawers.png") })
   # hang the first Movement block under the start block, with the mouse
-  await page.click('.cd-shelf button:has-text("Movimento")')
+  let drawer = await page.evaluate(() => { let e = window.__rfa.views.program.blocks.ed; let g = e.kit.groups.find(g => g.id == "move"); return g.label[e.lang] })
+  await page.click(".cd-shelf button:has-text('{drawer}')")
   await page.waitForTimeout(500)
   let from = await (await page["$"]('.cd-shelf .cd-b')).boundingBox()
   let to = await (await page["$"](".cd-stage .cd-b")).boundingBox()
@@ -206,7 +207,7 @@ await step("blocks-by-hand", async () => {
   await page.waitForTimeout(700)
   await page.screenshot({ path: join(out, "blocks-by-hand.png") })
   let code = await page.evaluate(() => window.__rfa.project.program().source)
-  if not code.includes("frente(") { throw Error("the block was not saved: {code}") }
+  if not RegExp(r"(frente|forward|adelante)\(50\)").test(code) { throw Error("the block was not saved: {code}") }
 })
 await step("sensors", async () => { await runIn("line_race", "python", "line", 4, "sensors", "line") })
 await step("docs", async () => { await go("#/docs/code-basics", 1500); await shot("docs") })

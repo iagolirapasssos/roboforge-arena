@@ -38,7 +38,7 @@ pub class CloudSync {
       if origin == "remote" { return }
       self.dirty = true
       let msg = { t: "up", u: toB64(u) }
-      for c in self.conns.values() { if c.open { c.send(msg) } }
+      for c in self.conns.values() { if c.open { c.send(to_js(msg)) } }
       if self._needsRelay() { self._relayQueue.push(u); self._flushRelay() }
     }
     self._relayQueue = []
@@ -47,7 +47,7 @@ pub class CloudSync {
       if origin == "remote" { return }
       let ids = added.concat(updated, removed)
       let msg = { t: "aw", u: toB64(encodeAwarenessUpdate(self.awareness, ids)) }
-      for c in self.conns.values() { if c.open { c.send(msg) } }
+      for c in self.conns.values() { if c.open { c.send(to_js(msg)) } }
     }
     self.awareness.on("update", self._onAw)
     # saves by other members (and the fallback when peers can not connect)
@@ -135,8 +135,8 @@ pub class CloudSync {
     if not c { return }
     self.conns.set(c.peer, c)
     c.on("open", () => {
-      c.send({ t: "sv", sv: toB64(Y.encodeStateVector(self.doc)) })
-      c.send({ t: "aw", u: toB64(encodeAwarenessUpdate(self.awareness, [self.doc.clientID])) })
+      c.send(to_js({ t: "sv", sv: toB64(Y.encodeStateVector(self.doc)) }))
+      c.send(to_js({ t: "aw", u: toB64(encodeAwarenessUpdate(self.awareness, [self.doc.clientID])) }))
       self._peersChanged()
     })
     c.on("data", m => self._onData(c, m))
@@ -153,7 +153,7 @@ pub class CloudSync {
   fn _onData(c, m) {
     if not m or not is_object(m) { return }
     try {
-      if m.t == "sv" { c.send({ t: "up", u: toB64(Y.encodeStateAsUpdate(self.doc, fromB64(m.sv))) }) } else if m.t == "up" { Y.applyUpdate(self.doc, fromB64(m.u), "remote") } else if m.t == "aw" {
+      if m.t == "sv" { c.send(to_js({ t: "up", u: toB64(Y.encodeStateAsUpdate(self.doc, fromB64(m.sv))) })) } else if m.t == "up" { Y.applyUpdate(self.doc, fromB64(m.u), "remote") } else if m.t == "aw" {
         let before = Set(self.awareness.getStates().keys())
         applyAwarenessUpdate(self.awareness, fromB64(m.u), "remote")
         if not c.clientIds { c.clientIds = Set() }

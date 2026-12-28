@@ -7,7 +7,7 @@ use "../core/competitions" { COMPETITIONS, getCompetition, withArena }
 use "../core/custom-arenas" { listArenas, resolveComp }
 use "../core/arenas" { getArena }
 use "../core/robot" { PRESETS }
-use "../examples" { EXAMPLES }
+use "../examples" { EXAMPLES, exampleCode }
 use "../runtime/api" { API }
 use "../project" { CODE_LANGS, blockProgram }
 use "../i18n" { t, getLang, translateError }
@@ -167,9 +167,9 @@ pub class ProgramView {
     }
     # The example fills every language it has (blocks, JavaScript, Python, Portugol), so switching tabs
     # shows the same program in the other language.
-    for l in CODE_LANGS { if exm.code?.[l] { p.setCode(l, exm.code[l]) } }
-    p.setBlocks(nil, exm.code.velloscript)
-    if lang == "blocks" { self.blocks.load(nil, exm.code.velloscript); p.setBlocks(self.blocks.json(), self.blocks.code()) }
+    for l in CODE_LANGS { if exm.code?.[l] { p.setCode(l, exampleCode(exm, l)) } }
+    p.setBlocks(nil, exampleCode(exm, "velloscript"))
+    if lang == "blocks" { self.blocks.load(nil, exampleCode(exm, "velloscript")); p.setBlocks(self.blocks.json(), self.blocks.code()) }
     self.refreshPreview()
   }
 

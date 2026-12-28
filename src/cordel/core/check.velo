@@ -65,7 +65,8 @@ fn look(kit, doc, blocks, at, add, gets) {
         if part.field == "name" and part.bind == nil and at.live and b.type != "data.set" and not gets.has(b.vals[p.n]) { add(b.id, "bad_never_set", var_name(doc, b.vals[p.n])) }
       }
     }
-    if b.type == "repeat.forever" and kit.langs?.velo?.turn == nil and at.live and not leaves(kit, b) { add(b.id, "bad_forever") }
+    # kit.endless: programs may repeat for ever, as in a robot, where the arena gives time to everything else
+    if b.type == "repeat.forever" and kit.endless != true and kit.langs?.velo?.turn == nil and at.live and not leaves(kit, b) { add(b.id, "bad_forever") }
     if spec.check != nil {
       let m = spec.check(b, doc)
       if m != nil { add(b.id, m) }

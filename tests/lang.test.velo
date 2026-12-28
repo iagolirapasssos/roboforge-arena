@@ -5,7 +5,7 @@ use "../src/lang/portugol" { portugolToJs }
 use "../src/runtime/match" { Match, makeInlineTransport }
 use "../src/core/robot" { PRESETS }
 use "../src/core/competitions" { getCompetition }
-use "../src/examples" { EXAMPLES }
+use "../src/examples" { EXAMPLES, exampleCode }
 
 async fn runProgram(lang, source, seconds = 1, comp = "free") {
   let logs = []
@@ -117,7 +117,7 @@ describe("examples drive robots", () => {
   for lang in ["velloscript", "javascript", "python", "portugol"] {
     it("line follower completes a lap in {lang}", async () => {
       let ex = EXAMPLES.find(e => e.id == "line")
-      let m = new Match({ comp: getCompetition("line_race"), transport: makeInlineTransport, robots: [{ design: PRESETS.line(), program: { lang, source: ex.code[lang] } }] })
+      let m = new Match({ comp: getCompetition("line_race"), transport: makeInlineTransport, robots: [{ design: PRESETS.line(), program: { lang, source: exampleCode(ex, lang, "es") } }] })
       await m.prepare()
       let st = await m.runFor(60)
       m.dispose()

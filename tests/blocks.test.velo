@@ -4,7 +4,7 @@ use "../src/blocks/kit" { GROUPS }
 use "../src/cordel/core/doc" { walk_doc }
 use "../src/cordel/core/check" { check }
 use "../src/runtime/compile" { compile }
-use "../src/examples" { EXAMPLES }
+use "../src/examples" { EXAMPLES, exampleCode }
 use "../src/runtime/match" { Match, makeInlineTransport }
 use "../src/core/robot" { PRESETS }
 use "../src/core/competitions" { getCompetition }
@@ -35,12 +35,15 @@ describe("robot blocks", () => {
     for g in GROUPS { if g != "data" and g != "mine" { expect(kit.groups.find(x => x.id == g)?.blocks.length, g).toBeGreaterThan(0) } }
   })
   it("opens the examples as blocks, without pieces of loose code", () => {
-    for e in EXAMPLES {
-      let doc = codeToBlocks(e.code.velloscript, "pt")
-      expect(typesIn(doc, "pt").filter(x => x.startsWith("code.")), e.id).toEqual([])
-      expect(keys(check(kitFor("pt"), doc, false)), e.id).toEqual([])
-      expect(compile("velloscript", blocksToCode(doc, "pt").code).error).toBeFalsy()
-    }
+    for e in EXAMPLES { for lang in ["pt", "en", "es"] {
+      let code = exampleCode(e, "velloscript", lang)
+      expect(compile("velloscript", code).error, "{e.id} {lang}").toBeFalsy()
+      let doc = codeToBlocks(code, lang)
+      expect(typesIn(doc, lang).filter(x => x.startsWith("code.")), e.id).toEqual([])
+      expect(typesIn(doc, lang).some(x => x.startsWith("robot.")), "{e.id} {lang}").toBe(true)
+      expect(keys(check(kitFor(lang), doc, false)), e.id).toEqual([])
+      expect(compile("velloscript", blocksToCode(doc, lang).code).error).toBeFalsy()
+    } }
   })
   it("a program saved in one language opens in another", () => {
     let doc = codeToBlocks('while true \{ if cor(1) == "preto" \{ led("verde") } }', "pt")

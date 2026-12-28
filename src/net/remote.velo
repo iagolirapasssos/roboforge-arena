@@ -31,7 +31,7 @@ pub class RemoteHost {
         if e?.type == "unavailable-id" and n < 5 { tryOpen(n + 1).then(resolve, reject) } else { reject(e) }
       })
       peer.on("connection", c => {
-        c.on("open", () => { self.conns.add(c); c.send({ t: "hello" }) })
+        c.on("open", () => { self.conns.add(c); c.send(to_js({ t: "hello" })) })
         c.on("data", m => self._data(m))
         let drop = () => { self.conns.delete(c); if not self.conns.size { self.state = { ...EMPTY }; self.onChange(self.state) } }
         c.on("close", drop)
@@ -52,7 +52,7 @@ pub class RemoteHost {
     self.onChange(self.state)
   }
   # Lets the phone vibrate or show a message (e.g. when the robot sees something).
-  fn send(msg) { for c in self.conns { if c.open { c.send({ t: "msg", ...msg }) } } }
+  fn send(msg) { for c in self.conns { if c.open { c.send(to_js({ t: "msg", ...msg })) } } }
   fn close() { self.closed = true; for c in self.conns { c.close() }; self.peer?.destroy() }
 }
 
@@ -75,7 +75,7 @@ pub class RemoteClient {
     })
     self.peer.on("error", e => self.onStatus(e?.type == "peer-unavailable" ? "not_found" : "error"))
   }
-  fn send(state) { if self.conn?.open { self.conn.send({ t: "s", ...state }) } }
+  fn send(state) { if self.conn?.open { self.conn.send(to_js({ t: "s", ...state })) } }
   fn close() {
     self.closed = true
     try { self.conn?.close() } catch {

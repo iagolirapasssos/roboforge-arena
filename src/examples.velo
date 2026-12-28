@@ -1,4 +1,7 @@
 # Example programs, one per ready-made robot, in every language. The blocks come from the VelloScript version.
+use "./i18n" { getLang }
+use "./blocks/names" { translateCode }
+
 pub let EXAMPLES = [
   {
     id: "line", preset: "line",
@@ -7,7 +10,7 @@ pub let EXAMPLES = [
       velloscript: """# Seguidor de linha: sensor 1 na esquerda, sensor 2 na direita.
 let velocidade = 40
 
-while true \{
+loop \{
   if cor(1) == "preto" and cor(2) != "preto" \{
     motores(-5, velocidade)      # linha no sensor esquerdo: vira à esquerda
   } else if cor(2) == "preto" and cor(1) != "preto" \{
@@ -69,7 +72,7 @@ while True:
     title: { en: "Sumo: search, attack, stay inside", pt: "Sumô: procurar, atacar, não cair", es: "Sumo: buscar, atacar, no caer" },
     code: {
       velloscript: """# Sumô: os sensores de cor veem a borda branca do ringue.
-while true \{
+loop \{
   if cor(1) == "branco" or cor(2) == "branco" \{
     tras(70)
     esperar(350)
@@ -263,7 +266,7 @@ var limite = 60
 var v = 0
 var g = 0
 
-while true \{
+loop \{
   if not remotoConectado() \{
     parar()
   } else \{
@@ -388,7 +391,7 @@ while True:
     title: { en: "Maze: follow the right wall", pt: "Labirinto: seguir a parede da direita", es: "Laberinto: seguir la pared derecha" },
     code: {
       velloscript: """# Regra da mão direita. D1 olha para frente, D2 para a direita.
-while true \{
+loop \{
   if cor(1) == "preto" \{           # ladrilho preto: volta e vira
     andarCm(-12, 50)
     girarGraus(-90, 40)
@@ -455,3 +458,121 @@ while True:
 
 # minisumo reuses the sumo programs
 EXAMPLES.find(e => e.id == "minisumo").code = EXAMPLES.find(e => e.id == "sumo").code
+
+# VelloScript is also what the blocks of an example show, so it follows the language of the page.
+let ENGLISH = {
+  line: """# Line follower: sensor 1 is on the left, sensor 2 on the right.
+let speed = 40
+
+loop \{
+  if color(1) == "black" and color(2) != "black" \{
+    motors(-5, speed)            # line under the left sensor: turn left
+  } else if color(2) == "black" and color(1) != "black" \{
+    motors(speed, -5)            # line under the right sensor: turn right
+  } else \{
+    forward(speed)
+  }
+}
+""",
+  sumo: """# Sumo: the colour sensors see the white edge of the ring.
+loop \{
+  if color(1) == "white" or color(2) == "white" \{
+    backward(70)
+    wait(350)
+    turnDegrees(130, 60)
+  } else if distance(1) < 90 \{
+    forward(100)                 # opponent ahead: attack
+  } else \{
+    turnRight(35)                # searching
+  }
+}
+""",
+  gripper: """# Gripper: S1 lifts the arm (positive = up), S2 and S3 open the claws (positive = open).
+fn open_claw() \{
+  servo("S2", 40)
+  servo("S3", 40)
+  wait(400)
+}
+
+fn close_claw() \{
+  servo("S2", -20)
+  servo("S3", -20)
+  wait(500)
+}
+
+servo("S1", 0)
+open_claw()
+while distance(1) > 6 \{          # drive until something is close
+  forward(30)
+}
+stop()
+driveCm(5, 25)
+close_claw()
+servo("S1", 45)                  # lift
+wait(600)
+turnDegrees(180, 40)
+driveCm(40, 50)
+servo("S1", 0)
+wait(500)
+open_claw()
+backward(30)
+wait(800)
+stop()
+""",
+  remote: """# Phone remote: open the RoboForge Remote app (CapForge Studio) or the phone page and type
+# the code shown by the controller button. Joystick or tilt drives, the speed bar limits speed.
+# A opens the claw, B closes it, C lifts the arm, D lowers it.
+# The distance sensor brakes: with something closer than 8 cm the robot only turns.
+var limit = 60
+var v = 0
+var turn = 0
+
+loop \{
+  if not remoteConnected() \{
+    stop()
+  } else \{
+    limit = remoteValue("speed")
+    if limit == 0 \{ limit = 60 }
+    v = remoteY() * limit / 100
+    turn = remoteX() * limit / 100
+    if v > 0 and distance(1) < 8 \{ v = 0 }
+    motors(v + turn / 2, v - turn / 2)
+    if remoteButton("A") \{
+      servo("S2", 40)
+      servo("S3", 40)
+    }
+    if remoteButton("B") \{
+      servo("S2", -20)
+      servo("S3", -20)
+    }
+    if remoteButton("C") \{ servo("S1", 50) }
+    if remoteButton("D") \{ servo("S1", 0) }
+    if remoteValue("shake") > 50 \{ beep() }   # shake the phone to honk
+  }
+  wait(20)
+}
+""",
+  maze: """# Right-hand rule. D1 looks forward, D2 looks to the right.
+loop \{
+  if color(1) == "black" \{         # black tile: go back and turn
+    driveCm(-12, 50)
+    turnDegrees(-90, 40)
+  } else if distance(2) > 25 \{     # opening on the right
+    driveCm(10, 50)
+    turnDegrees(90, 40)
+    driveCm(18, 50)
+  } else if distance(1) < 12 \{     # wall ahead
+    turnDegrees(-90, 40)
+  } else \{
+    forward(40)
+  }
+}
+""",
+}
+
+# The program of an example in a language: "velloscript", "javascript", "python" or "portugol".
+pub fn exampleCode(ex, lang, ui = getLang()) {
+  if lang != "velloscript" or ui == "pt" { return ex.code[lang] }
+  let code = ENGLISH[ex.id == "minisumo" ? "sumo" : ex.id]
+  return ui == "es" ? translateCode(code, "es") : code
+}

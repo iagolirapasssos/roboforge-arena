@@ -50,7 +50,7 @@ pub class LiveHost {
         c.on("open", () => {
           self.viewers.add(c)
           self.onViewers(self.viewers.size)
-          if self.setupMsg { c.send(self.setupMsg); if self.last { c.send(self.last) } } else if self.idleMsg { c.send(self.idleMsg) }
+          if self.setupMsg { c.send(to_js(self.setupMsg)); if self.last { c.send(to_js(self.last)) } } else if self.idleMsg { c.send(to_js(self.idleMsg)) }
         })
         c.on("close", () => { self.viewers.delete(c); self.onViewers(self.viewers.size) })
         c.on("error", () => { self.viewers.delete(c); self.onViewers(self.viewers.size) })
@@ -84,7 +84,7 @@ pub class LiveHost {
   fn _send(m) {
     for c in self.viewers {
       if c.open {
-        try { c.send(m) } catch {
+        try { c.send(to_js(m)) } catch {
           # viewer gone
         }
       }
