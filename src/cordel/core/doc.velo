@@ -1,0 +1,309 @@
+# The document: everything the person builds, as plain data that can be saved as JSON.
+#
+#   doc    {format: "cordel", version: 1, name, vars, sheets}
+#   sheet  {id, name, threads, notes}
+#   thread {id, x, y, blocks}              blocks hung on one string, top to bottom
+#   block  {id, type, vals, slots, bodies} vals: typed values and fields, slots: blocks in
+#                                          sockets, bodies: lists of blocks
+use "./util" { uid, clone, drop_from, base_name, del, pick }
+
+pub let FORMAT = "cordel"
+pub let VERSION = 1
+
+pub fn new_doc(name = "") = {
+  format: FORMAT, version: VERSION, name: name, vars: [],
+  sheets: [new_sheet("Main")],
+}
+pub fn new_sheet(name) = {id: uid("s"), name: name, threads: [], notes: []}
+
+# Visit a list of blocks and everything inside them, in reading order.
+# f(block, place) where place is {kind, parent, name, index, list}. Return false to skip the inside.
+pub fn walk(kit, blocks, f, place = nil, doc = nil) {
+  for i, b in blocks.slice() {
+    let here = place ?? {kind: "thread"}
+    if f(b, {...here, list: blocks, index: i}) == false { continue }
+    walk_inside(kit, b, f, doc)
+  }
+}
+pub fn walk_inside(kit, b, f, doc = nil) {
+  let seen = set([])
+  let visit = (t, n) => {
+    if seen.has(n) { return nil }
+    seen.add(n)
+    if t == "body" { walk(kit, b.bodies?.[n] ?? [], f, {kind: "body", parent: b, name: n}, doc) }
+    else if b.slots?.[n] != nil {
+      let v = b.slots[n]
+      if f(v, {kind: "slot", parent: b, name: n, index: 0, list: nil}) != false { walk_inside(kit, v, f, doc) }
+    }
+  }
+  if kit.spec(b.type) != nil {
+    for p in kit.names(b, doc) { if p.t == "socket" or p.t == "body" { visit(p.t, p.n) } }
+  }
+  for n in keys(b.slots ?? {}) { visit("socket", n) }
+  for n in keys(b.bodies ?? {}) { visit("body", n) }
+}
+
+# Visit every block of the document. f(block, place), place also has sheet and thread.
+pub fn walk_doc(kit, doc, f) {
+  for s in doc.sheets {
+    for t in s.threads.slice() { walk(kit, t.blocks, (b, p) => f(b, {...p, sheet: s, thread: t}), {kind: "thread", thread: t}, doc) }
+  }
+}
+
+# Where is a block? Returns {block, kind, parent, name, index, list, sheet, thread} or nil.
+# It does not need the kit, so it also finds blocks of unknown types.
+pub fn find(doc, id) {
+  if id == nil { return nil }
+  for s in doc.sheets {
+    for t in s.threads {
+      let r = find_in(t.blocks, id, {kind: "thread", parent: nil, name: nil})
+      if r != nil {
+        r.sheet = s
+        r.thread = t
+        return r
+      }
+    }
+  }
+  return nil
+}
+fn find_in(list, id, place) {
+  for i, b in list {
+    if b.id == id { return {...place, block: b, index: i, list: list} }
+    for n, v in b.slots ?? {} {
+      if v.id == id { return {kind: "slot", parent: b, name: n, block: v, index: 0, list: nil} }
+      let r = find_in([v], id, place)
+      if r != nil { return r }
+    }
+    for n, inner in b.bodies ?? {} {
+      let r = find_in(inner, id, {kind: "body", parent: b, name: n})
+      if r != nil { return r }
+    }
+  }
+  return nil
+}
+
+# The chain of blocks around a block, nearest first.
+pub fn parents(doc, id) {
+  let out = []
+  var p = find(doc, id)?.parent
+  while p != nil {
+    out.push(p)
+    p = find(doc, p.id)?.parent
+  }
+  return out
+}
+
+pub fn holds(block, id) = find_in([block], id, {}) != nil
+
+# Take a block out of the document. With rest: true the blocks under it come along.
+pub fn take(doc, id, rest = false) {
+  let p = find(doc, id)
+  if p == nil { return [] }
+  if p.kind == "slot" {
+    del(p.parent.slots, p.name)
+    return [p.block]
+  }
+  let out = p.list.splice(p.index, rest ? p.list.length - p.index : 1)
+  if p.kind == "thread" and p.list.length == 0 { drop_from(p.sheet.threads, p.thread) }
+  return out
+}
+
+pub fn put_thread(sheet, x, y, blocks) {
+  let t = {id: uid("t"), x: round(x), y: round(y), blocks: blocks}
+  sheet.threads.push(t)
+  return t
+}
+
+pub fn put_body(parent, name, index, blocks) {
+  if parent.bodies == nil { parent.bodies = {} }
+  if parent.bodies[name] == nil { parent.bodies[name] = [] }
+  parent.bodies[name].splice(index, 0, ...blocks)
+}
+
+# Put a value in a socket. Returns the value that was there before, if any.
+pub fn put_slot(parent, name, block) {
+  if parent.slots == nil { parent.slots = {} }
+  let old = parent.slots[name]
+  parent.slots[name] = block
+  return old
+}
+
+# Copy blocks with new ids.
+pub fn copy_blocks(blocks) {
+  let out = clone(blocks)
+  fresh(out)
+  return out
+}
+fn fresh(blocks) {
+  for b in blocks {
+    b.id = uid("b")
+    for v in values(b.slots ?? {}) { fresh([v]) }
+    for list in values(b.bodies ?? {}) { fresh(list) }
+  }
+}
+
+# Give an id to every block that has none (blocks made by kit.make or written by hand).
+pub fn with_ids(blocks) {
+  for b in blocks {
+    if b.id == nil { b.id = uid("b") }
+    if b.vals == nil { b.vals = {} }
+    if b.slots == nil { b.slots = {} }
+    if b.bodies == nil { b.bodies = {} }
+    for v in values(b.slots) { with_ids([v]) }
+    for list in values(b.bodies) { with_ids(list) }
+  }
+  return blocks
+}
+
+# ---------- repeated parts and clauses ----------
+
+# Remove item i of a repeated part and move the next ones up. Returns the removed value block, if any.
+pub fn drop_item(b, name, i) {
+  let n = b.count[name]
+  let old = b.slots["{name}#{i}"]
+  for j in i..(n - 1) {
+    move_part(b, "{name}#{j + 1}", "{name}#{j}")
+  }
+  clear_part(b, "{name}#{n - 1}")
+  b.count[name] = n - 1
+  return old
+}
+fn move_part(b, from, to) {
+  for m in [b.vals, b.slots, b.bodies] {
+    if m[from] == nil { del(m, to) } else { m[to] = m[from] }
+  }
+}
+fn clear_part(b, name) {
+  for m in [b.vals, b.slots, b.bodies] { del(m, name) }
+}
+
+pub fn add_clause(b, spec, cid) {
+  let order = spec.clauses.map(c => c.id)
+  if b.clauses == nil { b.clauses = [] }
+  # clauses keep the order of the block's description: "else" stays last
+  var at = b.clauses.length
+  while at > 0 and order.indexOf(b.clauses[at - 1]) > order.indexOf(cid) { at -= 1 }
+  shift_clauses(b, at, 1)
+  b.clauses.splice(at, 0, cid)
+  return at
+}
+pub fn drop_clause(b, i) {
+  for m in [b.vals, b.slots, b.bodies] {
+    for k in keys(m) { if k.endsWith("@{i}") { del(m, k) } }
+  }
+  shift_clauses(b, i + 1, -1)
+  b.clauses.splice(i, 1)
+}
+fn shift_clauses(b, from, by) {
+  for m in [b.vals, b.slots, b.bodies] {
+    let moved = {}
+    for k in keys(m) {
+      let at = k.indexOf("@")
+      if at < 0 { continue }
+      let i = int(k.slice(at + 1))
+      if i >= from {
+        moved[k.slice(0, at) + "@{i + by}"] = m[k]
+        del(m, k)
+      }
+    }
+    for k, v in moved { m[k] = v }
+  }
+}
+
+# ---------- variables ----------
+
+pub fn var_by_name(doc, name) = doc.vars.find(v => v.name == name)
+pub fn var_name(doc, id) = doc.vars.find(v => v.id == id)?.name ?? "?"
+pub fn add_var(doc, name, id = nil) {
+  let old = var_by_name(doc, name)
+  if old != nil { return old }
+  let v = {id: id ?? uid("v"), name: name}
+  doc.vars.push(v)
+  return v
+}
+
+# Where is each variable used? {id: [block, ...]}
+pub fn var_uses(kit, doc) {
+  let out = {}
+  walk_doc(kit, doc, (b, p) => {
+    for n in keys(b.vals ?? {}) {
+      if kit.part(b, n, doc).field == "name" {
+        let id = b.vals[n]
+        if out[id] == nil { out[id] = [] }
+        out[id].push(b)
+      }
+    }
+  })
+  return out
+}
+
+# ---------- checking a file that is being opened ----------
+
+# Repairs what it can and refuses what is not a Cordel project.
+pub fn read_doc(data) {
+  let d = is_str(data) ? JSON.parse(data) : clone(data)
+  if not is_map(d) or d.format != FORMAT { throw Error("This is not a Cordel project") }
+  if d.version > VERSION { throw Error("This project was made by a newer version of Cordel") }
+  if not is_list(d.vars) { d.vars = [] }
+  d.vars = d.vars.filter(v => is_map(v) and is_str(v.id) and is_str(v.name)).map(v => ({id: v.id, name: v.name}))
+  if not is_list(d.sheets) or d.sheets.length == 0 { d.sheets = [new_sheet("Main")] }
+  let seen = set([])
+  for s in d.sheets {
+    if s.id == nil { s.id = uid("s") }
+    s.name = str(s.name ?? "Sheet")
+    s.threads = (is_list(s.threads) ? s.threads : []).filter(t => is_list(t.blocks) and t.blocks.length > 0)
+    s.notes = (is_list(s.notes) ? s.notes : []).map(n => ({id: n.id ?? uid("n"), x: num_or(n.x, 40), y: num_or(n.y, 40), w: num_or(n.w, 220), h: num_or(n.h, 120), text: str(n.text ?? ""), color: n.color}))
+    for t in s.threads {
+      if t.id == nil { t.id = uid("t") }
+      t.x = num_or(t.x, 40)
+      t.y = num_or(t.y, 40)
+      with_ids(t.blocks)
+      unique_ids(t.blocks, seen)
+    }
+  }
+  return d
+}
+fn num_or(x, d) = typeof_num(x) ? x : d
+fn typeof_num(x) = is_int(x) or (is_float(x) and Number.isFinite(x))
+fn unique_ids(blocks, seen) {
+  for b in blocks {
+    if not is_str(b.type) { b.type = "unknown" }
+    if seen.has(b.id) { b.id = uid("b") }
+    seen.add(b.id)
+    for v in values(b.slots) { unique_ids([v], seen) }
+    for list in values(b.bodies) { unique_ids(list, seen) }
+  }
+}
+
+# Give a new block the values it needs before it can be used: names for its variables,
+# and texts in the language of the person.
+pub fn fill(kit, doc, b, lang) {
+  let spec = kit.spec(b.type)
+  if spec == nil { return b }
+  for p in kit.names(b, doc) {
+    let part = kit.part(b, p.n, doc)
+    if p.t == "field" and part.field == "name" and b.vals[p.n] == nil {
+      let want = pick(part.suggest ?? "x", lang)
+      if part.bind == nil and doc.vars.length > 0 {
+        # an ordinary variable field starts with a variable that already exists
+        b.vals[p.n] = (var_by_name(doc, want) ?? doc.vars.at(-1)).id
+      } else if part.bind == "param" {
+        # parameters of one block must have different names
+        var name = want
+        let used = values(b.vals).map(id => doc.vars.find(v => v.id == id)?.name)
+        let more = ["y", "z", "a", "b", "c", "d", "e", "f"]
+        for m in more { if used.includes(name) { name = m } }
+        b.vals[p.n] = add_var(doc, name).id
+      } else { b.vals[p.n] = add_var(doc, want).id }
+    }
+    # menus of things that people can add and remove remember which one was chosen
+    if b.vals[p.n] == nil and part.ref != nil and is_fn(part.options) {
+      let first = part.options(b, doc)[0]?.at(0)
+      if first != nil and first != "" { b.vals[p.n] = first }
+    }
+    if b.vals[p.n] == nil and is_map(part.value) { b.vals[p.n] = pick(part.value, lang) }
+  }
+  for v in values(b.slots ?? {}) { fill(kit, doc, v, lang) }
+  for list in values(b.bodies ?? {}) { for x in list { fill(kit, doc, x, lang) } }
+  return b
+}

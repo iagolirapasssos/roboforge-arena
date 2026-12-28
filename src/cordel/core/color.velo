@@ -1,0 +1,12 @@
+# Colors for VelloScript code on the screen.
+let WORDS = RegExp("^(let|var|fn|return|if|else|while|for|in|break|continue|match|class|self|true|false|nil|and|or|not|try|catch|finally|throw|use|as|async|await|enum|pub|is|loop|step)$")
+# Split code in pieces with a color each: [{text, kind}]
+pub fn color_code(code) {
+  let out = []
+  let re = RegExp("(#[^\\n]*)|(\"(?:\\\\.|[^\"\\\\])*\")|([0-9]+(?:\\.[0-9]+)?)|([\\p\{L\}_][\\p\{L\}\\p\{N\}_]*)|([^\\S\\n]+|\\n|.)", "gu")
+  for m in code.matchAll(re) {
+    let k = m[1] != nil ? "note" : m[2] != nil ? "str" : m[3] != nil ? "num" : m[4] != nil ? (WORDS.test(m[4]) ? "key" : (code.charAt(m.index + m[0].length) == "(" ? "call" : "")) : ""
+    out.push({text: m[0], kind: k, at: m.index})
+  }
+  return out
+}

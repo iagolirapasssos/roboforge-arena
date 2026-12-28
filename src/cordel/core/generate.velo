@@ -1,0 +1,360 @@
+# From blocks to code. The engine knows nothing about any language: each language is a map of
+# small functions (see langs/velo.velo), and each block brings its own code for it.
+#
+# A block's code is a sentence with $names, or a function:
+#   code: {velo: "for _ in 0..$times $do"}
+#   code: {velo: {text: "led.set($color)", uses: ["led"], before: "let led = Led()"}}
+#   code: {velo: fn(b, g) => ["{g.at(b, "a", 12)} + {g.at(b, "b", 13)}", 12]}
+# Values return [text, strength]: the strength says when parentheses are needed.
+use "./util" { base_name, uid, pick }
+use "./doc" { walk, walk_doc, walk_inside, var_name, find }
+
+let OPEN = "\u{E000}"
+let NAMED = "\u{E001}"
+let CLOSE = "\u{E002}"
+let DECL = "\u{E003}"
+let MARKS = RegExp("[\\uE000-\\uE00F]", "g")
+
+pub let ATOM = 20
+
+pub class Gen {
+  fn init(kit, doc, lang, opts = {}) {
+    self.kit = kit
+    self.doc = doc
+    self.lang = lang
+    self.opts = opts
+    self.trace = opts.trace == true
+    self.needs = {}
+    self.helpers = {}
+    self.names = {}
+    self.taken = set([])
+    self.locals = []
+    self.globals = {}
+    self.sets = {}
+    self.declared = {}
+    self.depth = 0
+    self.part = "main"
+    self.missing = []
+    self.waits = {}
+  }
+
+  # ---------- names ----------
+
+  # A valid, unique name in the output language for this wanted name.
+  fn ident(kind, id, wanted) {
+    let key = kind + ":" + id
+    if self.names[key] != nil { return self.names[key] }
+    let base = self.lang.ident(wanted)
+    var name = base
+    var i = 2
+    while self.taken.has(name) or self.lang.reserved(name) {
+      name = "{base}_{i}"
+      i += 1
+    }
+    self.taken.add(name)
+    self.names[key] = name
+    return name
+  }
+  # A new helper name that no variable of the program uses.
+  fn fresh(base) = self.ident("tmp", uid(), base)
+
+  fn is_local(id) = self.locals.some(s => s.includes(id))
+
+  # The variable in a field, as code. Counts as a use of a program variable unless it is local.
+  fn name(b, field) = self.var_ref(b.vals[field])
+  fn var_ref(id) {
+    if not self.is_local(id) {
+      if self.globals[id] == nil { self.globals[id] = {early: false} }
+      if self.part != "main" or self.declared[id] == nil { self.globals[id].early = true }
+    }
+    return self.ident("var", id, var_name(self.doc, id))
+  }
+
+  fn var_ref_name(id) = self.ident("var", id, var_name(self.doc, id))
+
+  # Code that gives a variable a new value. The first one at the top of the program declares it.
+  fn assign(id, text) {
+    let first = not self.trace and self.part == "main" and self.depth == 0 and self.declared[id] == nil and self.globals[id]?.early != true and not self.is_local(id)
+    if first {
+      self.globals[id] = {early: false}
+      self.declared[id] = true
+      let n = self.ident("var", id, var_name(self.doc, id))
+      return "{DECL}{id}{NAMED}{n} = {text}"
+    }
+    self.sets[id] = (self.sets[id] ?? 0) + 1
+    return "{self.var_ref(id)} = {text}"
+  }
+  # Code typed by hand: calls to functions that wait need "await".
+  fn raw(text) {
+    var out = text
+    for s in self.doc.sheets {
+      for t in s.threads {
+        let d = t.blocks[0]
+        if self.kit.spec(d.type)?.names_block == true and self.fn_waits(d.id) {
+          let name = self.ident("fn", d.id, self.field(d, "title"))
+          out = out.replace(RegExp("(await\\s+)?(?<![\\p\{L\}\\p\{N\}_.])" + name + "\\(", "gu"), "await {name}(")
+        }
+      }
+    }
+    return out
+  }
+  # Mark a variable as changed in place (x += 1).
+  fn touch(id) { self.sets[id] = (self.sets[id] ?? 0) + 1 }
+
+  # Run f with some variables that only exist inside (loop variables, parameters).
+  fn with_locals(ids, f) {
+    self.locals.push(ids)
+    let r = f()
+    self.locals.pop()
+    return r
+  }
+
+  # ---------- pieces of a block ----------
+
+  fn need(key, text = nil) { self.needs[key] = text ?? key }
+  fn helper(key, text) {
+    if self.helpers[key] == nil { self.helpers[key] = text }
+    return key
+  }
+
+  fn literal(value, part) = self.lang.literal(is_map(value) ? pick(value, self.opts.words ?? "en") : value, part, self)
+
+  # The value in a socket, with its strength: [text, strength]
+  fn pair(b, name) {
+    let inside = b.slots?.[name]
+    if inside != nil and inside.off != true { return self.value(inside) }
+    let part = self.kit.part(b, name, self.doc)
+    let v = b.vals?.[name] ?? part.value
+    if v == nil or (v == "" and part.type != "text" and part.type != "any") {
+      if part.optional != true { self.missing.push({id: b.id, name: name}) }
+      return self.lang.empty_value(part, self)
+    }
+    return self.literal(v, part)
+  }
+  fn has(b, name) {
+    if b.slots?.[name] != nil { return true }
+    let v = b.vals?.[name] ?? self.kit.part(b, name, self.doc).value
+    return v != nil and v != ""
+  }
+  # The value in a socket, with parentheses when it is weaker than `strength`.
+  fn at(b, name, strength) {
+    let [text, s] = self.pair(b, name)
+    return s < strength ? "({text})" : text
+  }
+  fn loose(b, name) = self.pair(b, name)[0]
+  fn safe(b, name) = self.at(b, name, ATOM - 2)
+
+  fn field(b, name) {
+    let v = b.vals?.[name] ?? self.kit.part(b, name, self.doc).value
+    return is_map(v) ? pick(v, self.opts.words ?? "en") : v
+  }
+
+  fn count(b, name) = (b.count ?? {})[name] ?? 0
+  # The values of a repeated part: ["1", "x + 1"]
+  fn many(b, name, strength = 0) = [self.at(b, "{name}#{i}", strength) for i in 0..self.count(b, name)]
+
+  # Code of a value block: [text, strength], with marks around it so the editor knows where it is.
+  fn value(b) {
+    let r = self.run(b)
+    let text = is_list(r) ? r[0] : r
+    let s = is_list(r) ? r[1] : 0
+    return [OPEN + b.id + NAMED + text + CLOSE, s]
+  }
+
+  fn run(b) {
+    let spec = self.kit.spec(b.type)
+    if spec == nil { return self.lang.unknown(b) }
+    var c = spec.code[self.lang.id]
+    if c == nil { return self.lang.unknown(b) }
+    if is_map(c) {
+      self.bring(c)
+      # {text: "led.set($color)", strength: 18, uses: ["led"], before: "let led = Led()"}
+      c = [c.text ?? "", c.strength ?? (spec.role == "value" ? 0 : ATOM)]
+    }
+    if is_fn(c) { return c(b, self) }
+    var strength = 0
+    if is_list(c) {
+      strength = c[1]
+      c = c[0]
+    }
+    let text = self.template(b, c)
+    return spec.role == "value" ? [text, strength] : text
+  }
+  # "led.set($color)" -> code. $name is a part of the block, $~name goes without parentheses,
+  # and $rest (in blocks that start a string) is everything that hangs below.
+  fn template(b, c, rest = nil) = c.replace(RegExp("\\$(~?)([a-zA-Z_][a-zA-Z0-9_]*)", "g"), (m, loose, name) =>
+    name == "rest" and rest != nil ? self.lang.wrap(rest) : self.fill(b, m, loose == "~", name))
+  # What a template needs before the program: modules and helper code.
+  fn bring(c) {
+    for u in c.uses ?? [] { self.need(self.lang.id == "velo" and not str(u).includes(" ") ? "use {u}" : str(u)) }
+    if c.before != nil and c.before != "" { self.helper(c.before, c.before) }
+  }
+  fn fill(b, m, loose, name) {
+    let kind = self.kit.names(b, self.doc).find(x => x.n == name)?.t
+    if kind == "body" { return self.lang.wrap(self.body(b, name)) }
+    if kind == "socket" { return loose ? self.loose(b, name) : self.safe(b, name) }
+    if kind == "field" {
+      let p = self.kit.part(b, name, self.doc)
+      return p.field == "name" ? self.name(b, name) : str(self.field(b, name))
+    }
+    if self.kit.spec(b.type).repeat?.[name] != nil { return self.many(b, name).join(", ") }
+    return m
+  }
+
+  # The code of a list of blocks (without the braces around it).
+  fn steps(blocks) {
+    let out = []
+    for b in blocks {
+      if b.off == true { continue }
+      if b.note != nil and b.note != "" { out.push(self.lang.comment(str(b.note).replace(MARKS, ""))) }
+      if self.trace and self.kit.role(b) != "start" { out.push(self.lang.step(b, self)) }
+      let r = self.run(b)
+      var text = is_list(r) ? r[0] : r
+      if text == nil { continue }
+      if self.kit.role(b) == "value" { text = self.lang.alone(text) }
+      if text != "" { out.push(OPEN + b.id + NAMED + text + CLOSE) }
+    }
+    return out.join("\n")
+  }
+  fn body(b, name, locals = nil) {
+    self.depth += 1
+    let go = () => self.steps(b.bodies?.[name] ?? [])
+    var text = locals == nil ? go() : self.with_locals(locals, go)
+    self.depth -= 1
+    # a language can end every round of a loop with something, like waiting for the next picture
+    if self.lang.turn != nil and self.kit.spec(b.type)?.loops == true {
+      let last = (b.bodies?.[name] ?? []).filter(x => x.off != true).at(-1)
+      if last == nil or self.kit.role(last) != "end" { text = (text == "" ? "" : text + "\n") + self.lang.turn(b) }
+    }
+    return text
+  }
+  # Code that runs later (a click, a key): its variables must already exist when it runs.
+  fn later(f) {
+    let old = self.part
+    self.part = "later"
+    let r = f()
+    self.part = old
+    return r
+  }
+  fn block(b, name, locals = nil) = self.lang.wrap(self.body(b, name, locals))
+
+  # ---------- waiting ----------
+
+  # Does this list of blocks wait for something (a pause, an answer)? Then its function is async.
+  fn waits_in(blocks) {
+    if self.trace { return true }
+    var found = false
+    walk(self.kit, blocks, (b, p) => {
+      if b.off == true { return false }
+      let s = self.kit.spec(b.type)
+      if s?.waits == true or (is_fn(s?.waits) and s.waits(b, self)) { found = true }
+      return not found
+    }, nil, self.doc)
+    return found
+  }
+  fn fn_waits(def_id) = self.trace or self.lang.waits == true or self.waits[def_id] == true
+
+  # ---------- the whole program ----------
+
+  fn program() {
+    let mains = []
+    let others = []
+    for s in self.doc.sheets {
+      for t in s.threads.slice().sort((a, b) => a.y == b.y ? a.x - b.x : a.y - b.y) {
+        let first = t.blocks[0]
+        if first.off == true { continue }
+        let role = self.kit.role(first)
+        if role == "start" {
+          if self.kit.spec(first.type).main == true { mains.push(t) } else { others.push(t) }
+        } else if self.opts.loose == true { mains.push(t) }
+      }
+    }
+    # which functions wait? repeat until nothing changes, because functions call each other
+    if not self.trace {
+      var again = true
+      while again {
+        again = false
+        for t in others {
+          let d = t.blocks[0]
+          if self.waits[d.id] != true and self.waits_in(t.blocks) {
+            self.waits[d.id] = true
+            again = true
+          }
+        }
+      }
+    }
+    let defs = []
+    self.part = "def"
+    for t in others { defs.push(self.thread(t)) }
+    self.part = "main"
+    # event blocks run code later: their variables must exist first, so they come after the main part
+    let main = mains.map(t => self.thread(t)).filter(x => x != "")
+    let text = self.lang.finish({defs: defs.filter(x => x != ""), main: main}, self)
+    return self.unmark(text)
+  }
+  fn thread(t) {
+    let first = t.blocks[0]
+    let spec = self.kit.spec(first.type)
+    if self.kit.role(first) != "start" { return self.steps(t.blocks) }
+    let c = spec.code[self.lang.id]
+    if c == nil { return self.steps(t.blocks.slice(1)) }
+    let note = first.note != nil and first.note != "" ? self.lang.comment(first.note) + "\n" : ""
+    if not is_fn(c) {
+      # a block of a pack: "robot.on_start(async fn() $rest)"
+      if is_map(c) { self.bring(c) }
+      self.depth += 1
+      let rest = spec.main == true ? self.steps(t.blocks.slice(1)) : self.later(() => self.steps(t.blocks.slice(1)))
+      self.depth -= 1
+      let text = is_map(c) ? c.text ?? "$rest" : is_list(c) ? c[0] : c
+      return note + OPEN + first.id + NAMED + self.template(first, text, rest) + CLOSE
+    }
+    return note + OPEN + first.id + NAMED + c(first, self, t.blocks.slice(1)) + CLOSE
+  }
+
+  # The variables that need a line at the top: used before the program gives them a value.
+  fn early_vars() = [id for id in keys(self.globals) if self.globals[id].early or self.declared[id] == nil]
+
+  # Take the marks out and remember where each block's code is.
+  fn unmark(text) {
+    let map = []
+    let stack = []
+    var out = ""
+    var i = 0
+    while i < text.length {
+      let ch = text.charAt(i)
+      if ch == OPEN {
+        let e = text.indexOf(NAMED, i)
+        stack.push({id: text.slice(i + 1, e), from: out.length})
+        i = e + 1
+      } else if ch == CLOSE {
+        let m = stack.pop()
+        map.push({id: m.id, from: m.from, to: out.length})
+        i += 1
+      } else if ch == DECL {
+        let e = text.indexOf(NAMED, i)
+        let id = text.slice(i + 1, e)
+        out += self.lang.declare(id, (self.sets[id] ?? 0) > 0)
+        i = e + 1
+      } else {
+        # copy a run of plain text at once
+        var j = i + 1
+        while j < text.length and text.charCodeAt(j) < 0xE000 { j += 1 }
+        while j < text.length and text.charCodeAt(j) > 0xE00F and text.charCodeAt(j) >= 0xE000 { j += 1 }
+        out += text.slice(i, j)
+        i = j
+      }
+    }
+    return {code: out, map: map, missing: self.missing}
+  }
+}
+
+pub fn strip_marks(text) = str(text).replace(MARKS, "")
+
+# Add spaces to every line of a text.
+pub fn indent(text, by = "  ") = text.split("\n").map(l => l == "" ? l : by + l).join("\n")
+
+pub fn generate(kit, doc, lang = "velo", opts = {}) {
+  let l = kit.langs[lang]
+  if l == nil { throw Error("Unknown language: {lang}") }
+  return Gen(kit, doc, l, opts).program()
+}

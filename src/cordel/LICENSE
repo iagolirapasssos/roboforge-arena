@@ -1,0 +1,86 @@
+CORDEL LICENSE
+Version 1.0
+
+Copyright (c) 2026 Francisco Iago Lira Passos (https://github.com/iagolirapasssos).
+All rights reserved, except for the permissions given below.
+
+1. Definitions
+
+   "Cordel" means the Cordel block editor kit: its library, website, tools,
+   examples and documentation, in source or built form, as published by the
+   Author.
+
+   "Author" means Francisco Iago Lira Passos.
+
+   "You" means the person or organization that uses Cordel under this license.
+
+   "Modified Version" means any work that changes Cordel, adds to it, or includes
+   Cordel or any part of it.
+
+2. What you may do
+
+   The Author gives You a free, worldwide, non-exclusive and permanent
+   permission to use, copy, study, test, run, show in public, change, translate,
+   combine with other work, share, publish, sell and give away Cordel and
+   Modified Versions, for any purpose, including commercial work, as long as
+   You follow the conditions in section 3.
+
+3. Conditions
+
+   a. Keep the notice. Every copy of Cordel or of a Modified Version that You
+      share must keep this license and the line
+      "Copyright (c) 2026 Francisco Iago Lira Passos".
+
+   b. Say what you changed. When You share a Modified Version, include a short
+      note that says what You changed.
+
+   c. Do not claim to be the Author. You may not present a Modified Version as
+      the original Cordel, or suggest that the Author made or approved it, unless
+      the Author agreed in writing.
+
+4. Your own websites and blocks
+
+   Websites, courses, products and blocks that You make with Cordel, the
+   programs that people write with them, and the code that Cordel makes from
+   blocks belong to You or to those people. This license puts no condition on
+   them. When Your website includes the files of Cordel, it is enough that those
+   files keep the notice they already have inside: You do not need to show
+   anything on Your pages.
+
+5. Names and logos
+
+   This license does not let You use the name "Cordel", the Cordel logo or the
+   Author's name to advertise or endorse Your products or services. You may
+   still use the name "Cordel" to say, truthfully, that Your work uses Cordel or is
+   based on it.
+
+6. No warranty
+
+   Cordel is given "as is". The Author makes no promise of any kind, stated or
+   implied, including that Cordel works, that it fits any purpose, or that it does
+   not infringe the rights of others. You use Cordel at Your own risk.
+
+7. No liability
+
+   The Author is not responsible for any damage or loss of any kind that comes
+   from using, changing or sharing Cordel or a Modified Version, even if the
+   Author was told that such damage or loss could happen.
+
+8. End of the permission
+
+   If You break a condition of this license, Your permission ends. It comes
+   back if You fix the problem within 30 days after You learn of it. People who
+   received Cordel from You keep their own permission as long as they follow this
+   license.
+
+9. Acceptance
+
+   By copying, changing or sharing Cordel, You accept this license.
+   You do not need to accept it just to run Cordel or to use websites made with it.
+
+10. Other parts
+
+   The icons come from Material Symbols, by Google, under the Apache License
+   2.0. The built site also carries the runtime and the compiler of the
+   VelloScript language, also under the Apache License 2.0. See NOTICE.md. Those
+   notices must be kept too.

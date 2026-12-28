@@ -1,0 +1,41 @@
+# Helpers to write the standard blocks.
+use "../core/generate" { ATOM }
+
+pub let POST = 18     # x.y  x[i]  f(x)
+pub let POW = 15
+pub let NEG = 14
+pub let MUL = 13
+pub let ADD = 12
+pub let RANGE = 11
+pub let CMP = 6
+pub let EQ = 5
+pub let AND = 3
+pub let OR = 2
+pub let NONE = 1      # ??
+pub let WEAK = 0      # a ? b : c
+
+# The same text in English, Portuguese and Spanish.
+pub fn t(en, pt, es) = {en: en, pt: pt, es: es}
+
+pub fn choice(value, options) = {field: "choice", value: value, options: options}
+pub fn number(value = 0) = {type: "number", value: value}
+pub fn words(value = "") = {type: "text", value: value}
+pub fn local(suggest) = {field: "name", bind: "local", suggest: suggest}
+
+pub fn is_number(s) = RegExp("^-?[0-9]+(\\.[0-9]+)?$").test(str(s))
+
+# People count from 1, VelloScript counts from 0: item 1 -> list[0]
+pub fn spot(g, b, name) {
+  let s = g.at(b, name, ADD)
+  let bare = plain_code(s)
+  if is_number(bare) {
+    let n = Number(bare)
+    return n > 0 ? s.replace(bare, str(n - 1)) : s
+  }
+  return "{s} - 1"
+}
+# Code without the invisible marks.
+pub fn plain_code(s) = s.replace(RegExp("\\uE000[^\\uE001]*\\uE001|\\uE002", "g"), "")
+
+# "a op b" with the right parentheses. Chains like a + b + c stay clean on the left.
+pub fn binary(g, b, left, op, right, strength) = ["{g.at(b, left, strength)} {op} {g.at(b, right, strength + 1)}", strength]

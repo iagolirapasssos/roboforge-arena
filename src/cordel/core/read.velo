@@ -1,0 +1,633 @@
+# A reader for VelloScript code, written in VelloScript. It turns a program into a tree, and is happy to
+# meet things it does not know: they come out as {t: "raw", s: "the code"}.
+
+let KEYS = set("let var fn return if else while for in break continue match class extends self super true false nil and or not try catch finally throw use as async await enum pub is static extern loop defer yield type new".split(" "))
+let OPS = ["..=", "**=", "//=", "...", "?.", "??", "|>", "=>", "->", "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "%=", "**", "//", "..", "<<", ">>", "&&", "||", "+", "-", "*", "/", "%", "=", "<", ">", "(", ")", "[", "]", "\{", "\}", ",", ".", ":", ";", "!", "&", "|", "^", "~", "?", "@"]
+let GOES_ON = set(["+", "-", "*", "/", "%", "**", "//", "=", "==", "!=", "<", ">", "<=", ">=", "+=", "-=", "*=", "/=", "%=", "and", "or", "not", ",", ".", "?.", "??", "|>", "=>", "->", "(", "[", "\{", ":", "&&", "||", "..", "..=", "in", "is", "?"])
+let NAME_START = RegExp("[A-Za-z_\\u00C0-\\uD7FF]")
+let NAME_REST = RegExp("[A-Za-z0-9_\\u00C0-\\uD7FF]")
+let DIGIT = RegExp("[0-9]")
+
+# Tokens: {k: "name" | "key" | "num" | "str" | "op" | "nl" | "end", v, from, to, line}
+pub fn tokens(src) {
+  let out = []
+  let notes = []
+  let depth = []
+  var i = 0
+  var line = 1
+  let n = src.length
+  let add = (k, v, from) => out.push({k: k, v: v, from: from, to: i, line: line})
+  while i < n {
+    let ch = src.charAt(i)
+    if ch == " " or ch == "\t" or ch == "\r" {
+      i += 1
+      continue
+    }
+    if ch == "\n" {
+      let last = out.at(-1)
+      var j = i + 1
+      while j < n and " \t\r\n".includes(src.charAt(j)) { j += 1 }
+      let next = src.slice(j, j + 2)
+      let chain = (next.charAt(0) == "." and next != "..") or next == "|>"
+      let inside = depth.length > 0 and depth.at(-1) != "\{"
+      if last != nil and last.k != "nl" and not inside and not chain and not (last.k != "str" and GOES_ON.has(last.v)) { add("nl", "\n", i) }
+      i += 1
+      line += 1
+      continue
+    }
+    if ch == "#" {
+      let from = i
+      if src.charAt(i + 1) == "[" {
+        let e = src.indexOf("]#", i)
+        if e < 0 { throw Error("Unfinished comment") }
+        i = e + 2
+      } else {
+        while i < n and src.charAt(i) != "\n" { i += 1 }
+        let own = src.slice(src.lastIndexOf("\n", from - 1) + 1, from).trim() == ""
+        notes.push({from: from, to: i, line: line, own: own, text: src.slice(from + 1, i).trim()})
+      }
+      continue
+    }
+    let from = i
+    if DIGIT.test(ch) {
+      while i < n and RegExp("[0-9a-zA-Z_]").test(src.charAt(i)) { i += 1 }
+      if src.charAt(i) == "." and DIGIT.test(src.charAt(i + 1)) {
+        i += 1
+        while i < n and RegExp("[0-9eE_]").test(src.charAt(i)) { i += 1 }
+      }
+      let v = Number(src.slice(from, i).replaceAll("_", ""))
+      if Number.isNaN(v) { throw Error("Bad number on line {line}") }
+      add("num", v, from)
+      continue
+    }
+    if NAME_START.test(ch) {
+      while i < n and NAME_REST.test(src.charAt(i)) { i += 1 }
+      let w = src.slice(from, i)
+      if w == "r" and "\"'".includes(src.charAt(i)) and i < n {
+        let q = src.startsWith("\"\"\"", i) ? "\"\"\"" : src.charAt(i)
+        let e = src.indexOf(q, i + q.length)
+        if e < 0 { throw Error("Unfinished text on line {line}") }
+        let body = src.slice(i + q.length, e)
+        i = e + q.length
+        add("str", [body], from)
+        line += body.split("\n").length - 1
+        continue
+      }
+      add(KEYS.has(w) ? "key" : "name", w, from)
+      continue
+    }
+    if ch == "\"" or ch == "'" {
+      let q = src.startsWith(ch.repeat(3), i) ? ch.repeat(3) : ch
+      i += q.length
+      let parts = []
+      var cur = ""
+      var done = false
+      while i < n {
+        if src.startsWith(q, i) {
+          i += q.length
+          done = true
+          break
+        }
+        let c = src.charAt(i)
+        if c == "\n" and q.length == 1 { break }
+        if c == "\\" {
+          let e = src.charAt(i + 1)
+          let known = {n: "\n", t: "\t", r: "\r", "0": "\0"}
+          cur += known[e] ?? e
+          i += 2
+          continue
+        }
+        if c == "\{" {
+          let start = i + 1
+          var deep = 1
+          i += 1
+          while i < n and deep > 0 {
+            let x = src.charAt(i)
+            if x == "\"" or x == "'" {
+              i += 1
+              while i < n and src.charAt(i) != x {
+                if src.charAt(i) == "\\" { i += 1 }
+                i += 1
+              }
+            } else if x == "\{" { deep += 1 }
+            else if x == "\}" { deep -= 1 }
+            i += 1
+          }
+          if cur != "" { parts.push(cur) }
+          cur = ""
+          let inner = src.slice(start, i - 1)
+          let m = RegExp("^([^]*?):([<>^]?[0-9]*(?:\\.[0-9]+)?[fdxXobe%]?)$").exec(inner)
+          if m != nil and m[2] != "" and not m[1].includes("?") { parts.push({code: m[1], spec: m[2]}) }
+          else { parts.push({code: inner, spec: nil}) }
+          continue
+        }
+        cur += c
+        i += 1
+      }
+      if not done { throw Error("Unfinished text on line {line}") }
+      if cur != "" or parts.length == 0 { parts.push(cur) }
+      if q.length == 3 and is_str(parts[0]) and parts[0].startsWith("\n") { parts[0] = parts[0].slice(1) }
+      add("str", parts, from)
+      line += src.slice(from, i).split("\n").length - 1
+      continue
+    }
+    let op = OPS.find(o => src.startsWith(o, i))
+    if op == nil { throw Error("Unexpected {ch} on line {line}") }
+    i += op.length
+    if "([\{".includes(op) { depth.push(op) }
+    if ")]\}".includes(op) { depth.pop() }
+    add(op == ";" ? "nl" : "op", op, from)
+  }
+  add("nl", "\n", n)
+  add("end", "", n)
+  return {list: out, notes: notes}
+}
+
+let POWER = {"??": 1, "or": 2, "||": 2, "and": 3, "&&": 3, "==": 5, "!=": 5, "<": 6, ">": 6, "<=": 6, ">=": 6, "is": 6, "in": 6, "not in": 6, "|": 7, "^": 8, "&": 9, "<<": 10, ">>": 10, "..": 11, "..=": 11, "+": 12, "-": 12, "*": 13, "/": 13, "//": 13, "%": 13}
+
+pub class Reader {
+  fn init(src) {
+    self.src = src
+    let r = tokens(src)
+    self.list = r.list
+    self.notes = r.notes
+    self.i = 0
+  }
+  fn at() = self.list[self.i]
+  fn ahead(n = 1) = self.list[min(self.i + n, self.list.length - 1)]
+  fn is(v) = self.at().v == v and self.at().k != "str" and self.at().k != "name"
+  fn step() {
+    let t = self.at()
+    self.i += 1
+    return t
+  }
+  fn want(v) {
+    if self.is(v) { return self.step() }
+    throw Error("Line {self.at().line}: expected {v}")
+  }
+  fn want_name() {
+    if self.at().k == "name" { return self.step().v }
+    throw Error("Line {self.at().line}: expected a name")
+  }
+  fn lines() { while self.at().k == "nl" { self.i += 1 } }
+
+  fn program() {
+    let out = []
+    self.lines()
+    while self.at().k != "end" {
+      out.push(self.statement(true))
+      self.lines()
+    }
+    return out
+  }
+  fn block() {
+    self.want("\{")
+    let out = []
+    self.lines()
+    while not self.is("\}") {
+      if self.at().k == "end" { throw Error("A \} is missing") }
+      out.push(self.statement(false))
+      self.lines()
+    }
+    self.want("\}")
+    return out
+  }
+
+  # One statement. When it has something this reader does not know, the whole statement becomes raw code.
+  fn statement(top) {
+    let start = self.i
+    let first = self.at()
+    try {
+      let s = self.known(top)
+      if self.at().k != "nl" and self.at().k != "end" and not self.is("\}") { throw Error("more") }
+      s.from = first.from
+      s.to = self.list[self.i - 1].to
+      s.line = first.line
+      return s
+    } catch e {
+      self.i = start
+      var deep = 0
+      loop {
+        let t = self.at()
+        if t.k == "end" { break }
+        if t.k == "op" and "([\{".includes(t.v) { deep += 1 }
+        if t.k == "op" and ")]\}".includes(t.v) {
+          if deep == 0 { break }
+          deep -= 1
+        }
+        if t.k == "nl" and deep == 0 {
+          # if ... \} newline else \{ ... \} is one statement
+          if self.ahead().v == "else" or self.ahead().v == "catch" or self.ahead().v == "finally" {
+            self.i += 1
+            continue
+          }
+          break
+        }
+        self.i += 1
+      }
+      let last = self.list[self.i - 1]
+      if self.i == start { throw e }
+      return {t: "raw", s: self.src.slice(first.from, last.to), from: first.from, to: last.to, line: first.line}
+    }
+  }
+  fn maybe_else() {
+    var j = self.i
+    while self.list[j].k == "nl" { j += 1 }
+    if self.list[j].v == "else" and self.list[j].k == "key" {
+      self.i = j + 1
+      return true
+    }
+    return false
+  }
+  fn maybe(word) {
+    var j = self.i
+    while self.list[j].k == "nl" { j += 1 }
+    if self.list[j].v == word and self.list[j].k == "key" {
+      self.i = j + 1
+      return true
+    }
+    return false
+  }
+
+  fn known(top) {
+    let t = self.at()
+    if t.k == "key" {
+      match t.v {
+        "let" | "var" => {
+          self.step()
+          let name = self.want_name()
+          if self.is(":") { throw Error("types") }
+          if not self.is("=") { return {t: "set", name: name, value: {t: "nil"}, new: true} }
+          self.step()
+          return {t: "set", name: name, value: self.expr(), new: true}
+        }
+        "use" => {
+          self.step()
+          let name = self.step()
+          if name.k != "name" or self.at().k != "nl" { throw Error("use") }
+          return {t: "use", name: name.v}
+        }
+        "async" | "fn" => {
+          let wait = self.is("async")
+          if wait { self.step() }
+          if not self.is("fn") or not top or self.ahead().k != "name" { throw Error("fn") }
+          self.step()
+          let name = self.want_name()
+          let params = self.params()
+          if self.is("=") {
+            self.step()
+            return {t: "fn", name: name, params: params, body: [{t: "return", value: self.expr()}]}
+          }
+          return {t: "fn", name: name, params: params, body: self.block()}
+        }
+        "return" => {
+          self.step()
+          let none = self.at().k == "nl" or self.is("\}")
+          return {t: "return", value: none ? {t: "nil"} : self.expr()}
+        }
+        "break" => {
+          self.step()
+          return {t: "break"}
+        }
+        "continue" => {
+          self.step()
+          return {t: "continue"}
+        }
+        "throw" => {
+          self.step()
+          return {t: "throw", value: self.expr()}
+        }
+        "loop" => {
+          self.step()
+          return {t: "loop", body: self.block()}
+        }
+        "while" => {
+          self.step()
+          let c = self.expr()
+          return {t: "while", cond: c, body: self.block()}
+        }
+        "for" => {
+          self.step()
+          let names = [self.want_name()]
+          while self.is(",") {
+            self.step()
+            names.push(self.want_name())
+          }
+          self.want("in")
+          let list = self.expr()
+          var by = nil
+          if self.at().v == "step" {
+            self.step()
+            by = self.expr()
+          }
+          return {t: "for", names: names, list: list, by: by, body: self.block()}
+        }
+        "if" => {
+          self.step()
+          let tests = [{cond: self.expr(), body: self.block()}]
+          var other = nil
+          while other == nil and self.maybe_else() {
+            if self.is("if") {
+              self.step()
+              tests.push({cond: self.expr(), body: self.block()})
+            } else { other = self.block() }
+          }
+          return {t: "if", tests: tests, other: other}
+        }
+        "try" => {
+          self.step()
+          let body = self.block()
+          var name = nil
+          var handler = nil
+          var last = nil
+          if self.maybe("catch") {
+            if self.at().k == "name" { name = self.want_name() }
+            handler = self.block()
+          }
+          if self.maybe("finally") { last = self.block() }
+          if handler == nil { throw Error("try") }
+          return {t: "try", body: body, name: name, handler: handler, last: last}
+        }
+        "match" => {
+          self.step()
+          let value = self.expr()
+          self.want("\{")
+          self.lines()
+          let arms = []
+          while not self.is("\}") {
+            var guard = nil
+            var pat = nil
+            if self.at().v == "_" { self.step() }
+            else if self.at().k == "name" {
+              # it if it == value
+              let it = self.want_name()
+              self.want("if")
+              let g = self.expr()
+              if g.t != "bin" or g.op != "==" or g.a.t != "name" or g.a.name != it { throw Error("match") }
+              pat = g.b
+            } else { pat = self.unary() }
+            if pat != nil and not ["num", "str", "bool", "nil", "bin", "name", "call", "index", "member"].includes(pat.t) { throw Error("match") }
+            self.want("=>")
+            let body = self.is("\{") ? self.block() : [self.statement(false)]
+            arms.push({pat: pat, body: body})
+            if self.is(",") { self.step() }
+            self.lines()
+          }
+          self.want("\}")
+          return {t: "match", value: value, arms: arms}
+        }
+        "true" | "false" | "nil" | "not" | "await" => {}
+        _ => { throw Error("unknown statement") }
+      }
+    }
+    let e = self.expr()
+    let op = self.at().k == "op" ? self.at().v : ""
+    if ["=", "+=", "-=", "*=", "/=", "%=", "**=", "//="].includes(op) {
+      if not ["name", "index", "member"].includes(e.t) { throw Error("assign") }
+      self.step()
+      let v = self.expr()
+      if e.t == "name" and op == "=" { return {t: "set", name: e.name, value: v} }
+      return {t: "assign", target: e, op: op, value: v}
+    }
+    return {t: "do", value: e}
+  }
+  fn params() {
+    self.want("(")
+    let out = []
+    while not self.is(")") {
+      out.push(self.want_name())
+      if self.is(",") { self.step() } else if not self.is(")") { throw Error("params") }
+    }
+    self.want(")")
+    return out
+  }
+
+  # ---------- expressions ----------
+  fn expr() {
+    let from = self.at().from
+    let c = self.binary(0)
+    if self.is("|>") { throw Error("pipe") }
+    if self.is("?") {
+      self.step()
+      let a = self.expr()
+      self.want(":")
+      let b = self.expr()
+      return self.mark({t: "choose", cond: c, a: a, b: b}, from)
+    }
+    return c
+  }
+  fn mark(node, from) {
+    node.src = self.src
+    node.from = from
+    node.to = self.list[self.i - 1].to
+    return node
+  }
+  fn binary(least) {
+    let from = self.at().from
+    var left = self.unary()
+    loop {
+      let t = self.at()
+      if t.k != "op" and t.k != "key" { break }
+      var op = t.v
+      if op == "not" and self.ahead().v == "in" { op = "not in" }
+      let p = POWER[op]
+      if p == nil or p < least { break }
+      self.step()
+      if op == "not in" { self.step() }
+      if op == "&&" { op = "and" }
+      if op == "||" { op = "or" }
+      if op == "is" and self.is("not") { throw Error("is not") }
+      let right = self.binary(p + 1)
+      left = self.mark({t: "bin", op: op, a: left, b: right}, from)
+    }
+    return left
+  }
+  fn unary() {
+    let t = self.at()
+    if t.k == "op" and (t.v == "-" or t.v == "!") or t.k == "key" and t.v == "not" {
+      self.step()
+      let a = self.unary()
+      if t.v == "-" and a.t == "num" { return self.mark({t: "num", v: 0 - a.v}, t.from) }
+      return self.mark({t: t.v == "-" ? "neg" : "not", a: a}, t.from)
+    }
+    if t.k == "key" and t.v == "await" {
+      self.step()
+      return self.mark({t: "await", a: self.unary()}, t.from)
+    }
+    let base = self.postfix()
+    if self.is("**") {
+      self.step()
+      let right = self.unary()
+      return self.mark({t: "bin", op: "**", a: base, b: right}, t.from)
+    }
+    return base
+  }
+  fn postfix() {
+    let from = self.at().from
+    var e = self.primary()
+    loop {
+      if self.is("(") {
+        self.step()
+        let args = []
+        let named = {}
+        while not self.is(")") {
+          if (self.at().k == "name" or self.at().k == "key") and self.ahead().v == ":" and self.ahead().k == "op" {
+            let k = self.step().v
+            self.step()
+            named[k] = self.expr()
+          } else { args.push(self.expr()) }
+          if self.is(",") { self.step() } else if not self.is(")") { throw Error("arguments") }
+        }
+        self.want(")")
+        e = self.mark({t: "call", f: e, args: args, named: named}, from)
+        continue
+      }
+      if self.is(".") {
+        self.step()
+        let n = self.step()
+        if n.k != "name" and n.k != "key" { throw Error("member") }
+        e = self.mark({t: "member", a: e, name: n.v}, from)
+        continue
+      }
+      if self.is("[") {
+        self.step()
+        var a = nil
+        var b = nil
+        var slice = false
+        if not self.is(":") { a = self.expr() }
+        if self.is(":") {
+          slice = true
+          self.step()
+          if not self.is("]") { b = self.expr() }
+        }
+        self.want("]")
+        e = self.mark(slice ? {t: "slice", a: e, start: a, end: b} : {t: "index", a: e, i: a}, from)
+        continue
+      }
+      break
+    }
+    return e
+  }
+  fn primary() {
+    let t = self.at()
+    if t.k == "num" {
+      self.step()
+      return self.mark({t: "num", v: t.v}, t.from)
+    }
+    if t.k == "str" {
+      self.step()
+      let parts = t.v.map(p => is_str(p) ? p : {e: Reader(p.code).only(), spec: p.spec})
+      if parts.every(p => is_str(p)) { return self.mark({t: "str", v: parts.join("")}, t.from) }
+      return self.mark({t: "template", parts: parts}, t.from)
+    }
+    if t.k == "name" {
+      if self.ahead().v == "=>" { return self.lambda() }
+      self.step()
+      return self.mark({t: "name", name: t.v}, t.from)
+    }
+    if t.k == "key" {
+      if t.v == "true" or t.v == "false" {
+        self.step()
+        return self.mark({t: "bool", v: t.v == "true"}, t.from)
+      }
+      if t.v == "nil" {
+        self.step()
+        return self.mark({t: "nil"}, t.from)
+      }
+      if t.v == "fn" or t.v == "async" { return self.lambda() }
+      if t.v == "if" {
+        self.step()
+        let c = self.expr()
+        self.want("\{")
+        let a = self.expr()
+        self.want("\}")
+        if not self.maybe_else() { throw Error("else") }
+        self.want("\{")
+        let b = self.expr()
+        self.want("\}")
+        return self.mark({t: "choose", cond: c, a: a, b: b}, t.from)
+      }
+      throw Error("Line {t.line}: unexpected {t.v}")
+    }
+    if self.is("(") {
+      self.step()
+      let e = self.expr()
+      self.want(")")
+      e.from = t.from
+      e.to = self.list[self.i - 1].to
+      return e
+    }
+    if self.is("[") {
+      self.step()
+      let items = []
+      while not self.is("]") {
+        items.push(self.expr())
+        if items.length == 1 and self.is("for") {
+          self.step()
+          let name = self.want_name()
+          self.want("in")
+          let list = self.binary(0)
+          var cond = nil
+          if self.is("if") {
+            self.step()
+            cond = self.expr()
+          }
+          self.want("]")
+          return self.mark({t: "comp", value: items[0], name: name, list: list, cond: cond}, t.from)
+        }
+        if self.is(",") { self.step() } else if not self.is("]") { throw Error("list") }
+      }
+      self.want("]")
+      return self.mark({t: "list", items: items}, t.from)
+    }
+    if self.is("\{") {
+      self.step()
+      self.lines()
+      let pairs = []
+      while not self.is("\}") {
+        let k = self.step()
+        if k.k == "str" and k.v.length == 1 and is_str(k.v[0]) { k.name = k.v[0] }
+        else if k.k == "name" or k.k == "key" { k.name = k.v }
+        else { throw Error("map") }
+        self.want(":")
+        pairs.push({key: k.name, value: self.expr()})
+        if self.is(",") { self.step() }
+        self.lines()
+      }
+      self.want("\}")
+      return self.mark({t: "map", pairs: pairs}, t.from)
+    }
+    throw Error("Line {t.line}: unexpected {t.v}")
+  }
+  # A function written in place: kept as it is, except when a block knows what to do with it.
+  fn lambda() {
+    let t = self.at()
+    var wait = false
+    if self.is("async") {
+      self.step()
+      wait = true
+    }
+    if self.at().k == "name" and self.ahead().v == "=>" {
+      let p = self.want_name()
+      self.step()
+      if self.is("\{") { return self.mark({t: "lambda", params: [p], body: self.block()}, t.from) }
+      return self.mark({t: "lambda", params: [p], value: self.expr()}, t.from)
+    }
+    self.want("fn")
+    let params = self.params()
+    if self.is("=") or self.is("=>") {
+      self.step()
+      return self.mark({t: "lambda", params: params, value: self.expr()}, t.from)
+    }
+    return self.mark({t: "lambda", params: params, body: self.block()}, t.from)
+  }
+  # The whole text must be one expression.
+  fn only() {
+    self.lines()
+    let e = self.expr()
+    self.lines()
+    if self.at().k != "end" { throw Error("Line {self.at().line}: unexpected {self.at().v}") }
+    e.src = self.src
+    return e
+  }
+}

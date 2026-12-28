@@ -1,0 +1,206 @@
+# Start, decisions, loops and time.
+use "./base" { t, choice, number, words, local, binary, is_number, plain_code, POST, NEG, ADD, RANGE, CMP, EQ, AND, OR, NONE, WEAK }
+use "../core/generate" { ATOM, indent }
+
+pub fn install(kit) {
+  kit.group("start", {label: t("Start", "Início", "Inicio"), icon: "flag", color: "#d6456b"})
+  kit.group("decide", {label: t("Decide", "Decidir", "Decidir"), icon: "call_split", color: "#c77700"})
+  kit.group("repeat", {label: t("Repeat", "Repetir", "Repetir"), icon: "autorenew", color: "#0c8f7d"})
+
+  # ---------- start ----------
+  kit.define("start.run", {
+    group: "start", role: "start", main: true,
+    say: t("when the program starts", "quando o programa começar", "cuando empiece el programa"),
+    tip: t("Everything hung under this block runs from top to bottom.", "Tudo que estiver pendurado neste bloco roda de cima para baixo.", "Todo lo que cuelgue de este bloque se ejecuta de arriba abajo."),
+    look: {icon: "flag"},
+    code: {velo: (b, g, rest) => g.steps(rest)},
+  })
+  kit.define("start.note", {
+    group: "start",
+    say: t("note [text]", "anotação [text]", "nota [text]"),
+    parts: {text: {field: "long", value: ""}},
+    tip: t("Something to remember. It does nothing when the program runs.", "Um lembrete. Não faz nada quando o programa roda.", "Un recordatorio. No hace nada cuando el programa se ejecuta."),
+    look: {icon: "sticky_note_2", skin: "outline"},
+    code: {velo: (b, g) => g.lang.comment(str(g.field(b, "text")))},
+  })
+
+  # ---------- decide ----------
+  kit.define("decide.if", {
+    group: "decide",
+    say: t("if (cond) <then>", "se (cond) <then>", "si (cond) <then>"),
+    parts: {cond: {type: "bool"}},
+    clauses: [
+      {id: "elif", many: true, label: t("else if", "senão se", "si no, si"), say: t("else if (cond) <then>", "senão se (cond) <then>", "si no, si (cond) <then>")},
+      {id: "else", label: t("else", "senão", "si no"), say: t("else <then>", "senão <then>", "si no <then>")},
+    ],
+    tip: t("Runs the blocks inside only when the condition is true.", "Roda os blocos de dentro só quando a condição é verdadeira.", "Ejecuta los bloques de dentro solo cuando la condición es verdadera."),
+    look: {icon: "call_split"},
+    code: {velo: fn(b, g) {
+      var s = "if {g.loose(b, "cond")} {g.block(b, "then")}"
+      for i, c in b.clauses ?? [] {
+        if c == "elif" { s += " else if {g.loose(b, "cond@{i}")} {g.block(b, "then@{i}")}" }
+        else { s += " else {g.block(b, "then@{i}")}" }
+      }
+      return s
+    }},
+  })
+  kit.define("decide.match", {
+    group: "decide",
+    say: t("look at (value)", "olhar para (value)", "mirar (value)"),
+    parts: {value: {type: "any"}},
+    start_clauses: ["case", "case", "other"],
+    clauses: [
+      {id: "case", many: true, label: t("case", "caso", "caso"), say: t("if it is (is) <do>", "se for (is) <do>", "si es (is) <do>"), parts: {is: {type: "any", value: ""}}},
+      {id: "other", label: t("any other case", "outro caso", "otro caso"), say: t("in any other case <do>", "em qualquer outro caso <do>", "en cualquier otro caso <do>")},
+    ],
+    tip: t("Compares one value with several and runs only the case that fits.", "Compara um valor com vários e roda só o caso que combina.", "Compara un valor con varios y ejecuta solo el caso que coincide."),
+    look: {icon: "alt_route"},
+    code: {velo: fn(b, g) {
+      let arms = []
+      for i, c in b.clauses ?? [] {
+        if c == "other" { arms.push("_ => {g.block(b, "do@{i}")}") }
+        else if b.slots?.["is@{i}"] == nil { arms.push("{g.loose(b, "is@{i}")} => {g.block(b, "do@{i}")}") }
+        else {
+          let it = g.fresh("it")
+          arms.push("{it} if {it} == {g.at(b, "is@{i}", EQ + 1)} => {g.block(b, "do@{i}")}")
+        }
+      }
+      return "match {g.loose(b, "value")} " + g.lang.wrap(arms.join("\n"))
+    }},
+  })
+  kit.define("decide.compare", {
+    group: "decide", gives: "bool",
+    say: "(a) [op] (b)",
+    parts: {a: {type: "any", value: ""}, b: {type: "any", value: ""}, op: choice("==", [["==", "="], ["!=", "≠"], ["<", "<"], ["<=", "≤"], [">", ">"], [">=", "≥"]])},
+    words: t("equal compare bigger smaller greater less than", "igual comparar maior menor que diferente", "igual comparar mayor menor que distinto"),
+    label: t("compare", "comparar", "comparar"),
+    look: {icon: nil},
+    code: {velo: fn(b, g) {
+      let op = g.field(b, "op")
+      let s = ["==", "!="].includes(op) ? EQ : CMP
+      return ["{g.at(b, "a", s + 1)} {op} {g.at(b, "b", s + 1)}", s]
+    }},
+  })
+  kit.define("decide.both", {
+    group: "decide", gives: "bool",
+    say: "(a) [op] (b)",
+    parts: {a: {type: "bool"}, b: {type: "bool"}, op: choice("and", [["and", t("and", "e", "y")], ["or", t("or", "ou", "o")]])},
+    label: t("and / or", "e / ou", "y / o"),
+    code: {velo: (b, g) => binary(g, b, "a", g.field(b, "op"), "b", g.field(b, "op") == "and" ? AND : OR)},
+  })
+  kit.define("decide.not", {
+    group: "decide", gives: "bool",
+    say: t("not (a)", "não (a)", "no (a)"),
+    parts: {a: {type: "bool"}},
+    code: {velo: (b, g) => ["not {g.at(b, "a", NEG)}", NEG]},
+  })
+  kit.define("decide.bool", {
+    group: "decide", gives: "bool",
+    say: "[value]",
+    parts: {value: choice("true", [["true", t("true", "verdadeiro", "verdadero")], ["false", t("false", "falso", "falso")]])},
+    label: t("true / false", "verdadeiro / falso", "verdadero / falso"),
+    code: {velo: (b, g) => [str(g.field(b, "value")) == "true" ? "true" : "false", ATOM]},
+  })
+  kit.define("decide.choose", {
+    group: "decide", gives: "any",
+    say: t("if (cond) then (a) else (b)", "se (cond) então (a) senão (b)", "si (cond) entonces (a) si no (b)"),
+    parts: {cond: {type: "bool"}, a: {type: "any", value: ""}, b: {type: "any", value: ""}},
+    code: {velo: (b, g) => ["{g.at(b, "cond", NONE)} ? {g.at(b, "a", WEAK + 1)} : {g.at(b, "b", WEAK + 1)}", WEAK]},
+  })
+  kit.define("decide.nothing", {
+    group: "decide", gives: "any",
+    say: t("nothing", "nada", "nada"),
+    tip: t("The value of something that is empty or does not exist (nil).", "O valor de algo vazio ou que não existe (nil).", "El valor de algo vacío o que no existe (nil)."),
+    code: {velo: ["nil", ATOM]},
+  })
+  kit.define("decide.default", {
+    group: "decide", gives: "any",
+    say: t("(a) or, if it is nothing, (b)", "(a) ou, se for nada, (b)", "(a) o, si es nada, (b)"),
+    parts: {a: {type: "any"}, b: {type: "any", value: ""}},
+    code: {velo: (b, g) => ["{g.at(b, "a", NONE)} ?? {g.at(b, "b", NONE + 1)}", NONE]},
+  })
+  kit.define("decide.kind", {
+    group: "decide", gives: "bool",
+    say: t("(a) is a [kind]", "(a) é do tipo [kind]", "(a) es de tipo [kind]"),
+    parts: {a: {type: "any"}, kind: choice("num", [["num", t("number", "número", "número")], ["str", t("text", "texto", "texto")], ["bool", t("true/false", "verdadeiro/falso", "verdadero/falso")], ["list", t("list", "lista", "lista")], ["map", t("record", "ficha", "ficha")], ["nil", t("nothing", "nada", "nada")]])},
+    code: {velo: fn(b, g) {
+      let k = g.field(b, "kind")
+      if k == "nil" { return ["{g.at(b, "a", EQ + 1)} == nil", EQ] }
+      return ["{g.at(b, "a", CMP + 1)} is {k}", CMP]
+    }},
+  })
+
+  # ---------- repeat ----------
+  kit.define("repeat.times", {
+    group: "repeat", loops: true,
+    say: t("repeat (times) times <do>", "repetir (times) vezes <do>", "repetir (times) veces <do>"),
+    parts: {times: number(10)},
+    look: {icon: "autorenew"},
+    code: {velo: fn(b, g) {
+      let n = g.at(b, "times", ADD)
+      return "for _ in 0..{n} {g.block(b, "do")}"
+    }},
+  })
+  kit.define("repeat.while", {
+    group: "repeat", loops: true,
+    say: t("[mode] (cond) repeat <do>", "[mode] (cond) repetir <do>", "[mode] (cond) repetir <do>"),
+    parts: {cond: {type: "bool"}, mode: choice("while", [["while", t("while", "enquanto", "mientras")], ["until", t("until", "até que", "hasta que")]])},
+    label: t("while / until", "enquanto / até que", "mientras / hasta que"),
+    look: {icon: "sync_alt"},
+    code: {velo: fn(b, g) {
+      let c = g.field(b, "mode") == "until" ? "not {g.at(b, "cond", NEG)}" : g.loose(b, "cond")
+      return "while {c} {g.block(b, "do")}"
+    }},
+  })
+  kit.define("repeat.count", {
+    group: "repeat", loops: true,
+    say: t("count [i] from (from) to (to), adding (by) <do>", "contar [i] de (from) até (to), somando (by) <do>", "contar [i] de (from) a (to), sumando (by) <do>"),
+    parts: {i: local("i"), from: number(1), to: number(10), by: number(1)},
+    look: {icon: "format_list_numbered"},
+    code: {velo: fn(b, g) {
+      let id = g.field(b, "i")
+      let a = g.at(b, "from", ADD)
+      let z = g.at(b, "to", ADD)
+      let by = g.loose(b, "by")
+      let [pa, pz, pb] = [plain_code(a), plain_code(z), plain_code(by)]
+      var step = ""
+      if is_number(pa) and is_number(pz) and is_number(pb) {
+        # counting down works by itself when the numbers say so
+        let s = Number(pz) < Number(pa) ? 0 - abs(Number(pb)) : abs(Number(pb))
+        step = s == 1 ? "" : " step {s}"
+      } else if pb != "1" { step = " step {by}" }
+      let body = g.block(b, "do", [id])
+      return "for {g.with_locals([id], () => g.var_ref(id))} in {a}..={z}{step} {body}"
+    }},
+  })
+  kit.define("repeat.each", {
+    group: "repeat", loops: true,
+    say: t("for each [item] in (list) <do>", "para cada [item] em (list) <do>", "para cada [item] en (list) <do>"),
+    parts: {item: local(t("item", "item", "elemento")), list: {type: ["list", "text"]}},
+    look: {icon: "low_priority"},
+    code: {velo: fn(b, g) {
+      let id = g.field(b, "item")
+      let list = g.loose(b, "list")
+      let body = g.block(b, "do", [id])
+      return "for {g.with_locals([id], () => g.var_ref(id))} in {list} {body}"
+    }},
+  })
+  kit.define("repeat.forever", {
+    group: "repeat", loops: true,
+    say: t("repeat forever <do>", "repetir para sempre <do>", "repetir para siempre <do>"),
+    look: {icon: "all_inclusive"},
+    code: {velo: (b, g) => "loop {g.block(b, "do")}"},
+  })
+  kit.define("repeat.leave", {
+    group: "repeat", role: "end", inside_loop: true,
+    say: t("leave the loop", "sair da repetição", "salir del bucle"),
+    look: {icon: "logout"},
+    code: {velo: "break"},
+  })
+  kit.define("repeat.next", {
+    group: "repeat", role: "end", inside_loop: true,
+    say: t("go to the next round", "ir para a próxima volta", "ir a la siguiente vuelta"),
+    look: {icon: "skip_next"},
+    code: {velo: "continue"},
+  })
+}

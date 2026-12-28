@@ -1,0 +1,531 @@
+# The panels at the side: result (run), code, look, problems and history.
+# Add your own: opts.panels: [{id, label, icon, draw: fn(editor, element)}]
+use "./el" { h, icon, icon_button }
+use "./run" { Box }
+use "./split" { edge }
+use "./draw" { look_of, sentence, title_of }
+use "./colors" { color_picker, show_color }
+use "../core/color" { color_code }
+use "../core/util" { pick, del, safe_color }
+use "../core/doc" { find, var_name }
+use "../core/generate" { generate }
+
+let INFO = {run: ["result", "play_arrow"], code: ["code", "code"], look: ["look", "palette"], problems: ["problems", "warning"], history: ["history", "history"]}
+
+pub fn install(ed) {
+  let extra = ed.opts.panels ?? []
+  let list = [...new Set([...(is_list(ed.opts.side) ? ed.opts.side : []), ...extra.map(p => p.id)])]
+  let tabs = h("div", {class: "cd-stabs", role: "tablist"})
+  let body = h("div", {class: "cd-sbody"})
+  let panes = {}
+  let buttons = {}
+  ed.side.append(tabs, body, edge(ed, "side", {el: ed.side, edge: "start", min: 240, max: () => ed.root.classList.contains("cd--narrow") ? ed.root.clientWidth * 0.94 : ed.root.clientWidth - (ed.shelf.isConnected ? ed.shelf.offsetWidth : 0) - 160}))
+  if list.length == 0 { ed.side.remove() }
+  var now_ = nil
+
+  let label_of = id => {
+    let e = extra.find(p => p.id == id)
+    return e != nil ? pick(e.label ?? id, ed.lang) : ed.say(INFO[id]?.[0] ?? id)
+  }
+  ed.open_side = id => {
+    if panes[id] == nil { return nil }
+    now_ = id
+    for k, p in panes { p.el.hidden = k != id }
+    for k, b in buttons {
+      b.classList.toggle("cd--on", k == id)
+      b.setAttribute("aria-selected", k == id ? "true" : "false")
+    }
+    ed.side.classList.add("cd--open")
+    ed.root.classList.add("cd--side")
+    if panes[id].show != nil { panes[id].show() }
+    ed.bus.emit("panel", id)
+  }
+  ed.close_side = () => {
+    ed.side.classList.remove("cd--open")
+    ed.root.classList.remove("cd--side")
+  }
+
+  let add = (id, pane) => {
+    panes[id] = pane
+    pane.el.classList.add("cd-pane")
+    pane.el.hidden = true
+    body.append(pane.el)
+    let b = h("button", {type: "button", role: "tab", class: "cd-stab"}, icon(extra.find(p => p.id == id)?.icon ?? INFO[id]?.[1] ?? "widgets", 18), h("span", {}, label_of(id)))
+    b.addEventListener("click", () => ed.open_side(id))
+    buttons[id] = b
+    tabs.append(b)
+  }
+
+  for id in list {
+    if id == "run" { add(id, run_pane(ed)) }
+    else if id == "code" { add(id, code_pane(ed)) }
+    else if id == "look" { add(id, look_pane(ed)) }
+    else if id == "problems" { add(id, problems_pane(ed, buttons)) }
+    else if id == "history" { add(id, history_pane(ed)) }
+    else {
+      let e = extra.find(p => p.id == id)
+      if e == nil { continue }
+      let el = h("div")
+      add(id, {el: el, show: () => { if e.show != nil { e.show(ed, el) } }})
+      e.draw(ed, el)
+    }
+  }
+  tabs.append(h("span", {class: "cd-grow"}), icon_button("close", ed.say("close"), () => ed.close_side(), "cd-sclose"))
+  if list.length > 0 {
+    ed.open_side(list[0])
+    ed.close_side()
+  }
+  ed.on("lang", () => { for k, b in buttons { b.querySelector("span").textContent = label_of(k) } })
+
+  # Without the bar at the top, a button on the canvas opens the side again.
+  if ed.opts.bar == false and list.length > 0 {
+    let runs = list.includes("run")
+    let b = h("button", {type: "button", class: "cd-btn main cd-float"})
+    let face = () => b.replaceChildren(icon(runs ? "play_arrow" : INFO[list[0]]?.[1] ?? "widgets", 19), h("span", {}, runs ? ed.say("run") : label_of(list[0])))
+    b.addEventListener("pointerdown", e => e.stopPropagation())
+    b.addEventListener("click", () => { if runs { ed.run() } else { ed.open_side(list[0]) } })
+    face()
+    ed.on("lang", face)
+    ed.stage.append(b)
+  }
+
+  # Panels that follow the document are drawn at most once per frame, and only when they are open.
+  var asked = false
+  let refresh = () => {
+    if asked { return nil }
+    asked = true
+    requestAnimationFrame(() => {
+      asked = false
+      for k, p in panes { if p.fresh != nil and (k == now_ or p.always == true) { p.fresh() } }
+    })
+  }
+  ed.on("change", refresh)
+  ed.on("select", refresh)
+  ed.on("panel", refresh)
+  ed.on("lang", refresh)
+  ed.on("load", refresh)
+}
+
+# ---------- code ----------
+
+fn code_pane(ed) {
+  let pre = h("div", {class: "cd-code", tabindex: "0"})
+  let bar = h("div", {class: "cd-pbar"})
+  let edit = h("textarea", {class: "cd-codeedit", spellcheck: "false", "aria-label": ed.say("edit_code")})
+  let wrong = h("p", {class: "cd-wrong", role: "alert"})
+  let el = h("div", {}, bar, pre, edit, wrong)
+  var made = {code: "", map: []}
+  var editing = false
+  edit.hidden = true
+  wrong.hidden = true
+
+  let mode = on => {
+    editing = on
+    pre.hidden = on
+    edit.hidden = not on
+    wrong.hidden = true
+    if on {
+      edit.value = made.code
+      edit.focus()
+    }
+    draw_bar()
+  }
+  let draw_bar = () => {
+    bar.replaceChildren()
+    let b = (name, key, run, main = false) => {
+      let x = h("button", {type: "button", class: "cd-btn small" + (main ? " main" : "")}, icon(name, 16), ed.say(key))
+      x.addEventListener("click", run)
+      bar.append(x)
+    }
+    if editing {
+      b("check", "apply_code", () => {
+        try {
+          let old = JSON.stringify(ed.doc)
+          let name = ed.doc.name
+          let looks = ed.doc.looks
+          ed.load_code(edit.value, name)
+          if looks != nil { ed.doc.looks = looks }
+          # keep the way back
+          ed.hist.start(old)
+          ed.hist.push(JSON.stringify(ed.doc), "code")
+          ed.bus.emit("change", {label: "code"})
+          mode(false)
+          fresh()
+        } catch e {
+          wrong.hidden = false
+          wrong.textContent = ed.say("code_error", e.message)
+        }
+      }, true)
+      b("close", "cancel", () => mode(false))
+      return nil
+    }
+    b("content_copy", "copy_code", () => {
+      ed.copy_text(made.code)
+      ed.toast(ed.say("copied"))
+    })
+    b("download", "download_code", () => ed.download(ed.file_name(ed.kit.langs[ed.opts.language].file ?? ".txt"), made.code, "text/plain"))
+    if ed.opts.language == "velo" and ed.opts.readonly != true { b("edit_note", "edit_code", () => mode(true)) }
+  }
+
+  var shown = nil
+  let fresh = () => {
+    if editing { return nil }
+    try { made = ed.generate() } catch e { made = {code: "# " + str(e.message), map: []} }
+    if made.code != shown {
+      shown = made.code
+      let top = pre.scrollTop
+      pre.replaceChildren()
+      var line = h("div", {class: "cd-cl"})
+      for p in color_code(made.code.trimEnd()) {
+        if p.text == "\n" {
+          if line.childNodes.length == 0 { line.append("\u{200b}") }
+          pre.append(line)
+          line = h("div", {class: "cd-cl"})
+          line.dataset.at = p.at + 1
+          continue
+        }
+        let s = h("span", {class: p.kind == "" ? "" : "c-" + p.kind}, p.text)
+        s.dataset.at = p.at
+        if line.dataset.at == nil { line.dataset.at = p.at }
+        line.append(s)
+      }
+      pre.append(line)
+      pre.scrollTop = top
+    }
+    let ranges = made.map.filter(m => ed.sel.includes(m.id))
+    var first = nil
+    for l in pre.children {
+      let a = Number(l.dataset.at ?? 0)
+      let z = a + l.textContent.length
+      let on = ranges.some(r => r.from < z and r.to > a)
+      l.classList.toggle("cd--hit", on)
+      if on and first == nil { first = l }
+    }
+    if first != nil {
+      let top = first.offsetTop - pre.offsetTop
+      if top < pre.scrollTop or top > pre.scrollTop + pre.clientHeight - 30 { pre.scrollTop = max(0, top - 60) }
+    }
+  }
+  # click in the code: select its block
+  pre.addEventListener("click", e => {
+    let t = e.target.closest("[data-at]")
+    if t == nil { return nil }
+    let at = Number(t.dataset.at)
+    var best = nil
+    for m in made.map { if m.from <= at and m.to > at and (best == nil or m.to - m.from < best.to - best.from) { best = m } }
+    if best != nil { ed.select(best.id, {show: true}) }
+  })
+  draw_bar()
+  ed.on("lang", draw_bar)
+  return {el: el, fresh: fresh}
+}
+
+# ---------- run ----------
+
+fn run_pane(ed) {
+  let out = h("div", {class: "cd-out-list", role: "log", "aria-live": "polite"})
+  let page = h("div", {class: "cd-page"})
+  let watch = h("div", {class: "cd-watch"})
+  let ask = h("form", {class: "cd-askbox"})
+  let bar = h("div", {class: "cd-pbar"})
+  let el = h("div", {}, bar, page, out, ask, watch)
+  ask.hidden = true
+  page.hidden = true
+  var state = "off"
+  var last = nil
+  var lines = 0
+  var open_line = nil
+
+  let light = (id, kind) => {
+    for x in ed.world.querySelectorAll(".cd-b.cd--now, .cd-b.cd--broke") { x.classList.remove("cd--now", "cd--broke") }
+    if id == nil { return nil }
+    let b = ed.el_of(id)
+    if b != nil { b.classList.add("cd--" + kind) }
+  }
+  let write = (text, cls) => {
+    for i, part in str(text).split("\n") {
+      if i > 0 { open_line = nil }
+      if part == "" and open_line == nil and i > 0 { continue }
+      if open_line == nil {
+        lines += 1
+        if lines > 1500 { out.firstChild?.remove() }
+        open_line = h("div", {class: "cd-ol " + cls})
+        out.append(open_line)
+      }
+      open_line.append(part)
+    }
+    out.scrollTop = out.scrollHeight
+  }
+  let show_vars = m => {
+    if m.vars == nil { return nil }
+    watch.replaceChildren(h("h4", {}, ed.say("variables")))
+    let names = keys(m.vars)
+    if names.length == 0 { watch.append(h("p", {class: "cd-none"}, ed.say("watch_empty"))) }
+    for id in names { watch.append(h("div", {class: "cd-var"}, h("b", {}, var_name(ed.doc, id)), h("code", {}, m.vars[id]))) }
+  }
+
+  let box = Box(ed, page, m => {
+    match m.kind {
+      "out" => { write(m.text, "") }
+      "error" => {
+        open_line = nil
+        write(m.text.trim(), "bad")
+        open_line = nil
+        if last != nil { light(last, "broke") }
+        set_state("off", true)
+      }
+      "tell" => { ed.bus.emit("tell", m.data) }
+      "at" => {
+        last = m.id
+        if m.light == true {
+          light(m.id, "now")
+          if m.show == true { ed.show(m.id) }
+        }
+        show_vars(m)
+      }
+      "paused" => {
+        set_state("paused")
+        last = m.id
+        light(m.id, "now")
+        ed.show(m.id)
+        show_vars(m)
+      }
+      "ask" => {
+        ask.replaceChildren()
+        let i = h("input", {class: "cd-line", type: "text", "aria-label": m.text, placeholder: ed.say("answer")})
+        ask.append(h("label", {}, m.text), h("div", {}, i, h("button", {type: "submit", class: "cd-btn main"}, ed.say("send"))))
+        ask.hidden = false
+        i.focus()
+        ask.onsubmit = e => {
+          e.preventDefault()
+          ask.hidden = true
+          open_line = nil
+          write(m.text + " " + i.value, "said")
+          open_line = nil
+          box.send({kind: "answer", text: i.value})
+        }
+      }
+      "done" => {
+        light(nil)
+        show_vars(m)
+        # a page with buttons goes on working after the last block
+        if m.stays == true { set_state("page") } else { set_state("off", true) }
+        ed.bus.emit("finished")
+      }
+      _ => {}
+    }
+  })
+
+  let set_state = (s, keep = false) => {
+    state = s
+    ed.run_state = s
+    if s == "off" {
+      ask.hidden = true
+      if not keep { light(nil) }
+    }
+    draw_bar()
+    ed.bus.emit("run", s)
+  }
+
+  # opts.paused: stop at the first block. opts.code: run this VelloScript code instead of the blocks.
+  ed.run = (opts = {}) => {
+    let made = opts.code != nil ? {code: opts.code} : ed.generate("velo", {trace: true})
+    let clean = opts.code != nil ? made : ed.generate("velo")
+    if clean.code.trim() == "" {
+      ed.toast(ed.say("no_start"))
+      return nil
+    }
+    out.replaceChildren()
+    watch.replaceChildren()
+    lines = 0
+    open_line = nil
+    last = nil
+    ask.hidden = true
+    light(nil)
+    ed.open_side("run")
+    page.hidden = not RegExp("^\\s*use\\s+(dom|ui|g3d|pygame)\\b", "m").test(clean.code)
+    let stops = []
+    let look = JSON.stringify(ed.doc)
+    for t in ed.doc.sheets.map(x => x.threads).flat() { collect_stops(t.blocks, stops) }
+    box.start({code: made.code, clean: clean.code, stops: stops, paused: opts.paused == true, lang: ed.lang})
+    set_state(opts.paused == true ? "paused" : "on")
+  }
+  ed.stop = () => {
+    box.stop()
+    page.replaceChildren()
+    page.hidden = true
+    set_state("off")
+  }
+  ed.pause = () => box.send({kind: "pause"})
+  ed.resume = () => {
+    light(nil)
+    set_state("on")
+    box.send({kind: "resume"})
+  }
+  ed.step = () => {
+    if state == "off" or state == "page" { ed.run({paused: true}) } else { box.send({kind: "step"}) }
+  }
+  ed.set_speed = n => box.set_speed(n)
+  ed.on("destroy", () => box.destroy())
+
+  let draw_bar = () => {
+    bar.replaceChildren()
+    let b = (name, key, run, main = false) => {
+      let x = h("button", {type: "button", class: "cd-btn small" + (main ? " main" : ""), title: ed.say(key)}, icon(name, 17), h("span", {}, ed.say(key)))
+      x.addEventListener("click", run)
+      bar.append(x)
+    }
+    if state == "off" { b("play_arrow", "run", () => ed.run(), true) } else { b("stop", "stop", () => ed.stop(), true) }
+    if state == "on" { b("pause", "pause", () => ed.pause()) }
+    if state == "paused" { b("resume", "resume", () => ed.resume()) }
+    if state != "on" { b("footprint", "step", () => ed.step()) }
+    let r = h("input", {type: "range", min: "1", max: "10", step: "1", value: str(box.speed), class: "cd-range", "aria-label": ed.say("speed"), title: ed.say("speed")})
+    r.addEventListener("input", () => ed.set_speed(Number(r.value)))
+    bar.append(h("label", {class: "cd-speed"}, icon("speed", 17), r))
+  }
+  draw_bar()
+  out.append(h("p", {class: "cd-none"}, ed.say("empty_run")))
+  ed.on("lang", () => {
+    draw_bar()
+    if out.querySelector(".cd-none") != nil { out.querySelector(".cd-none").textContent = ed.say("empty_run") }
+  })
+  return {el: el}
+}
+fn collect_stops(blocks, out) {
+  for b in blocks {
+    if b.stop == true { out.push(b.id) }
+    for l in values(b.bodies ?? {}) { collect_stops(l, out) }
+  }
+}
+
+# ---------- look ----------
+
+let LOOK_ICONS = ["none", "star", "favorite", "bolt", "rocket_launch", "smart_toy", "lightbulb", "music_note", "sports_esports", "pets", "eco", "local_fire_department", "water_drop", "sunny", "dark_mode", "cloud", "home", "school", "science", "flag", "key", "lock", "diamond", "cookie", "directions_car", "sensors", "thermostat", "volume_up", "videocam", "timer", "chat_bubble", "brush", "extension", "autorenew", "calculate", "terminal"]
+let SKINS = ["paper", "solid", "outline", "woodcut", "glass"]
+let SIZES = ["small", "normal", "big"]
+let PATTERNS = ["none", "dots", "stripes", "grid", "waves"]
+
+fn look_pane(ed) {
+  let el = h("div", {class: "cd-look"})
+  var all = false
+  let fresh = () => {
+    el.replaceChildren()
+    let id = ed.sel.at(-1)
+    let b = id == nil ? nil : ed.block(id)
+    if b == nil {
+      el.append(h("p", {class: "cd-none"}, ed.say("select_one")))
+      return nil
+    }
+    let look = look_of(ed.kit, b, ed.doc)
+    # what: "color", "icon"... value nil means back to normal
+    let put = (what, value) => ed.change("look", doc => {
+      let targets = all ? [nil] : ed.sel
+      for t in targets {
+        if t == nil {
+          if doc.looks == nil { doc.looks = {} }
+          let mine = doc.looks[b.type] ?? {}
+          if value == nil { del(mine, what) } else { mine[what] = value }
+          doc.looks[b.type] = mine
+        } else {
+          let x = find(doc, t).block
+          let mine = x.look ?? {}
+          if value == nil { del(mine, what) } else { mine[what] = value }
+          if keys(mine).length == 0 { del(x, "look") } else { x.look = mine }
+        }
+      }
+    }, "look/{what}/{ed.sel.join()}")
+    el.append(h("h3", {}, title_of(ed.kit, b.type, ed.lang, ed.doc, b)))
+    let scope = h("div", {class: "cd-seg"})
+    for w in [false, true] {
+      let x = h("button", {type: "button", class: w == all ? "on" : ""}, ed.say(w ? "this_kind" : "this_block"))
+      x.addEventListener("click", () => {
+        all = w
+        fresh()
+      })
+      scope.append(x)
+    }
+    el.append(scope)
+    let row = (key, ...kids) => el.append(h("div", {class: "cd-lrow"}, h("span", {}, ed.say(key)), h("div", {}, ...kids)))
+
+    let c = h("button", {type: "button", class: "cd-color big", "aria-label": ed.say("color")})
+    show_color(c, look.color)
+    c.addEventListener("click", () => color_picker(ed, c, look.color, v => {
+      show_color(c, v)
+      put("color", v)
+    }, {kind: "hex"}))
+    row("color", c)
+
+    let seg = (key, list, now_, what, words) => {
+      let s = h("div", {class: "cd-seg wrap"})
+      for v in list {
+        let x = h("button", {type: "button", class: now_ == v ? "on" : ""}, ed.say(words + v))
+        x.addEventListener("click", () => put(what, v))
+        s.append(x)
+      }
+      row(key, s)
+    }
+    seg("skin", SKINS, look.skin ?? ed.skin, "skin", "skin_")
+    seg("size", SIZES, look.size ?? "normal", "size", "size_")
+    seg("pattern", PATTERNS, look.pattern ?? "none", "pattern", "pattern_")
+    let r = h("input", {type: "range", min: "0", max: "26", value: str(look.radius ?? 11), class: "cd-range", "aria-label": ed.say("corners")})
+    r.addEventListener("input", () => put("radius", Number(r.value)))
+    row("corners", r)
+    if ed.kit.role(b) != "value" or look.icon != nil {
+      let g = h("div", {class: "cd-icons"})
+      for n in LOOK_ICONS {
+        let x = h("button", {type: "button", class: look.icon == n ? "on" : "", "aria-label": n}, n == "none" ? icon("block", 18) : icon(n, 18))
+        x.addEventListener("click", () => put("icon", n == "none" ? nil : n))
+        g.append(x)
+      }
+      row("icon", g)
+    }
+    let back = h("button", {type: "button", class: "cd-btn small"}, icon("undo", 16), ed.say("back_to_normal"))
+    back.addEventListener("click", () => ed.change("look", doc => {
+      if all { if doc.looks != nil { del(doc.looks, b.type) } }
+      else { for t in ed.sel { del(find(doc, t).block, "look") } }
+    }))
+    el.append(back)
+  }
+  return {el: el, fresh: fresh}
+}
+
+# ---------- problems and history ----------
+
+fn problems_pane(ed, buttons) {
+  let el = h("div", {class: "cd-problems"})
+  let fresh = () => {
+    el.replaceChildren()
+    let n = keys(ed.bad).length
+    let b = buttons.problems
+    if b != nil {
+      b.querySelector(".cd-n")?.remove()
+      if n > 0 { b.append(h("i", {class: "cd-n"}, str(n))) }
+    }
+    if n == 0 { el.append(h("p", {class: "cd-none"}, ed.say("no_problems"))) }
+    for id, list in ed.bad {
+      let x = ed.block(id)
+      if x == nil { continue }
+      let row = h("button", {type: "button", class: "cd-prob"}, icon("warning", 17), h("div", {}, h("b", {}, sentence(ed.kit, x, ed.lang, ed.doc).slice(0, 70)), ...list.map(m => h("span", {}, ed.say(m.key, m.n)))))
+      row.addEventListener("click", () => ed.select(id, {show: true}))
+      el.append(row)
+    }
+  }
+  return {el: el, fresh: fresh, always: true}
+}
+
+fn history_pane(ed) {
+  let el = h("div", {class: "cd-hist"})
+  let fresh = () => {
+    el.replaceChildren()
+    let list = ed.hist.list()
+    let at = ed.hist.back.length
+    for i in (list.length - 1)..=0 step -1 {
+      let s = list[i]
+      let d = new Date(s.at)
+      let row = h("button", {type: "button", class: i == at ? "on" : ""}, h("span", {}, s.label == "" ? ed.say("start_point") : ed.say("h_" + s.label)), h("small", {}, d.toLocaleTimeString()))
+      row.addEventListener("click", () => ed.jump(ed.hist.jump(i)))
+      el.append(row)
+    }
+  }
+  return {el: el, fresh: fresh}
+}

@@ -1,0 +1,52 @@
+# Edges that people drag to choose how wide each part of the editor is: the list of drawers, the
+# open drawer and the side panels. The canvas takes the rest. Double click gives the first size back.
+use "./el" { h }
+
+# what: "rail" | "drawer" | "side". edge: the edge of the part that moves ("end" or "start").
+pub fn edge(ed, what, opts) {
+  let grip = h("div", {class: "cd-edge", role: "separator", tabindex: "0", "aria-orientation": "vertical", "aria-label": ed.say("width_" + what), title: ed.say("width_" + what), "data-edge": opts.edge})
+  let room = () => clamp(opts.max(), opts.min, 4000)
+  let part = opts.el
+  let set_ = w => {
+    let v = round(clamp(w, opts.min, room()))
+    ed.set_width(what, v)
+    grip.setAttribute("aria-valuenow", str(v))
+  }
+  # which way makes it wider
+  let way = (opts.edge == "end" ? 1 : -1) * (ed.rtl ? -1 : 1)
+  grip.addEventListener("pointerdown", e => {
+    if e.button != 0 { return nil }
+    e.preventDefault()
+    e.stopPropagation()
+    let from = {x: e.clientX, w: part.offsetWidth}
+    grip.setPointerCapture(e.pointerId)
+    ed.root.classList.add("cd--sizing")
+    let move = m => set_(from.w + (m.clientX - from.x) * way)
+    let end = () => {
+      grip.removeEventListener("pointermove", move)
+      grip.removeEventListener("pointerup", end)
+      grip.removeEventListener("pointercancel", end)
+      ed.root.classList.remove("cd--sizing")
+      ed.bus.emit("widths", {...ed.widths})
+    }
+    grip.addEventListener("pointermove", move)
+    grip.addEventListener("pointerup", end)
+    grip.addEventListener("pointercancel", end)
+  })
+  grip.addEventListener("dblclick", () => {
+    ed.set_width(what, nil)
+    ed.bus.emit("widths", {...ed.widths})
+  })
+  grip.addEventListener("keydown", e => {
+    if not ["ArrowLeft", "ArrowRight"].includes(e.key) { return nil }
+    e.preventDefault()
+    e.stopPropagation()
+    set_(part.offsetWidth + (e.key == "ArrowRight" ? 16 : -16) * way)
+    ed.bus.emit("widths", {...ed.widths})
+  })
+  ed.on("lang", () => {
+    grip.title = ed.say("width_" + what)
+    grip.setAttribute("aria-label", grip.title)
+  })
+  return grip
+}

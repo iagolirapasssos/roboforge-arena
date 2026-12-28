@@ -1,0 +1,91 @@
+# Sticky notes on the canvas: plain text beside the blocks, not part of the program.
+use "./el" { h, icon_button }
+use "../core/util" { uid, safe_color }
+
+let COLORS = ["#ffe9a8", "#cdeccb", "#cfe3ff", "#f6d0e0", "#e4d9fb"]
+
+pub fn install(ed) {
+  let shown = {}
+  ed.add_sticky = (x, y) => {
+    let id = uid("n")
+    ed.change("sticky", doc => { ed.sheet().notes.push({id: id, x: round(x), y: round(y), w: 210, h: 110, text: "", color: COLORS[0]}) })
+    shown[id]?.el.querySelector("textarea").focus()
+  }
+  let note_of = id => ed.sheet().notes.find(n => n.id == id)
+
+  let make = n => {
+    let ro = ed.opts.readonly == true
+    let area = h("textarea", {class: "cd-stext", placeholder: ed.say("sticky_text"), "aria-label": ed.say("sticky")})
+    if ro { area.readOnly = true }
+    area.addEventListener("input", () => ed.change("sticky", doc => { note_of(n.id).text = area.value }, "sticky/" + n.id, true))
+    let bar = h("div", {class: "cd-sbar"})
+    if not ro {
+      bar.append(
+        icon_button("palette", ed.say("color"), () => ed.change("sticky", doc => {
+          let x = note_of(n.id)
+          x.color = COLORS[(COLORS.indexOf(x.color) + 1) % COLORS.length]
+        }), "tiny"),
+        icon_button("close", ed.say("remove"), () => ed.change("sticky", doc => {
+          let s = ed.sheet()
+          s.notes = s.notes.filter(x => x.id != n.id)
+        }), "tiny"),
+      )
+    }
+    let grip = h("div", {class: "cd-sgrip"})
+    let el = h("div", {class: "cd-sticky"}, bar, area, grip)
+    # move by the bar, resize by the corner
+    let follow = (handle, step) => {
+      handle.addEventListener("pointerdown", e => {
+        if e.target.closest("button") != nil or ro { return nil }
+        e.preventDefault()
+        e.stopPropagation()
+        handle.setPointerCapture(e.pointerId)
+        let s = {x: e.clientX, y: e.clientY, n: {...note_of(n.id)}}
+        let move = m => {
+          let dx = (m.clientX - s.x) / ed.view.z
+          let dy = (m.clientY - s.y) / ed.view.z
+          ed.change("sticky", doc => step(note_of(n.id), s.n, dx, dy), "stickymove/" + n.id)
+        }
+        let up = () => {
+          handle.removeEventListener("pointermove", move)
+          handle.removeEventListener("pointerup", up)
+        }
+        handle.addEventListener("pointermove", move)
+        handle.addEventListener("pointerup", up)
+      })
+    }
+    follow(bar, (x, old, dx, dy) => {
+      x.x = round(old.x + dx)
+      x.y = round(old.y + dy)
+    })
+    follow(grip, (x, old, dx, dy) => {
+      x.w = round(max(120, old.w + dx))
+      x.h = round(max(70, old.h + dy))
+    })
+    return {el: el, area: area}
+  }
+
+  ed.draw_notes = () => {
+    let here = {}
+    for n in ed.sheet().notes {
+      here[n.id] = true
+      if shown[n.id] == nil or not shown[n.id].el.isConnected {
+        shown[n.id] = make(n)
+        ed.world.append(shown[n.id].el)
+      }
+      let s = shown[n.id]
+      s.el.style.left = "{n.x}px"
+      s.el.style.top = "{n.y}px"
+      s.el.style.width = "{n.w}px"
+      s.el.style.height = "{n.h}px"
+      s.el.style.setProperty("--n", safe_color(n.color) ?? COLORS[0])
+      if s.area.value != n.text { s.area.value = n.text }
+    }
+    for id in keys(shown) {
+      if here[id] != true {
+        shown[id].el.remove()
+        Reflect.deleteProperty(shown, id)
+      }
+    }
+  }
+}

@@ -1,0 +1,95 @@
+# The robot blocks, for the Cordel editor (src/cordel). The other drawers (decide, repeat, numbers, text,
+# variables, lists...) are Cordel's own. Every block becomes VelloScript, the same code that the VelloScript
+# tab runs.
+use "../cordel/kit" { standard_kit }
+use "../cordel/view/icons" { ICONS as CORDEL_ICONS }
+use "../i18n" { DICT }
+use "./icons" { ICONS }
+use "./names" { COLORS, command }
+
+pub let GROUPS = ["start", "move", "sense", "arm", "remote", "control", "decide", "repeat", "number", "text", "data", "list", "record", "mine", "code"]
+
+let COLOR = { move: "#4c6ef5", sense: "#0f9d72", arm: "#c77700", control: "#ae3ec9", remote: "#e8590c" }
+let ICON = { move: "directions_car", sense: "sensors", arm: "precision_manufacturing", control: "tune", remote: "stadia_controller" }
+let ATOM = 20
+let CALL = 18
+let EQ = 5
+
+# Words of the page's dictionary, put together in the three languages: say("{blk_wait} (ms) ms")
+let IDX = { en: 0, pt: 1, es: 2 }
+let raw = (key, l) => DICT[key][IDX[l]]
+# in a sentence of Cordel, (cm) would be a place for a value: \\(cm\\) is only words
+let word = (key, l) => raw(key, l).replaceAll("(", "\\(").replaceAll(")", "\\)")
+fn all(f) = { en: f("en"), pt: f("pt"), es: f("es") }
+
+let num = value => ({ type: "number", value })
+let port = value => ({ field: "text", value })
+let sensor = { field: "number", value: 1, min: 1, max: 16, step: 1 }
+
+for k, path in ICONS { CORDEL_ICONS[k] = path }
+
+pub fn robotKit(lang = "en") {
+  let kit = standard_kit()
+  # these belong to a page, not to a robot
+  for id in keys(kit.blocks) { if id.startsWith("draw.") or id.startsWith("page.") { kit.remove(id) } }
+  for id in ["talk.ask", "talk.say_more", "time.now", "time.today", "time.clock"] { kit.remove(id) }
+  for id in ["draw", "page", "talk", "time"] { kit.drop_group(id) }
+
+  for g in ["move", "sense", "arm", "remote", "control"] { kit.group(g, { label: all(l => raw("cat_" + g, l)), icon: ICON[g], color: COLOR[g] }) }
+  kit.groups.sort((a, b) => GROUPS.indexOf(a.id) - GROUPS.indexOf(b.id))
+  # Cordel's own blocks for the console, waiting in seconds and errors go to the robot's Control drawer
+  let fn_ = key => command(key, lang)
+  let colors = { field: "choice", options: COLORS.map(c => [c[lang], c]) }
+
+  let step = (id, group, icon, say, parts, code, more = {}) => kit.define("robot." + id, { group, say, parts, code, look: { icon }, ...more })
+  let value = (id, group, icon, gives, say, parts, code, strength = CALL) => kit.define("robot." + id, { group, say, parts, gives, code: [code, strength], look: { icon } })
+
+  # ---- movement ----
+  step("forward", "move", "arrow_upward", all(l => word("blk_forward", l) + " (v)"), { v: num(50) }, fn_("forward") + "($~v)")
+  step("backward", "move", "arrow_downward", all(l => word("blk_backward", l) + " (v)"), { v: num(50) }, fn_("backward") + "($~v)")
+  step("left", "move", "undo", all(l => word("blk_turn_left", l) + " (v)"), { v: num(50) }, fn_("turnLeft") + "($~v)")
+  step("right", "move", "redo", all(l => word("blk_turn_right", l) + " (v)"), { v: num(50) }, fn_("turnRight") + "($~v)")
+  step("stop", "move", "stop", all(l => word("blk_stop", l)), {}, fn_("stop") + "()")
+  step("motors", "move", "swap_horiz", all(l => "{word("blk_motors_left", l)} (l) {word("blk_motors_right", l)} (r)"), { l: num(50), r: num(50) }, fn_("motors") + "($~l, $~r)")
+  step("motor", "move", "settings", all(l => "{word("blk_motor", l)} [port] {word("blk_speed", l)} (v)"), { port: port("M1"), v: num(50) }, fn_("motor") + '("$port", $~v)')
+  step("turn_degrees", "move", "rotate_right", all(l => "{word("blk_turn_degrees", l)} (deg) {word("blk_speed", l)} (v)"), { deg: num(90), v: num(40) }, fn_("turnDegrees") + "($~deg, $~v)", { tip: all(l => raw("blk_turn_degrees_tip", l)) })
+  step("drive_cm", "move", "straighten", all(l => "{word("blk_drive_cm", l)} (cm) {word("blk_speed", l)} (v)"), { cm: num(20), v: num(50) }, fn_("driveCm") + "($~cm, $~v)")
+
+  # ---- sensors ----
+  value("distance", "sense", "sensors", "number", all(l => word("blk_distance", l) + " [port]"), { port: sensor }, fn_("distance") + "($port)")
+  value("color_is", "sense", "palette", "bool", all(l => "{word("blk_color_sensor", l)} [port] {word("blk_sees", l)} [color]"), { port: sensor, color: { ...colors, value: COLORS[0][lang] } }, fn_("color") + '($port) == "$color"', EQ)
+  value("color", "sense", "palette", "text", all(l => word("blk_color", l) + " [port]"), { port: sensor }, fn_("color") + "($port)")
+  value("light", "sense", "light", "number", all(l => word("blk_light", l) + " [port]"), { port: sensor }, fn_("light") + "($port)")
+  value("touch", "sense", "touch_app", "bool", all(l => word("blk_touch", l) + " [port]"), { port: sensor }, fn_("touch") + "($port)")
+  value("gyro", "sense", "explore", "number", all(l => word("blk_gyro", l)), {}, fn_("gyro") + "()")
+  value("tilt", "sense", "trending_up", "number", all(l => word("blk_tilt", l)), {}, fn_("tilt") + "()")
+  value("encoder", "sense", "speed", "number", all(l => word("blk_encoder", l) + " [port]"), { port: port("M1") }, fn_("encoder") + '("$port")')
+  step("reset_encoders", "sense", "restart_alt", all(l => word("blk_reset_encoders", l)), {}, fn_("resetEncoders") + "()")
+
+  # ---- servos ----
+  step("servo", "arm", "precision_manufacturing", all(l => "{word("blk_servo", l)} [port] {word("blk_angle", l)} (a)"), { port: port("S1"), a: num(45) }, fn_("servo") + '("$port", $~a)')
+
+  # ---- phone ----
+  let letter = { field: "choice", value: "A", options: ["A", "B", "C", "D"].map(x => [x, x]) }
+  let what = { field: "choice", value: "speed", options: ["speed", "tiltX", "tiltY", "shake"].map(x => [x, all(l => raw("rv_" + x, l))]) }
+  value("remote_connected", "remote", "stadia_controller", "bool", all(l => word("blk_remote_connected", l)), {}, fn_("remoteConnected") + "()")
+  value("remote_x", "remote", "swap_horiz", "number", all(l => word("blk_remote_x", l)), {}, fn_("remoteX") + "()")
+  value("remote_y", "remote", "swap_vert", "number", all(l => word("blk_remote_y", l)), {}, fn_("remoteY") + "()")
+  value("remote_button", "remote", "radio_button_checked", "bool", all(l => word("blk_remote_button", l) + " [b]"), { b: letter }, fn_("remoteButton") + '("$b")')
+  value("remote_value", "remote", "smartphone", "number", all(l => word("blk_remote_value", l) + " [n]"), { n: what }, fn_("remoteValue") + '("$n")')
+
+  # ---- control ----
+  step("wait", "control", "timer", all(l => word("blk_wait", l) + " (ms) ms"), { ms: num(500) }, fn_("wait") + "($~ms)")
+  value("time", "control", "schedule", "number", all(l => word("blk_time", l)), {}, fn_("time") + "()")
+  value("random", "control", "casino", "number", all(l => raw("blk_random", l)), { a: num(1), b: num(100) }, fn_("randomInt") + "($~a, $~b)")
+  kit.restyle("talk.say", { group: "control", say: all(l => word("blk_print", l) + " (what)"), look: { icon: "terminal", color: COLOR.control } })
+  kit.into("control", "talk.say")
+  step("beep", "control", "volume_up", all(l => word("blk_beep", l)), {}, fn_("beep") + "()")
+  step("led", "control", "lightbulb", all(l => word("blk_led", l) + " [color]"), { color: { ...colors, value: COLORS[6][lang] } }, fn_("led") + '("$color")')
+  step("report_victim", "control", "flag", all(l => word("blk_report_victim", l)), {}, fn_("reportVictim") + "()")
+  for id in ["time.wait", "time.try", "time.fail", "time.message"] {
+    kit.restyle(id, { group: "control", look: { color: COLOR.control } })
+    kit.into("control", id)
+  }
+  return kit
+}

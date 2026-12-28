@@ -1,0 +1,292 @@
+# Numbers, text, and talking to the person who uses the program.
+use "./base" { t, choice, number, words, binary, spot, is_number, plain_code, POST, POW, NEG, MUL, ADD, CMP, EQ, WEAK }
+use "../core/generate" { ATOM }
+use "../langs/velo" { quote }
+
+pub fn install(kit) {
+  kit.group("talk", {label: t("Say and ask", "Falar e perguntar", "Decir y preguntar"), icon: "forum", color: "#6a5be2"})
+  kit.group("number", {label: t("Numbers", "Números", "Números"), icon: "calculate", color: "#2f74d0"})
+  kit.group("text", {label: t("Text", "Texto", "Texto"), icon: "match_case", color: "#17855c"})
+
+  # ---------- talk ----------
+  kit.define("talk.say", {
+    group: "talk",
+    say: t("say (what)", "dizer (what)", "decir (what)"),
+    parts: {what: {type: "any", value: t("Hello!", "Olá!", "¡Hola!")}},
+    words: "print show write mostrar escrever escribir imprimir",
+    look: {icon: "chat_bubble"},
+    code: {velo: (b, g) => "print({g.loose(b, "what")})"},
+  })
+  kit.define("talk.say_more", {
+    group: "talk",
+    say: t("say (what) and stay on the same line", "dizer (what) e continuar na mesma linha", "decir (what) y seguir en la misma línea"),
+    parts: {what: {type: "any", value: ""}},
+    code: {velo: (b, g) => "print({g.loose(b, "what")}, end: \"\")"},
+  })
+  kit.define("talk.ask", {
+    group: "talk", gives: ["text", "number"], asks: true,
+    say: t("ask (question) and get [kind]", "perguntar (question) e receber [kind]", "preguntar (question) y recibir [kind]"),
+    parts: {
+      question: words(t("What is your name?", "Qual é o seu nome?", "¿Cómo te llamas?")),
+      kind: choice("text", [["text", t("a text", "um texto", "un texto")], ["number", t("a number", "um número", "un número")]]),
+    },
+    words: "input read ler leer entrada",
+    code: {velo: fn(b, g) {
+      let q = "{g.loose(b, "question")} + \" \""
+      let bare = g.loose(b, "question")
+      let text = bare.endsWith("\"") ? bare.slice(0, -1) + " \"" : q
+      let ask = g.trace ? "(await cordel_run.ask({text}))" : "input({text})"
+      return [g.field(b, "kind") == "number" ? "float({ask})" : ask, POST]
+    }},
+  })
+
+  # ---------- numbers ----------
+  kit.define("number.value", {
+    group: "number", gives: "number",
+    say: "[n]",
+    parts: {n: {field: "number", value: 0}},
+    label: t("number", "número", "número"),
+    code: {velo: (b, g) => g.literal(g.field(b, "n"), {type: "number"})},
+  })
+  kit.define("number.math", {
+    group: "number", gives: "number",
+    say: "(a) [op] (b)",
+    parts: {a: number(1), b: number(1), op: choice("+", [["+", "+"], ["-", "−"], ["*", "×"], ["/", "÷"], ["**", "^"], ["//", t("whole division", "divisão inteira", "división entera")], ["%", t("remainder of division by", "resto da divisão por", "resto de la división por")]])},
+    label: t("calculate", "calcular", "calcular"),
+    words: t("add subtract multiply divide power plus minus times", "somar subtrair multiplicar dividir potência mais menos vezes", "sumar restar multiplicar dividir potencia más menos por"),
+    code: {velo: fn(b, g) {
+      let op = g.field(b, "op")
+      if op == "**" { return ["{g.at(b, "a", POST)} ** {g.at(b, "b", NEG)}", POW] }
+      return binary(g, b, "a", op, "b", ["+", "-"].includes(op) ? ADD : MUL)
+    }},
+  })
+  kit.define("number.change", {
+    group: "number", gives: "number",
+    say: t("[op] of (x)", "[op] de (x)", "[op] de (x)"),
+    parts: {x: number(9), op: choice("sqrt", [
+      ["sqrt", t("square root", "raiz quadrada", "raíz cuadrada")], ["abs", t("size without sign", "valor absoluto", "valor absoluto")],
+      ["round", t("rounded value", "arredondamento", "redondeo")], ["floor", t("rounded down", "arredondado para baixo", "redondeo hacia abajo")], ["ceil", t("rounded up", "arredondado para cima", "redondeo hacia arriba")],
+      ["-", t("opposite", "oposto", "opuesto")], ["math.sin", t("sine", "seno", "seno")], ["math.cos", t("cosine", "cosseno", "coseno")], ["math.tan", t("tangent", "tangente", "tangente")],
+      ["math.log", "ln"], ["math.log10", "log10"], ["math.exp", "e^"], ["math.factorial", t("factorial", "fatorial", "factorial")],
+    ])},
+    label: t("square root, round, sine...", "raiz, arredondar, seno...", "raíz, redondear, seno..."),
+    code: {velo: fn(b, g) {
+      let op = g.field(b, "op")
+      if op == "-" { return ["-{g.at(b, "x", NEG)}", NEG] }
+      if op.startsWith("math.") { g.need("use math") }
+      if ["math.sin", "math.cos", "math.tan"].includes(op) { return ["{op}(math.radians({g.loose(b, "x")}))", POST] }
+      return ["{op}({g.loose(b, "x")})", POST]
+    }},
+  })
+  kit.define("number.round", {
+    group: "number", gives: "number",
+    say: t("round (x) to (d) decimal places", "arredondar (x) com (d) casas decimais", "redondear (x) con (d) decimales"),
+    parts: {x: number(3.14159), d: number(2)},
+    code: {velo: (b, g) => ["round({g.loose(b, "x")}, {g.loose(b, "d")})", POST]},
+  })
+  kit.define("number.random", {
+    group: "number", gives: "number",
+    say: t("random number from (a) to (b)", "número aleatório de (a) até (b)", "número al azar de (a) a (b)"),
+    parts: {a: number(1), b: number(6)},
+    words: "dice dado sorteio sortear azar",
+    code: {velo: fn(b, g) {
+      g.need("use random")
+      return ["random.int({g.loose(b, "a")}, {g.loose(b, "b")})", POST]
+    }},
+  })
+  kit.define("number.fraction", {
+    group: "number", gives: "number",
+    say: t("random fraction from 0 to 1", "fração aleatória de 0 a 1", "fracción al azar de 0 a 1"),
+    code: {velo: ["rand()", POST]},
+  })
+  kit.define("number.is", {
+    group: "number", gives: "bool",
+    say: t("(x) is [kind]", "(x) é [kind]", "(x) es [kind]"),
+    parts: {x: number(7), kind: choice("even", [["even", t("even", "par", "par")], ["odd", t("odd", "ímpar", "impar")], ["prime", t("prime", "primo", "primo")], ["whole", t("whole", "inteiro", "entero")], ["positive", t("positive", "positivo", "positivo")], ["negative", t("negative", "negativo", "negativo")]])},
+    code: {velo: fn(b, g) {
+      match g.field(b, "kind") {
+        "even" => { return ["{g.at(b, "x", MUL)} % 2 == 0", EQ] }
+        "odd" => { return ["{g.at(b, "x", MUL)} % 2 == 1", EQ] }
+        "prime" => {
+          g.need("use math")
+          return ["math.is_prime({g.loose(b, "x")})", POST]
+        }
+        "whole" => { return ["{g.at(b, "x", MUL)} % 1 == 0", EQ] }
+        "positive" => { return ["{g.at(b, "x", CMP + 1)} > 0", CMP] }
+        _ => { return ["{g.at(b, "x", CMP + 1)} < 0", CMP] }
+      }
+    }},
+  })
+  kit.define("number.divides", {
+    group: "number", gives: "bool",
+    say: t("(x) can be divided by (d)", "(x) é divisível por (d)", "(x) es divisible por (d)"),
+    parts: {x: number(12), d: number(3)},
+    code: {velo: (b, g) => ["{g.at(b, "x", MUL)} % {g.at(b, "d", MUL + 1)} == 0", EQ]},
+  })
+  kit.define("number.limit", {
+    group: "number", gives: "number",
+    say: t("keep (x) between (a) and (b)", "manter (x) entre (a) e (b)", "mantener (x) entre (a) y (b)"),
+    parts: {x: number(50), a: number(0), b: number(100)},
+    code: {velo: (b, g) => ["clamp({g.loose(b, "x")}, {g.loose(b, "a")}, {g.loose(b, "b")})", POST]},
+  })
+  kit.define("number.best", {
+    group: "number", gives: "number",
+    say: t("the [which] of (a) and (b)", "o [which] entre (a) e (b)", "el [which] entre (a) y (b)"),
+    parts: {a: number(1), b: number(2), which: choice("max", [["max", t("biggest", "maior", "mayor")], ["min", t("smallest", "menor", "menor")]])},
+    code: {velo: (b, g) => ["{g.field(b, "which")}({g.loose(b, "a")}, {g.loose(b, "b")})", POST]},
+  })
+  kit.define("number.scale", {
+    group: "number", gives: "number",
+    say: t("move (x) from the scale (a) to (b) into the scale (c) to (d)", "passar (x) da escala (a) a (b) para a escala (c) a (d)", "pasar (x) de la escala (a) a (b) a la escala (c) a (d)"),
+    parts: {x: number(5), a: number(0), b: number(10), c: number(0), d: number(100)},
+    words: "map range mapear",
+    code: {velo: fn(b, g) {
+      g.need("use math")
+      return ["math.map_range({["x", "a", "b", "c", "d"].map(n => g.loose(b, n)).join(", ")})", POST]
+    }},
+  })
+  kit.define("number.constant", {
+    group: "number", gives: "number",
+    say: "[which]",
+    parts: {which: choice("pi", [["pi", "π"], ["math.e", "e"], ["math.phi", "φ"], ["inf", "∞"]])},
+    label: "π, e, φ, ∞",
+    code: {velo: fn(b, g) {
+      let w = g.field(b, "which")
+      if w.startsWith("math.") { g.need("use math") }
+      return [w, POST]
+    }},
+  })
+  kit.define("number.from_text", {
+    group: "number", gives: "number",
+    say: t("(x) as a number", "(x) como número", "(x) como número"),
+    parts: {x: {type: "any", value: "42"}},
+    code: {velo: (b, g) => ["float({b.slots?.x == nil ? quote(g.field(b, "x")) : g.loose(b, "x")})", POST]},
+  })
+
+  # ---------- text ----------
+  kit.define("text.value", {
+    group: "text", gives: "text",
+    say: "[s]",
+    parts: {s: {field: "text", value: ""}},
+    label: t("text", "texto", "texto"),
+    code: {velo: (b, g) => [quote(g.field(b, "s")), ATOM]},
+  })
+  kit.define("text.long", {
+    group: "text", gives: "text",
+    say: "[s]",
+    parts: {s: {field: "long", value: ""}},
+    label: t("long text", "texto longo", "texto largo"),
+    code: {velo: (b, g) => [quote(g.field(b, "s")), ATOM]},
+  })
+  kit.define("text.join", {
+    group: "text", gives: "text",
+    say: t("join (part*)", "juntar (part*)", "unir (part*)"),
+    parts: {part: {type: "any", value: ""}},
+    repeat: {part: {start: 2, min: 1, max: 30}},
+    words: "concat concatenar",
+    code: {velo: (b, g) => join_text(b, g)},
+  })
+  kit.define("text.length", {
+    group: "text", gives: "number",
+    say: t("how many letters in (s)", "quantas letras em (s)", "cuántas letras en (s)"),
+    parts: {s: words("")},
+    code: {velo: (b, g) => ["len({g.loose(b, "s")})", POST]},
+  })
+  kit.define("text.change", {
+    group: "text", gives: "text",
+    say: t("(s) [how]", "(s) [how]", "(s) [how]"),
+    parts: {s: words(""), how: choice("upper", [["upper", t("IN CAPITALS", "EM MAIÚSCULAS", "EN MAYÚSCULAS")], ["lower", t("in small letters", "em minúsculas", "en minúsculas")], ["title", t("With Each Word Capital", "Com Cada Palavra Maiúscula", "Con Cada Palabra Mayúscula")], ["capitalize", t("With a capital first letter", "Com a primeira maiúscula", "Con la primera mayúscula")], ["strip", t("without spaces around", "sem espaços nas pontas", "sin espacios alrededor")], ["reverse", t("backwards", "de trás para frente", "al revés")]])},
+    label: t("change text: CAPITALS, trim...", "mudar texto: MAIÚSCULAS, limpar...", "cambiar texto: MAYÚSCULAS, limpiar..."),
+    code: {velo: (b, g) => ["{g.safe(b, "s")}.{g.field(b, "how")}()", POST]},
+  })
+  kit.define("text.has", {
+    group: "text", gives: "bool",
+    say: t("(s) [how] (x)", "(s) [how] (x)", "(s) [how] (x)"),
+    parts: {s: words(""), x: words(""), how: choice("contains", [["contains", t("contains", "contém", "contiene")], ["starts_with", t("starts with", "começa com", "empieza con")], ["ends_with", t("ends with", "termina com", "termina con")]])},
+    label: t("text contains / starts / ends", "texto contém / começa / termina", "texto contiene / empieza / termina"),
+    code: {velo: (b, g) => ["{g.safe(b, "s")}.{g.field(b, "how")}({g.loose(b, "x")})", POST]},
+  })
+  kit.define("text.letter", {
+    group: "text", gives: "text",
+    say: t("letter (i) of (s)", "letra (i) de (s)", "letra (i) de (s)"),
+    parts: {i: number(1), s: words("")},
+    code: {velo: (b, g) => ["{g.safe(b, "s")}[{spot(g, b, "i")}]", POST]},
+  })
+  kit.define("text.part", {
+    group: "text", gives: "text",
+    say: t("letters (a) to (b) of (s)", "letras (a) até (b) de (s)", "letras (a) a (b) de (s)"),
+    parts: {a: number(1), b: number(3), s: words("")},
+    code: {velo: (b, g) => ["{g.safe(b, "s")}[{spot(g, b, "a")}:{g.at(b, "b", ADD)}]", POST]},
+  })
+  kit.define("text.replace", {
+    group: "text", gives: "text",
+    say: t("in (s) change (a) to (b)", "em (s) trocar (a) por (b)", "en (s) cambiar (a) por (b)"),
+    parts: {s: words(""), a: words(""), b: words("")},
+    code: {velo: (b, g) => ["{g.safe(b, "s")}.replace_all({g.loose(b, "a")}, {g.loose(b, "b")})", POST]},
+  })
+  kit.define("text.split", {
+    group: "text", gives: "list",
+    say: t("split (s) at each (sep)", "separar (s) em cada (sep)", "separar (s) en cada (sep)"),
+    parts: {s: words("a,b,c"), sep: words(",")},
+    code: {velo: (b, g) => ["{g.safe(b, "s")}.split({g.loose(b, "sep")})", POST]},
+  })
+  kit.define("text.repeat", {
+    group: "text", gives: "text",
+    say: t("(s) repeated (n) times", "(s) repetido (n) vezes", "(s) repetido (n) veces"),
+    parts: {s: words("ha"), n: number(3)},
+    code: {velo: (b, g) => ["{g.at(b, "s", MUL)} * {g.at(b, "n", MUL + 1)}", MUL]},
+  })
+  kit.define("text.find", {
+    group: "text", gives: "number",
+    say: t("place of (x) in (s)", "lugar de (x) em (s)", "lugar de (x) en (s)"),
+    parts: {x: words(""), s: words("")},
+    tip: t("The first letter is 1. Gives 0 when it is not there.", "A primeira letra é 1. Dá 0 quando não encontra.", "La primera letra es 1. Da 0 cuando no está."),
+    code: {velo: (b, g) => ["{g.safe(b, "s")}.find({g.loose(b, "x")}) + 1", ADD]},
+  })
+  kit.define("text.count", {
+    group: "text", gives: "number",
+    say: t("how many times (x) is in (s)", "quantas vezes (x) aparece em (s)", "cuántas veces (x) aparece en (s)"),
+    parts: {x: words(""), s: words("")},
+    code: {velo: (b, g) => ["{g.safe(b, "s")}.count({g.loose(b, "x")})", POST]},
+  })
+  kit.define("text.decimals", {
+    group: "text", gives: "text",
+    say: t("(x) written with [d] decimal places", "(x) escrito com [d] casas decimais", "(x) escrito con [d] decimales"),
+    parts: {x: number(4.5), d: {field: "number", value: 2, min: 0, max: 12, step: 1}},
+    words: "format formatar",
+    code: {velo: fn(b, g) {
+      let d = clamp(int(Number(g.field(b, "d") ?? 2)), 0, 12)
+      let x = g.loose(b, "x")
+      if RegExp("[\"'\{\}\\\\?]").test(plain_code(x)) { return ["{g.safe(b, "x")}.toFixed({d})", POST] }
+      return ["\"\{" + x + ":.{d}f\}\"", ATOM]
+    }},
+  })
+  kit.define("text.of", {
+    group: "text", gives: "text",
+    say: t("(x) as text", "(x) como texto", "(x) como texto"),
+    parts: {x: {type: "any", value: 42}},
+    code: {velo: (b, g) => ["str({g.loose(b, "x")})", POST]},
+  })
+}
+
+# "Hello " + name + "!" is written the VelloScript way: "Hello \{name\}!"
+fn join_text(b, g) {
+  let n = g.count(b, "part")
+  let parts = []
+  for i in 0..n {
+    let name = "part#{i}"
+    let code = g.loose(b, name)
+    let bare = plain_code(code)
+    if bare == "\"\"" { continue }
+    if b.slots?.[name] == nil and bare.startsWith("\"") { parts.push({text: bare.slice(1, -1)}) }
+    else if b.slots?.[name] == nil { parts.push({text: bare}) }
+    # a text with nothing complicated inside melts into this one: "a" and "{x:.2f}" -> "a{x:.2f}"
+    else if RegExp("^\"([^\"\\\\]|\\\\.)*\"$").test(bare) { parts.push({text: bare.slice(1, -1)}) }
+    else { parts.push({code: code, bare: bare}) }
+  }
+  if parts.every(p => p.text != nil) { return ["\"" + parts.map(p => p.text).join("") + "\"", ATOM] }
+  if parts.some(p => p.code != nil and RegExp("[\"'\{\}\\\\?]").test(p.bare)) {
+    return ["join([" + parts.map(p => p.text != nil ? "\"" + p.text + "\"" : p.code).join(", ") + "])", POST]
+  }
+  return ["\"" + parts.map(p => p.text != nil ? p.text : "\{" + p.code + "\}").join("") + "\"", ATOM]
+}

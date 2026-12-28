@@ -1,5 +1,5 @@
 # Documentation pages (Portuguese and English; Spanish readers see English).
-# GIFs in ./docs/ are recorded from the app itself by scripts/media.mjs in GitHub Actions.
+# GIFs in ./docs/ are recorded from the app itself by scripts/media.velo in GitHub Actions.
 let P = (slug, group, icon, title, pt, en) => ({ slug, group, icon, title, body: { pt, en } })
 
 pub let DOCS = [
@@ -14,7 +14,7 @@ O RoboForge Arena é uma plataforma de competição de robôs em 3D que roda no 
 ## As quatro áreas
 
 - :icon:precision_manufacturing: **Montar**: você monta o robô em 3D com blocos, rodas, sensores, servos e modelos importados.
-- :icon:code_blocks: **Programar e testar**: você escreve o programa (blocos, JavaScript, Python ou Portugol) e roda na arena ao lado.
+- :icon:code_blocks: **Programar e testar**: você escreve o programa (blocos, VelloScript, JavaScript, Python ou Portugol) e roda na arena ao lado.
 - :icon:emoji_events: **Torneios**: o professor cria torneios, as equipes se inscrevem e as partidas são transmitidas ao vivo.
 - :icon:groups: **Equipe**: a equipe trabalha no mesmo robô e no mesmo código ao mesmo tempo.
 
@@ -45,7 +45,7 @@ RoboForge Arena is a 3D robot competition platform that runs in the browser. Eve
 ## The four areas
 
 - :icon:precision_manufacturing: **Build**: assemble the robot in 3D with blocks, wheels, sensors, servos and imported models.
-- :icon:code_blocks: **Program & test**: write the program (blocks, JavaScript, Python or Portugol) and run it in the arena next to it.
+- :icon:code_blocks: **Program & test**: write the program (blocks, VelloScript, JavaScript, Python or Portugol) and run it in the arena next to it.
 - :icon:emoji_events: **Tournaments**: teachers create tournaments, teams register and matches are broadcast live.
 - :icon:groups: **Team**: the team works on the same robot and the same code at the same time.
 
@@ -450,7 +450,7 @@ All these robots are in **New project** as a starting point.
 - A física roda **120 vezes por segundo**. A cada passo o programa lê os sensores e manda os motores.
 - Os motores **continuam** com a última velocidade até você mandar outra (ou `parar()`).
 - `esperar(500)` espera 500 ms do **tempo da simulação** (não do relógio). Por isso a simulação pode rodar em 2× ou 4× sem mudar o resultado.
-- Laços infinitos são normais: `enquanto (verdadeiro)`, `while True:` ou `while (true)`. A plataforma divide o tempo entre o seu programa e a física.
+- Laços infinitos são normais: `while true`, `while True:`, `while (true)` ou `enquanto (verdadeiro)`. A plataforma divide o tempo entre o seu programa e a física.
 
 ## Portas e números
 
@@ -471,7 +471,7 @@ motor("M3", 50)   // um motor específico
 
 ## Os comandos
 
-Todos os comandos têm nome em português, inglês e espanhol e funcionam nas quatro linguagens.
+Todos os comandos têm nome em português, inglês e espanhol e funcionam em todas as linguagens.
 
 \{\{API_TABLE}}
 """, """
@@ -484,7 +484,7 @@ Todos os comandos têm nome em português, inglês e espanhol e funcionam nas qu
 - Physics runs **120 times per second**. At each step the program reads the sensors and sets the motors.
 - Motors **keep** their last speed until you set another (or `stop()`).
 - `wait(500)` waits 500 ms of **simulation time**, so the simulation can run at 2× or 4× with the same result.
-- Endless loops are normal: `while True:` or `while (true)`. The platform shares time between your program and the physics.
+- Endless loops are normal: `while true`, `while True:` or `while (true)`. The platform shares time between your program and the physics.
 
 ## Ports and numbers
 
@@ -505,29 +505,251 @@ motor("M3", 50)  // one motor
 
 ## Commands
 
-Every command has a Portuguese, English and Spanish name and works in all four languages.
+Every command has a Portuguese, English and Spanish name and works in every language.
 
 \{\{API_TABLE}}
 """),
-  P("code-blocks", "code", "extension", { pt: "Blocos (Blockly 13)", en: "Blocks (Blockly 13)", es: "Bloques (Blockly 13)" }, """
+  P("code-blocks", "code", "extension", { pt: "Blocos (Cordel)", en: "Blocks (Cordel)", es: "Bloques (Cordel)" }, """
 
-# Blocos (Blockly 13)
+# Blocos (Cordel)
 
 ![Blocos](./docs/blocks.png)
 
-- Arraste blocos das categorias **Movimento**, **Sensores**, **Servos** e **Controle**. Lógica, Repetição, Matemática, Texto, Variáveis e Funções são os blocos padrão do Blockly.
-- Comece com **repetir para sempre** e coloque dentro um **se / senão**.
+O editor de blocos é o [Cordel](https://iagolirapasssos.github.io/cordel/). Cada bloco fica pendurado num cordão e vira código **VelloScript** de verdade.
+
+- Abra as gavetas pelo primeiro botão da barra. **Movimento**, **Sensores**, **Servos**, **Celular** e **Controle** têm os blocos do robô. As outras gavetas têm decisões, repetições, números, texto, variáveis, listas e os seus próprios blocos.
+- Pendure tudo embaixo de **quando o programa começar**. O que ficar solto não roda.
+- Comece com **repetir para sempre** e coloque dentro um **se**. O botão de mais do bloco acrescenta **senão se** e **senão**.
 - O bloco **sensor de cor vê** compara a cor com uma lista (preto, branco, verde...).
-- **Ver código** mostra o JavaScript e o Python que seus blocos geram, e copia para o editor de texto. É um ótimo jeito de passar dos blocos para o código.
+- Enquanto o robô anda, o bloco que está rodando fica com um contorno verde.
+
+## Blocos rápidos de fazer
+
+- Aperte `/` e digite o nome de um bloco para colocá-lo sem procurar na gaveta.
+- `Ctrl` + `D` duplica, `Ctrl` + `Z` desfaz e `Ctrl` + `/` desliga um bloco sem apagar.
+- O botão de vassoura arruma os cordões na tela.
+
+## Dos blocos para o texto, e de volta
+
+- **Ver código** abre ao lado o VelloScript dos seus blocos, e destaca a parte do bloco escolhido.
+- O botão **VelloScript** leva o programa para a aba de texto. Na aba VelloScript, o botão **Blocos** faz o caminho de volta. O que não tem bloco próprio vira um bloco de código, e nada se perde.
+
+Os projetos feitos no editor de blocos antigo abrem sozinhos no novo.
 """, """
 
-# Blocks (Blockly 13)
+# Blocks (Cordel)
 
 ![Blocks](./docs/blocks.png)
 
-- Drag blocks from **Movement**, **Sensors**, **Servos** and **Control**. Logic, Loops, Math, Text, Variables and Functions are the standard Blockly blocks.
-- Start with **repeat forever** and put an **if / else** inside.
-- **See code** shows the JavaScript and Python your blocks make and copies it to the text editor.
+The block editor is [Cordel](https://iagolirapasssos.github.io/cordel/). Each block hangs on a string and becomes real **VelloScript** code.
+
+- Open the drawers with the first button of the bar. **Movement**, **Sensors**, **Servos**, **Phone** and **Control** have the robot blocks. The others have decisions, loops, numbers, text, variables, lists and blocks of your own.
+- Hang everything below **when the program starts**. Loose blocks do not run.
+- Start with **repeat forever** and put an **if** inside. The plus button of the block adds **else if** and **else**.
+- The block **colour sensor sees** compares the colour with a list (black, white, green...).
+- While the robot moves, the block that is running has a green outline.
+
+## Faster blocks
+
+- Press `/` and type the name of a block to add it without looking in the drawers.
+- `Ctrl` + `D` duplicates, `Ctrl` + `Z` undoes and `Ctrl` + `/` turns a block off without deleting it.
+- The broom button tidies the strings.
+
+## From blocks to text, and back
+
+- **See code** opens the VelloScript of your blocks beside them and marks the part of the chosen block.
+- The **VelloScript** button takes the program to the text tab. There, the **Blocks** button goes back. What has no block of its own becomes a code block, so nothing is lost.
+
+Projects made with the old block editor open in the new one by themselves.
+"""),
+  P("code-vello", "code", "bolt", { pt: "VelloScript", en: "VelloScript", es: "VelloScript" }, """
+
+# VelloScript
+
+[VelloScript](https://iagolirapasssos.github.io/velo-lang/) é uma linguagem fácil de ler: sem ponto e vírgula, sem parênteses no `if`, e com mensagens de erro em português. É também a linguagem que os blocos escrevem, e a linguagem em que a própria RoboForge Arena foi feita.
+
+```velo
+# Seguidor de linha proporcional
+let base = 45
+let ganho = 0.8
+
+while true \{
+  let erro = luz(1) - luz(2)          # claridade esquerda - direita
+  motores(base + erro * ganho, base - erro * ganho)
+}
+```
+
+- `let` guarda um valor que não muda. `var` guarda um valor que muda.
+- `and`, `or` e `not` juntam condições. `==` compara.
+- Dentro de um texto, `\{...}` mostra um valor: `print("distância: \{distancia(1)} cm")`.
+
+## Funções
+
+Não precisa de `await`: os comandos que demoram (`esperar`, `andarCm`, `girarGraus`) são esperados sozinhos, também dentro das suas funções e em `map` ou `filter`.
+
+```velo
+fn procurar(lado = "direita") \{
+  if lado == "direita" \{ girarDireita(35) } else \{ girarEsquerda(35) }
+  while distancia(1) > 80 \{ esperar(10) }
+  parar()
+}
+
+procurar()
+frente(100)
+```
+
+## Escolher entre casos
+
+```velo
+while true \{
+  match cor(1) \{
+    "preto" => frente(40)
+    "verde" => girarGraus(90)
+    "vermelho" => parar()
+    _ => girarDireita(20)
+  }
+  esperar(20)
+}
+```
+
+## Duas coisas ao mesmo tempo
+
+Uma função `async fn` chamada sem `await` roda ao lado do resto do programa:
+
+```velo
+async fn piscar() \{
+  loop \{
+    led("verde")
+    esperar(300)
+    led("vermelho")
+    esperar(300)
+  }
+}
+
+piscar()                               # continua piscando
+while distancia(1) > 15 \{ frente(50) }
+parar()
+```
+
+## Classes
+
+```velo
+class Garra \{
+  fn init(esquerda, direita) \{
+    self.esquerda = esquerda
+    self.direita = direita
+  }
+  fn mover(angulo) \{
+    servo(self.esquerda, angulo)
+    servo(self.direita, angulo)
+    esperar(400)
+  }
+  fn abrir() \{ self.mover(40) }
+  fn fechar() \{ self.mover(-20) }
+}
+
+let garra = Garra("S2", "S3")
+garra.abrir()
+```
+
+- `print(x)` (ou `escrever`) mostra no console, e `sleep(0.5)` espera meio segundo da simulação.
+- Dá para usar módulos de contas e dados: `use math`, `use lists`, `use stats`, `use random`.
+- O programa não acessa arquivos, a internet nem a página: ele roda isolado.
+- O botão **Blocos** mostra o mesmo programa em blocos.
+""", """
+
+# VelloScript
+
+[VelloScript](https://iagolirapasssos.github.io/velo-lang/) is easy to read: no semicolons, no parentheses in `if`, and clear error messages. It is also the language that the blocks write, and the language RoboForge Arena itself is made in.
+
+```velo
+# Proportional line follower
+let base = 45
+let gain = 0.8
+
+while true \{
+  let error = light(1) - light(2)      # brightness left - right
+  motors(base + error * gain, base - error * gain)
+}
+```
+
+- `let` keeps a value that does not change. `var` keeps one that does.
+- `and`, `or` and `not` join conditions. `==` compares.
+- Inside a text, `\{...}` shows a value: `print("distance: \{distance(1)} cm")`.
+
+## Functions
+
+No `await` needed: commands that take time (`wait`, `driveCm`, `turnDegrees`) are waited for by themselves, also inside your functions and in `map` or `filter`.
+
+```velo
+fn search(side = "right") \{
+  if side == "right" \{ turnRight(35) } else \{ turnLeft(35) }
+  while distance(1) > 80 \{ wait(10) }
+  stop()
+}
+
+search()
+forward(100)
+```
+
+## Choosing between cases
+
+```velo
+while true \{
+  match color(1) \{
+    "black" => forward(40)
+    "green" => turnDegrees(90)
+    "red" => stop()
+    _ => turnRight(20)
+  }
+  wait(20)
+}
+```
+
+## Two things at once
+
+An `async fn` called without `await` runs beside the rest of the program:
+
+```velo
+async fn blink() \{
+  loop \{
+    led("green")
+    wait(300)
+    led("red")
+    wait(300)
+  }
+}
+
+blink()                                # keeps blinking
+while distance(1) > 15 \{ forward(50) }
+stop()
+```
+
+## Classes
+
+```velo
+class Claw \{
+  fn init(left, right) \{
+    self.left = left
+    self.right = right
+  }
+  fn move(angle) \{
+    servo(self.left, angle)
+    servo(self.right, angle)
+    wait(400)
+  }
+  fn open() \{ self.move(40) }
+  fn close() \{ self.move(-20) }
+}
+
+let claw = Claw("S2", "S3")
+claw.open()
+```
+
+- `print(x)` (or `log`) writes to the console, and `sleep(0.5)` waits half a second of the simulation.
+- Modules for math and data work: `use math`, `use lists`, `use stats`, `use random`.
+- The program cannot reach files, the internet or the page: it runs isolated.
+- The **Blocks** button shows the same program as blocks.
 """),
   P("code-js", "code", "javascript", { pt: "JavaScript", en: "JavaScript", es: "JavaScript" }, """
 
@@ -1007,7 +1229,7 @@ Em **Programar e testar**, clique no botão do controle (ícone de joystick) na 
 
 ## Exemplo pronto: robô com garra e sensor
 
-No painel do controle, clique em **Carregar o exemplo pronto**, ou escolha **Controle pelo celular (app CapForge)** na lista de exemplos (blocos, JavaScript, Python e Portugol). Ele carrega o robô com garra e sensor de distância:
+No painel do controle, clique em **Carregar o exemplo pronto**, ou escolha **Controle pelo celular (app CapForge)** na lista de exemplos (blocos, VelloScript, JavaScript, Python e Portugol). Ele carrega o robô com garra e sensor de distância:
 
 - joystick ou inclinação do celular dirige; a barra de velocidade limita a velocidade;
 - **A** abre a garra, **B** fecha, **C** levanta o braço, **D** abaixa;

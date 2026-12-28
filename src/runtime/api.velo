@@ -1,5 +1,5 @@
 # The robot programming interface. One table drives the runtime, the code editor's
-# autocomplete, the Blockly blocks and the help panel. Every function exists with a
+# autocomplete, the robot blocks and the help panel. Every function exists with a
 # Portuguese, an English and a Spanish name.
 pub let API = [
   { key: "forward", pt: "frente", en: "forward", es: "adelante", args: ["vel=50"], group: "move",

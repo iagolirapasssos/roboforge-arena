@@ -1,0 +1,24 @@
+# The standard kit: every block that comes with Cordel, and the VelloScript language.
+use "./core/kit" { Kit }
+use "./blocks/flow" as flow
+use "./blocks/values" as values_
+use "./blocks/data" as data
+use "./blocks/world" as world
+use "./langs/velo" { velo }
+
+pub fn standard_kit() {
+  let kit = Kit("standard")
+  flow.install(kit)
+  values_.install(kit)
+  data.install(kit)
+  world.install(kit)
+  for s in values(kit.blocks) { s.standard = true }
+  # the order of the shelf
+  let order = ["start", "talk", "decide", "repeat", "number", "text", "data", "list", "record", "mine", "draw", "page", "time", "code"]
+  kit.groups.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id))
+  kit.language("velo", velo)
+  return kit
+}
+
+# No blocks at all, only the VelloScript language: start here to make a kit that is all yours.
+pub fn empty_kit(name = "mine") = Kit(name).language("velo", velo)

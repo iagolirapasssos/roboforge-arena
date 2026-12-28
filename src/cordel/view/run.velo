@@ -1,0 +1,57 @@
+# Runs the program in a closed box (an iframe without access to the page or its data).
+# The program tells the editor which block it is running, so it can be watched, paused and stopped.
+use "./el" { h }
+
+# Where the files of Cordel are: the folder of cordel.js, or opts.base.
+pub fn base_url(opts) {
+  if opts.base != nil { return str(opts.base).endsWith("/") ? opts.base : opts.base + "/" }
+  let s = [...document.querySelectorAll("script[src]")].find(x => RegExp("(^|/)cordel(-[a-z]+)?\\.js(\\?|$)").test(x.src))
+  if s != nil { return s.src.replace(RegExp("[^/]*$"), "") }
+  return new URL("./", document.baseURI).href
+}
+
+pub class Box {
+  # hear(message) gets: {kind: "out" | "error" | "at" | "ask" | "done" | "paused", ...}
+  fn init(ed, holder, hear) {
+    self.ed = ed
+    self.holder = holder
+    self.hear = hear
+    self.frame = nil
+    self.speed = 10
+    self.on_message = e => {
+      if self.frame == nil or not Object.is(e.source, self.frame.contentWindow) { return nil }
+      let m = e.data
+      if not is_map(m) or m.cordel == nil { return nil }
+      if m.kind == "ready" { self.send({...self.job, kind: "run", speed: self.speed}) }
+      else { self.hear(m) }
+    }
+    window.addEventListener("message", self.on_message)
+  }
+  fn running() = self.frame != nil
+  fn start(job) {
+    self.stop()
+    self.job = job
+    let f = document.createElement("iframe")
+    f.setAttribute("sandbox", "allow-scripts allow-modals allow-pointer-lock")
+    f.setAttribute("title", "program")
+    f.className = "cd-frame"
+    f.src = (self.ed.opts.runner ?? base_url(self.ed.opts) + "runner.html") + "?theme=" + (self.ed.root.dataset.dark == "1" ? "dark" : "light")
+    self.frame = f
+    self.holder.replaceChildren(f)
+  }
+  fn send(m) {
+    if self.frame?.contentWindow != nil { self.frame.contentWindow.postMessage({cordel: 1, ...m}, "*") }
+  }
+  fn set_speed(n) {
+    self.speed = n
+    self.send({kind: "speed", speed: n})
+  }
+  fn stop() {
+    if self.frame != nil { self.frame.remove() }
+    self.frame = nil
+  }
+  fn destroy() {
+    self.stop()
+    window.removeEventListener("message", self.on_message)
+  }
+}

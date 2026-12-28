@@ -1,0 +1,96 @@
+# The block editor of a robot program: Cordel (src/cordel) with the robot blocks.
+use "../cordel/cordel" as cordel
+use "../blocks/kit" { GROUPS }
+use "../blocks/program" { kitFor, openBlocks, codeToBlocks, blocksToCode }
+use "../i18n" { getLang, t }
+use "./dom" { el, ic }
+
+cordel.theme("roboforge", {
+  like: "night", bg: "#1a1f2b", dot: "#2a3142", panel: "#141821", card: "#20283a", ink: "#e6e9ef", soft: "#9aa6bd",
+  line: "#2c3549", accent: "#4c8dff", paper: "#121722"
+})
+
+pub class BlocksEditor {
+  fn init(container, { onChange } = {}) {
+    self.container = container
+    self.onChange = onChange
+    self.loading = false
+    self.build()
+  }
+
+  fn build() {
+    let lang = getLang()
+    self.lang = lang
+    self.ed = cordel.mount(self.container, {
+      kit: kitFor(lang), lang, theme: "roboforge", skin: "solid", groups: GROUPS,
+      side: ["code", "problems", "look", "history"], widths: { rail: 118, drawer: 270, side: 320 }, max_blocks: 1200,
+      bar: "own"
+    })
+    let ed = self.ed
+    self.bar()
+    ed.on("change", e => {
+      if self.loading or e?.label == "load" { return }
+      clearTimeout(self.t)
+      self.t = setTimeout(() => self.onChange?.(self.json(), self.code()), 250)
+    })
+  }
+
+  # The buttons above the blocks, in the look of the rest of the page.
+  fn bar() {
+    let ed = self.ed
+    let button = (icon, key, run) => el("button", { type: "button", class: "icon-btn small", title: t(key), onclick: run }, ic(icon))
+    let undo = button("undo", "undo", () => ed.undo())
+    let redo = button("redo", "redo", () => ed.redo())
+    ed.top.append(button("widgets", "blocks_drawers", () => ed.toggle_shelf()), undo, redo,
+      button("search", "search", () => ed.open_find()), button("cleaning_services", "blocks_tidy", () => ed.tidy()),
+      el("span", { class: "cd-grow" }), button("code", "see_code", () => self.showCode()))
+    let fresh = () => { undo.disabled = ed.hist.back.length == 0; redo.disabled = ed.hist.ahead.length == 0 }
+    for e in ["change", "load"] { ed.on(e, fresh) }
+    fresh()
+  }
+
+  fn json() = self.ed.save()
+  fn code() = self.ed.code()
+
+  # json: what the project saved (this editor's document, or the one of the old editor). code: VelloScript, used
+  # when there is no document yet, as in a new project or an example.
+  fn load(json, code = "") {
+    self.loading = true
+    clearTimeout(self.t)
+    try {
+      if self.lang != getLang() { self.ed.destroy(); self.build() }
+      let doc = json ? openBlocks(json, self.lang) : nil
+      if doc { self.ed.load(doc) } else if code.trim() { self.ed.load(codeToBlocks(code, self.lang)) } else { self.ed.start_new() }
+      if not json or json.format != "cordel" { self.ed.tidy(true) }
+    } finally { self.loading = false }
+  }
+
+  # The block that is running. line: the line of the program that code() gives.
+  fn follow(line) {
+    let id = line ? self.blockAt(line) : nil
+    if id == self.lit { return }
+    self.lit = id
+    for x in self.container.querySelectorAll(".cd-b.cd--now") { x.classList.remove("cd--now") }
+    if id { self.ed.el_of(id)?.classList.add("cd--now") }
+  }
+  fn blockAt(line) {
+    let made = self.ed.generate()
+    if self.lines?.code != made.code {
+      # the block of a line is the biggest one that starts where the line starts
+      let starts = Map()
+      for m in made.map { let old = starts.get(m.from); if not old or m.to > old.to { starts.set(m.from, m) } }
+      let at = []
+      var from = 0
+      for l in made.code.split("\n") { at.push(starts.get(from + l.length - l.trimStart().length)?.id ?? nil); from += l.length + 1 }
+      self.lines = { code: made.code, at }
+    }
+    return self.lines.at?.[line - 1]
+  }
+
+  fn show(line) { let id = self.blockAt(line); if id { self.ed.select(id, { show: true }) } }
+
+  # The panels at the side: "code" shows the VelloScript of the blocks, line by line.
+  fn showCode() { if self.ed.side.classList.contains("cd--open") { self.ed.close_side() } else { self.ed.open_side("code") } }
+  fn resize() { self.ed.resized() }
+  fn dispose() { self.ed.destroy() }
+}

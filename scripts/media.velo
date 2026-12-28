@@ -175,6 +175,39 @@ await step("program-remote-blocks", async () => {
   if not (moved > 0.05) { throw Error("remote example did not drive: " + moved + " " + JSON.stringify(st)) }
   await shot("remote-blocks", ".blocks-host")
 })
+await step("program-velloscript", async () => {
+  await runIn("line_race", "velloscript", "line", 4, "velloscript", "line")
+  await shot("velloscript", ".code-host")
+  # from text to blocks and back
+  await page.evaluate(() => window.__rfa.views.program.stopRun())
+  await page.click('.editor-tools button:has-text("Blocos")')
+  await page.click(".modal button.primary")
+  await page.waitForTimeout(900)
+  let n = await page.evaluate(() => document.querySelectorAll(".blocks-host .cd-b").length)
+  if n < 8 { throw Error("the code did not become blocks: {n}") }
+  await shot("velloscript-blocks", ".blocks-host")
+})
+await step("blocks-by-hand", async () => {
+  await go("#/program", 2500)
+  await page.evaluate(() => { let v = window.__rfa.views.program; v.setLang("blocks"); v.blocks.ed.start_new() })
+  await page.evaluate(() => { let e = window.__rfa.views.program.blocks.ed; e.toggle_shelf(true) })
+  await page.waitForTimeout(500)
+  await page.screenshot({ path: join(out, "blocks-drawers.png") })
+  # hang the first Movement block under the start block, with the mouse
+  await page.click('.cd-shelf button:has-text("Movimento")')
+  await page.waitForTimeout(500)
+  let from = await (await page["$"]('.cd-shelf .cd-b')).boundingBox()
+  let to = await (await page["$"](".cd-stage .cd-b")).boundingBox()
+  await page.mouse.move(from.x + 14, from.y + 14)
+  await page.mouse.down()
+  await page.mouse.move(to.x + 40, to.y + to.height + 40, { steps: 12 })
+  await page.mouse.move(to.x + 30, to.y + to.height + 12, { steps: 8 })
+  await page.mouse.up()
+  await page.waitForTimeout(700)
+  await page.screenshot({ path: join(out, "blocks-by-hand.png") })
+  let code = await page.evaluate(() => window.__rfa.project.program().source)
+  if not code.includes("frente(") { throw Error("the block was not saved: {code}") }
+})
 await step("sensors", async () => { await runIn("line_race", "python", "line", 4, "sensors", "line") })
 await step("docs", async () => { await go("#/docs/code-basics", 1500); await shot("docs") })
 await step("tournaments-signed-out", async () => { await go("#/tournaments", 1500); await shot("tournaments") })

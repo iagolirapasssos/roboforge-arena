@@ -1,0 +1,78 @@
+use js "vitest" { describe, it, expect }
+use "../src/blocks/program" { openBlocks, blocksToCode, codeToBlocks, savedCode, kitFor, isEmpty }
+use "../src/blocks/kit" { GROUPS }
+use "../src/cordel/core/doc" { walk_doc }
+use "../src/cordel/core/check" { check }
+use "../src/runtime/compile" { compile }
+use "../src/examples" { EXAMPLES }
+use "../src/runtime/match" { Match, makeInlineTransport }
+use "../src/core/robot" { PRESETS }
+use "../src/core/competitions" { getCompetition }
+use "./data/old-blocks" { OLD, OLD_ALL }
+
+let typesIn = (doc, lang) => { let out = []; walk_doc(kitFor(lang), doc, (b, p) => { out.push(b.type); return nil }); return out }
+
+describe("robot blocks", () => {
+  it("every robot block gives code that runs, and comes back from its code", () => {
+    for lang in ["en", "pt", "es"] {
+      let kit = kitFor(lang)
+      let own = keys(kit.blocks).filter(id => id.startsWith("robot."))
+      expect(own.length).toBeGreaterThan(28)
+      for id in own {
+        let doc = codeToBlocks("", lang)
+        let hat = doc.sheets[0].threads?.[0]?.blocks ?? []
+        let b = { ...kit.make(id), id: "b1" }
+        let step = kit.role(b) == "value" ? { ...kit.make("talk.say"), id: "b2", slots: { what: b } } : b
+        doc.sheets[0].threads = [{ id: "t1", x: 0, y: 0, blocks: [{ ...kit.make("start.run"), id: "b0" }, step] }]
+        let { code } = blocksToCode(doc, lang)
+        expect(compile("velloscript", code).error, "{lang} {id}: {code}").toBeFalsy()
+        expect(typesIn(codeToBlocks(code, lang), lang), code).toContain(id)
+      }
+    }
+  })
+  it("shows only drawers that exist, with blocks in each one", () => {
+    let kit = kitFor("pt")
+    for g in GROUPS { if g != "data" and g != "mine" { expect(kit.groups.find(x => x.id == g)?.blocks.length, g).toBeGreaterThan(0) } }
+  })
+  it("opens the examples as blocks, without pieces of loose code", () => {
+    for e in EXAMPLES {
+      let doc = codeToBlocks(e.code.velloscript, "pt")
+      expect(typesIn(doc, "pt").filter(x => x.startsWith("code.")), e.id).toEqual([])
+      expect(keys(check(kitFor("pt"), doc, false)), e.id).toEqual([])
+      expect(compile("velloscript", blocksToCode(doc, "pt").code).error).toBeFalsy()
+    }
+  })
+  it("a program saved in one language opens in another", () => {
+    let doc = codeToBlocks('while true \{ if cor(1) == "preto" \{ led("verde") } }', "pt")
+    expect(savedCode(JSON.parse(JSON.stringify(doc)), "en")).toContain('if color(1) == "black" \{\n    led("green")')
+  })
+})
+
+describe("projects made with the first block editor", () => {
+  it("open as robot blocks", () => {
+    for [id, json] in OLD {
+      let types = typesIn(openBlocks(json, "en"), "en")
+      expect(types.filter(x => x.startsWith("code.")), id).toEqual([])
+      expect(types).toContain(id == "sumo" ? "robot.turn_degrees" : "robot.motors")
+    }
+  })
+  it("run the same: variables, loops, functions, text and math", async () => {
+    let logs = []
+    let errors = []
+    let code = savedCode(OLD_ALL, "pt")
+    let m = new Match({ comp: getCompetition("free"), transport: makeInlineTransport, robots: [{ design: PRESETS.line(), program: { lang: "velloscript", source: code } }], events: { onLog: (i, t) => logs.push(t), onError: (i, e) => errors.push(e) } })
+    await m.prepare()
+    await m.runFor(0.5)
+    m.dispose()
+    expect(errors, code).toEqual([])
+    expect(logs).toEqual(["total: 12", "14", "9"])
+  })
+  it("follow the line until the end of the lap", async () => {
+    let source = blocksToCode(openBlocks(OLD.line, "es"), "es").code
+    let m = new Match({ comp: getCompetition("line_race"), transport: makeInlineTransport, robots: [{ design: PRESETS.line(), program: { lang: "velloscript", source } }] })
+    await m.prepare()
+    let st = await m.runFor(60)
+    m.dispose()
+    expect(st.reason).toBe("lap")
+  }, 30000)
+})

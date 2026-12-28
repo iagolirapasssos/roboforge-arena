@@ -114,7 +114,7 @@ describe("javascript", () => {
 })
 
 describe("examples drive robots", () => {
-  for lang in ["javascript", "python", "portugol"] {
+  for lang in ["velloscript", "javascript", "python", "portugol"] {
     it("line follower completes a lap in {lang}", async () => {
       let ex = EXAMPLES.find(e => e.id == "line")
       let m = new Match({ comp: getCompetition("line_race"), transport: makeInlineTransport, robots: [{ design: PRESETS.line(), program: { lang, source: ex.code[lang] } }] })
@@ -124,4 +124,74 @@ describe("examples drive robots", () => {
       expect(st.reason).toBe("lap")
     }, 30000)
   }
+})
+
+describe("velloscript", () => {
+  let run = (src, secs = 0.3) => runProgram("velloscript", src, secs)
+  it("awaits robot commands and yields in loops", async () => {
+    let { logs, errors } = await run("var n = 0\nwhile n < 1000 \{ n += 1 }\nesperar(300)\nprint(\"n = \{n}\", round(tempo(), 1))", 1)
+    expect(errors).toEqual([])
+    expect(logs).toEqual(["n = 1000 0.3"])
+  })
+  it("runs classes, match, lists, maps and functions that wait inside others", async () => {
+    let src = """use math \{ sqrt }
+class Garra \{
+  fn init(porta) \{ self.porta = porta }
+  fn abre() \{ esperar(20); return "abriu \{self.porta}" }
+}
+fn dobro(x) = x * 2
+fn devagar(x) \{ esperar(20); return x + 1 }
+let g = Garra("S1")
+print(g.abre())
+print([1, 2, 3].map(dobro), [1, 2, 3].map(devagar), [devagar(i) for i in 1..=2])
+print([1, 2, 3].filter(fn(x) \{ esperar(5); return x > 1 }))
+let r = devagar(1) > 5 or devagar(2) == 3
+let kind = match devagar(3) \{ 4 => "four" _ => "other" }
+print(r, kind, sqrt(16), "texto \{devagar(9)}")
+let acoes = \{gira: fn() \{ esperar(5); return "girou" }}
+print(acoes.gira(), acoes["gira"]())
+for [k, v] in \{a: 1, b: 2} \{ print(k, v) }
+print(5 |> devagar |> dobro)
+"""
+    let { logs, errors } = await run(src, 2)
+    expect(errors).toEqual([])
+    expect(logs).toEqual(["abriu S1", "[2, 4, 6] [2, 3, 4] [2, 3]", "[2, 3]", "true four 4 texto 10", "girou girou", "a 1", "b 2", "12"])
+  })
+  it("runs async functions side by side", async () => {
+    let { logs, errors } = await run("async fn pisca() \{ for i in 1..=2 \{ esperar(100); print(\"led\", i) } }\npisca()\nesperar(150)\nprint(\"main\")\nesperar(200)", 1)
+    expect(errors).toEqual([])
+    expect(logs).toEqual(["led 1", "main", "led 2"])
+  })
+  it("lets the program use the name of a command", async () => {
+    let { logs, errors } = await run("var tempo = 3\nlet cor = \"x\"\nfn motor(a) = a + 1\nprint(tempo, cor, motor(1))")
+    expect(errors).toEqual([])
+    expect(logs).toEqual(["3 x 2"])
+  })
+  it("points at the line of mistakes", async () => {
+    expect(compile("velloscript", "frente(10)\nif x \{ }").error.line).toBe(2)
+    expect(compile("velloscript", "let cor = cor(1)").error.line).toBe(1)
+    let { errors } = await run("frente(10)\nlet xs = [1]\nprint(xs[5])")
+    expect(errors[0].line).toBe(3)
+  })
+  it("keeps programs away from files and the network", () => {
+    for src in ["use fs", "use http", "use js \"https://example.com/x.js\" as x", "let x = await use js \"three\"", "extern js \{ 1 }", "use qiskit"] {
+      expect(compile("velloscript", src).error).toBeTruthy()
+    }
+    expect(compile("velloscript", "[3, 1].sort(fn(a, b) \{ esperar(1); return a - b })").error.message).toContain("vello_no_wait")
+  })
+})
+
+describe("documentation", () => {
+  it("every VelloScript program of the documentation compiles and starts", async () => {
+    let { DOCS } = await use "../src/docs/content"
+    var n = 0
+    for d in DOCS { for [lang, text] in d.body {
+      for m in text.matchAll(RegExp("```velo\\n([^]*?)```", "g")) {
+        n += 1
+        expect(compile("velloscript", m[1]).error, "{d.slug} {lang}: {m[1]}").toBeFalsy()
+        expect((await runProgram("velloscript", m[1].replaceAll("S2", "S1").replaceAll("S3", "S1"), 0.3)).errors.filter(e => not e.message.includes("S1")), m[1]).toEqual([])
+      }
+    } }
+    expect(n).toBeGreaterThan(9)
+  })
 })

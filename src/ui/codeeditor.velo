@@ -13,6 +13,7 @@ use js "@codemirror/theme-one-dark" { oneDark }
 use js "y-codemirror.next" { yCollab }
 use "../runtime/api" { API }
 use "../runtime/compile" { compile }
+use "../lang/vello" { velloHints }
 use "../i18n" { getLang, t, translateError }
 
 let portugolLang = StreamLanguage.define({
@@ -40,6 +41,65 @@ let portugolLang = StreamLanguage.define({
   languageData: { commentTokens: { line: "//", block: { open: "/*", close: "*/" } }, closeBrackets: { brackets: ["(", "[", "\{", '"', "'"] } }
 })
 
+# VelloScript, word by word. A text can have code inside \{...}, which is coloured as code.
+let KEYWORDS = Set(("let var fn return if else while for in break continue match class extends try catch finally throw use as async await " +
+  "enum pub static loop defer yield type new step and or not is").split(" "))
+let BUILT_IN = Set(("print input len str int float num bool range list dict set abs min max sum round floor ceil sqrt sorted reversed enumerate zip " +
+  "keys values items all any filter reduce each copy sleep rand clamp lerp sign join split repr isnil same").split(" "))
+let velloLang = StreamLanguage.define({
+  name: "velloscript",
+  startState: () => ({ comment: 0, text: [], depth: [] }),
+  copyState: s => ({ comment: s.comment, text: s.text.slice(), depth: s.depth.slice() }),
+  token: (stream, st) => {
+    if st.comment > 0 {
+      while not stream.eol() {
+        if stream.match("#[") { st.comment += 1 } else if stream.match("]#") { st.comment -= 1; if st.comment == 0 { break } } else { stream.next() }
+      }
+      return "comment"
+    }
+    let inText = st.text.length > st.depth.length
+    if inText {
+      let q = st.text[st.text.length - 1]
+      while not stream.eol() {
+        if stream.match(q) { st.text.pop(); return "string" }
+        if stream.peek() == "\\" { stream.next(); stream.next(); continue }
+        if stream.peek() == "\{" {
+          if stream.pos > stream.start { return "string" }
+          stream.next(); st.depth.push(0); return "brace"
+        }
+        stream.next()
+      }
+      if q.length == 1 { st.text.pop() }   # a simple text ends with its line
+      return "string"
+    }
+    if stream.eatSpace() { return nil }
+    if stream.match("#[") { st.comment = 1; return "comment" }
+    if stream.peek() == "#" { stream.skipToEnd(); return "comment" }
+    if stream.match(RegExp(r"""^r"[^"]*"?""")) { return "string" }
+    if stream.match('""\"') { st.text.push('""\"'); return "string" }
+    if stream.peek() == '"' or stream.peek() == "'" { st.text.push(stream.next()); return "string" }
+    if stream.match(RegExp(r"^(0[xbo][\da-fA-F_]+|\d[\d_]*(\.\d+)?([eE][+-]?\d+)?)")) { return "number" }
+    let w = stream.match(RegExp(r"^[\p{L}_][\p{L}\p{N}_]*", "u"))
+    if w {
+      let s = w[0]
+      if stream.string[max(0, stream.start - 1)] == "." and stream.start > 0 { return "propertyName" }
+      if KEYWORDS.has(s) { return "keyword" }
+      if s == "true" or s == "false" { return "bool" }
+      if s == "nil" { return "null" }
+      if s == "self" or s == "super" { return "self" }
+      if stream.peek() == "(" { return BUILT_IN.has(s) ? "variableName.standard" : "variableName.function" }
+      return RegExp(r"^\p{Lu}", "u").test(s) ? "typeName" : "variableName"
+    }
+    let ch = stream.next()
+    if st.depth.length > 0 {
+      if ch == "\{" { st.depth[st.depth.length - 1] += 1 }
+      if ch == "\}" { if st.depth[st.depth.length - 1] == 0 { st.depth.pop(); return "brace" }; st.depth[st.depth.length - 1] -= 1 }
+    }
+    return RegExp(r"[{}()\[\],;]").test(ch) ? "punctuation" : "operator"
+  },
+  languageData: { commentTokens: { line: "#" }, indentOnInput: RegExp(r"^\s*\}$"), closeBrackets: { brackets: ["(", "[", "\{", '"', "'"] } }
+})
+
 fn apiCompletions(lang) {
   let ui = getLang()
   let out = []
@@ -56,6 +116,16 @@ fn apiCompletions(lang) {
       snip("for $\{i} in range($\{10}):\n\t$\{}", { label: "for … in range", type: "keyword" }),
       snip("def $\{nome}($\{}):\n\t$\{}", { label: "def", type: "keyword" }),
       snip("if $\{condicao}:\n\t$\{}\nelse:\n\t$\{}", { label: "if / else", type: "keyword" })
+    )
+  } else if lang == "velloscript" {
+    out.push(
+      snip("while true \{\n\t$\{}\n}", { label: "while true", type: "keyword" }),
+      snip("for $\{i} in 1..=$\{10} \{\n\t$\{}\n}", { label: "for … in", type: "keyword" }),
+      snip("fn $\{nome}($\{}) \{\n\t$\{}\n}", { label: "fn", type: "keyword" }),
+      snip("if $\{condicao} \{\n\t$\{}\n} else \{\n\t$\{}\n}", { label: "if / else", type: "keyword" }),
+      snip("match $\{valor} \{\n\t$\{1} => $\{}\n\t_ => $\{}\n}", { label: "match", type: "keyword" }),
+      ...["let", "var", "loop", "return", "break", "and", "or", "not", "true", "false", "nil"].map(k => ({ label: k, type: "keyword" })),
+      ...["print", "len", "round", "abs", "min", "max", "sqrt", "clamp", "str", "int", "range"].map(k => snip(k + "($\{})", { label: k, type: "function", boost: -1 }))
     )
   } else if lang == "portugol" {
     out.push(
@@ -106,7 +176,7 @@ pub class CodeEditor {
   }
 
   fn _langExt(lang) {
-    let base = lang == "python" ? python() : lang == "portugol" ? portugolLang : javascript()
+    let base = lang == "python" ? python() : lang == "portugol" ? portugolLang : lang == "velloscript" ? velloLang : javascript()
     return [
       base,
       indentUnit.of(lang == "python" ? "    " : "  "),
@@ -119,7 +189,13 @@ pub class CodeEditor {
         let src = view.state.doc.toString()
         if not src.trim() { return [] }
         let r = compile(lang, src)
-        if not r.error { return [] }
+        if not r.error {
+          # likely mistakes, that do not stop the program
+          return lang != "velloscript" ? [] : velloHints(src).filter(h => h.line >= 1 and h.line <= view.state.doc.lines).map(h => {
+            let l = view.state.doc.line(h.line)
+            return { from: l.from, to: l.to, severity: "warning", message: h.message }
+          })
+        }
         let ln = Math.min(Math.max(1, r.error.line or 1), view.state.doc.lines)
         let line = view.state.doc.line(ln)
         return [{ from: line.from, to: line.to, severity: "error", message: translateError(r.error.message) }]

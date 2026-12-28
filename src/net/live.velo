@@ -99,7 +99,7 @@ pub class LiveViewer {
     self.cb = { onSetup, onFrame, onInfo, onIdle, onStatus: onStatus ?? (() => {}) }
   }
   fn open() {
-    self.peer = new Peer({ debug: 0 })
+    self.peer = new Peer(to_js({ debug: 0 }))
     self.peer.on("open", () => self._connect())
     self.peer.on("error", e => {
       self.cb.onStatus(e?.type == "peer-unavailable" ? "not_found" : "error")

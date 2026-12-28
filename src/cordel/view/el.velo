@@ -1,0 +1,60 @@
+# Elements and icons.
+use dom
+use "./icons" { ICONS }
+
+let SVG = "http://www.w3.org/2000/svg"
+
+# Short names for what an element is doing now ("on", "open") become cd--on, cd--open,
+# so the style sheet of the website around the editor never touches them.
+let STATES = set(("on value phone narrow in danger tiny main draft start end clause code shot bin dragging open bad small stop mini full odd edit " +
+  "number name big wait sel now broke off unknown hot menu wide bye hit said wrap warned text fold long step").split(" "))
+
+pub fn h(tag, props = {}, ...kids) {
+  let el = dom.create(tag, props, ...kids)
+  if props.class != nil { el.className = props.class.split(" ").map(c => STATES.has(c) ? "cd--" + c : c).join(" ") }
+  return el
+}
+
+# An icon as an SVG drawing (no font to download): a name from icons.velo, or one added with
+# cordel.icon(name, path). A path can also be {path: "...", box: "0 0 24 24"}.
+pub fn icon(name, size = 18) {
+  let s = document.createElementNS(SVG, "svg")
+  let art = ICONS[name] ?? ICONS.widgets
+  s.setAttribute("viewBox", is_str(art) ? "0 -960 960 960" : str(art.box ?? "0 0 24 24"))
+  s.setAttribute("width", str(size))
+  s.setAttribute("height", str(size))
+  s.setAttribute("aria-hidden", "true")
+  s.classList.add("cd-icon")
+  let p = document.createElementNS(SVG, "path")
+  p.setAttribute("d", is_str(art) ? art : str(art.path))
+  p.setAttribute("fill", "currentColor")
+  s.append(p)
+  return s
+}
+
+# A button with an icon. The label is read by screen readers and shown as a hint.
+pub fn icon_button(name, label, on_click, extra = "") {
+  let b = h("button", {type: "button", class: "cd-ib " + extra, title: label, "aria-label": label}, icon(name))
+  b.addEventListener("click", on_click)
+  return b
+}
+
+pub fn clear(el) { el.replaceChildren() }
+
+var ruler = nil
+# The width of a text on the screen, to size inputs to what is typed in them.
+pub fn text_width(s, font) {
+  if ruler == nil { ruler = document.createElement("canvas").getContext("2d") }
+  ruler.font = font
+  return ruler.measureText(s).width
+}
+pub fn fit(input) {
+  let st = window.getComputedStyle(input)
+  let font = st.font == "" ? "{st.fontWeight} {st.fontSize} {st.fontFamily}" : st.font
+  let typed = input.value == "" ? (input.placeholder ?? "") : input.value
+  # numbers are written with digits that are all as wide as a 0
+  let s = input.classList.contains("cd--number") ? typed.replace(RegExp("[0-9]", "g"), "0") : typed
+  let least = Number(input.dataset.min ?? 10)
+  let pad = Number.parseFloat(st.paddingLeft) + Number.parseFloat(st.paddingRight)
+  input.style.width = "{ceil(clamp(text_width(s, font) + pad + 3, least, 420))}px"
+}

@@ -1,0 +1,299 @@
+# A kit is a set of blocks, groups (shelf drawers), value types, field kinds and languages.
+# Every editor has its own kit, so two editors on the same page can offer different blocks.
+#
+# Blocks are described with one line of text:
+#
+#   repeat (times) times <do>
+#
+#   (name)   a socket: a place for a value, where you can also type
+#   [name]   a field: a menu, a name, a color, a switch...
+#   <name>   a body: a place for more blocks
+#   name*    a part that repeats, with + and - buttons
+#   \n       a new row
+use "./util" { pick, base_name }
+
+pub let TYPES = {
+  any: {color: "#8a8f98", form: "soft"},
+  number: {color: "#2f7de1", form: "pill"},
+  text: {color: "#1f9d6b", form: "note"},
+  bool: {color: "#c2571a", form: "cut"},
+  list: {color: "#8a4fd0", form: "bracket"},
+  map: {color: "#0e8f9c", form: "bracket"},
+}
+
+# Turn "repeat (times) times <do>" into rows of items.
+pub fn read_say(text) {
+  let rows = [[]]
+  var word = ""
+  var i = 0
+  let close = {"(": ")", "[": "]", "<": ">"}
+  let what = {"(": "socket", "[": "field", "<": "body"}
+  let flush = () => {
+    let w = word.trim()
+    if w != "" { rows.at(-1).push({t: "word", s: w}) }
+    word = ""
+  }
+  while i < text.length {
+    let ch = text.charAt(i)
+    if ch == "\\" and i + 1 < text.length {
+      word += text.charAt(i + 1)
+      i += 2
+      continue
+    }
+    if ch == "\n" {
+      flush()
+      if rows.at(-1).length > 0 { rows.push([]) }
+      i += 1
+      continue
+    }
+    let end = close[ch] == nil ? -1 : text.indexOf(close[ch], i)
+    let inner = end < 0 ? "" : text.slice(i + 1, end)
+    if end > 0 and RegExp("^[a-zA-Z_][a-zA-Z0-9_]*\\*?$").test(inner) {
+      flush()
+      let many = inner.endsWith("*")
+      let name = many ? inner.slice(0, -1) : inner
+      let item = {t: what[ch], n: name, many: many}
+      if ch == "<" {
+        # a body takes a row of its own
+        if rows.at(-1).length > 0 { rows.push([]) }
+        rows.at(-1).push(item)
+        rows.push([])
+      } else {
+        rows.at(-1).push(item)
+      }
+      i = end + 1
+      continue
+    }
+    word += ch
+    i += 1
+  }
+  flush()
+  if rows.length > 1 and rows.at(-1).length == 0 { rows.pop() }
+  return rows
+}
+
+pub class Kit {
+  fn init(name = "kit") {
+    self.name = name
+    self.blocks = {}
+    self.groups = []
+    self.types = {...TYPES}
+    self.fields = {}
+    self.langs = {}
+    self.says = {}
+  }
+
+  # Add a block, or replace one with the same id.
+  fn define(id, spec) {
+    let s = {...spec, id: id}
+    s.parts = {...(spec.parts ?? {})}
+    # {type: "color"}: a socket for a text that is a color, with the color picker
+    if self.types.color == nil {
+      for n, p in s.parts { if p.type == "color" and p.field == nil { s.parts[n] = {...p, type: "text", editor: "color", value: p.value ?? "rgba(229, 72, 77, 1)"} } }
+    }
+    s.look = {...(spec.look ?? {})}
+    s.code = is_str(spec.code) or is_list(spec.code) or spec.code?.text != nil ? {velo: spec.code} : {...(spec.code ?? {})}
+    s.clauses = (spec.clauses ?? []).map(c => ({...c, parts: c.parts ?? {}}))
+    if s.role == nil { s.role = s.gives != nil ? "value" : "step" }
+    self.blocks[id] = s
+    if s.group != nil { self.into(s.group, id) }
+    return self
+  }
+
+  # Add blocks written as plain data (a "pack"), for example from a .json file:
+  #   {name: "Robot", groups: {robot: {label: "Robot", icon: "smart_toy", color: "#0b7285"}},
+  #    blocks: [{id: "robot.go", group: "robot", say: "move (n) steps", parts: {n: {type: "number", value: 5}}, code: "robot.go($n)"}]}
+  # A pack holds no functions, so opening one never runs somebody else's code in your page.
+  fn load(data) {
+    let p = is_str(data) ? JSON.parse(data) : JSON.parse(JSON.stringify(data))
+    if not is_map(p) or not is_list(p.blocks) { throw Error("This is not a pack of blocks") }
+    for id, info in p.types ?? {} { self.value_type(id, info) }
+    for id, info in p.groups ?? {} { self.group(id, {label: info.label ?? id, icon: str(info.icon ?? "widgets"), color: str(info.color ?? "#6b7280")}) }
+    for b in p.blocks {
+      if not RegExp("^[A-Za-z0-9_.-]+$").test(str(b.id ?? "")) { throw Error("A block needs an id like robot.go") }
+      self.define(b.id, b)
+    }
+    return self
+  }
+
+  # Change some things of an existing block: look, words, code, parts.
+  fn restyle(id, changes) {
+    let s = self.blocks[id]
+    if s == nil { throw Error("Unknown block: {id}") }
+    for k, v in changes {
+      if ["look", "code", "parts"].includes(k) { s[k] = {...s[k], ...v} } else { s[k] = v }
+    }
+    return self
+  }
+
+  fn remove(id) {
+    Reflect.deleteProperty(self.blocks, id)
+    for g in self.groups { g.blocks = (g.blocks ?? []).filter(x => (is_str(x) ? x : x.type) != id) }
+    return self
+  }
+
+  # A drawer of the shelf: {label, icon, color, blocks}. Call it again to change it.
+  fn group(id, info) {
+    var g = self.groups.find(x => x.id == id)
+    if g == nil {
+      g = {id: id, label: id, icon: "widgets", color: "#6b7280", blocks: []}
+      self.groups.push(g)
+    }
+    for k, v in info { g[k] = v }
+    return self
+  }
+
+  fn into(group_id, item) {
+    var g = self.groups.find(x => x.id == group_id)
+    if g == nil {
+      self.group(group_id, {})
+      g = self.groups.at(-1)
+    }
+    if not g.blocks.includes(item) { g.blocks.push(item) }
+  }
+
+  fn drop_group(id) {
+    self.groups = self.groups.filter(g => g.id != id)
+    return self
+  }
+
+  # A new kind of value: kit.value_type("robot", {color: "#f00", form: "pill", fits: ["any"]})
+  fn value_type(id, info) {
+    self.types[id] = {color: "#6b7280", form: "soft", ...info}
+    return self
+  }
+
+  # A new kind of field: {draw: fn(value, set, info) -> element, text: fn(value) -> str}
+  fn field(id, info) {
+    self.fields[id] = info
+    return self
+  }
+
+  # A new output language. See langs/velo.velo.
+  fn language(id, info) {
+    self.langs[id] = {id: id, ...info}
+    return self
+  }
+
+  fn spec(type_id) = self.blocks[type_id]
+
+  # The group a block belongs to (its color and icon are the default look).
+  fn group_of(type_id) {
+    let s = self.blocks[type_id]
+    if s != nil and s.group != nil { return self.groups.find(g => g.id == s.group) }
+    return self.groups.find(g => (g.blocks ?? []).some(x => (is_str(x) ? x : x.type) == type_id))
+  }
+
+  # Can a value of type `have` go into a socket that wants `want`?
+  fn fits(have, want) {
+    if have == nil { return false }
+    let a = is_list(have) ? have : [have]
+    let b = is_list(want ?? "any") ? want : [want ?? "any"]
+    if a.includes("any") or b.includes("any") { return true }
+    for x in a {
+      if b.includes(x) { return true }
+      let also = self.types[x]?.fits ?? []
+      if also.some(y => b.includes(y)) { return true }
+    }
+    return false
+  }
+
+  fn rows_of(text) {
+    if self.says[text] == nil { self.says[text] = read_say(text) }
+    return self.says[text]
+  }
+
+  fn words_of(spec, block, lang, doc) {
+    if is_fn(spec.say) { return pick(spec.say(block, doc, lang), lang) }
+    return pick(spec.say, lang)
+  }
+
+  # What a socket or field accepts. Clause parts ("cond@0") look in the clause first.
+  fn part(block, name, doc = nil) {
+    let s = self.blocks[block.type]
+    if s == nil { return {type: "any"} }
+    let b = base_name(name)
+    let at = name.indexOf("@")
+    if at >= 0 {
+      let cid = (block.clauses ?? [])[int(name.slice(at + 1))]
+      let c = s.clauses.find(x => x.id == cid)
+      if c != nil and c.parts[b] != nil { return c.parts[b] }
+    }
+    if s.parts_for != nil {
+      let p = s.parts_for(block, doc, name)
+      if p != nil { return p }
+    }
+    return s.parts[b] ?? {type: "any"}
+  }
+
+  # The rows to draw for a block, with repeated parts and clauses already opened.
+  fn layout(block, lang, doc) {
+    let s = self.blocks[block.type]
+    if s == nil { return [{items: [{t: "word", s: "? " + block.type}]}] }
+    let out = []
+    let open = (text, suffix, clause) => {
+      for row in self.rows_of(text) {
+        let items = []
+        for it in row {
+          if it.t == "word" { items.push(it) }
+          else if it.many {
+            let info = s.repeat?.[it.n] ?? {}
+            let n = (block.count ?? {})[it.n] ?? info.start ?? info.min ?? 1
+            for i in 0..n { items.push({t: it.t, n: "{it.n}#{i}{suffix}", sep: i > 0 ? pick(info.sep, lang) : "", end: i == n - 1 ? pick(info.end, lang) : ""}) }
+            items.push({t: "count", n: it.n, value: n, min: info.min ?? 0, max: info.max ?? 50})
+          } else { items.push({t: it.t, n: it.n + suffix}) }
+        }
+        if items.length > 0 { out.push({items: items, clause: clause}) }
+      }
+    }
+    open(self.words_of(s, block, lang, doc), "", nil)
+    for i, cid in block.clauses ?? [] {
+      let c = s.clauses.find(x => x.id == cid)
+      if c != nil { open(pick(c.say, lang), "@{i}", i) }
+    }
+    return out
+  }
+
+  # Every part name of a block, in reading order: [{t, n}]
+  fn names(block, doc = nil) {
+    let out = []
+    for row in self.layout(block, "en", doc) {
+      for it in row.items { if it.n != nil and it.t != "count" { out.push({t: it.t, n: it.n}) } }
+    }
+    return out
+  }
+
+  # What a value block gives: "number", "text"... (nil for steps)
+  fn gives(block, doc = nil) {
+    let s = self.blocks[block.type]
+    if s == nil { return nil }
+    return is_fn(s.gives) ? s.gives(block, doc) : s.gives
+  }
+
+  fn role(block) = self.blocks[block.type]?.role ?? "step"
+
+  # A new block, with the starting values of its parts.
+  fn make(type_id, values = {}) {
+    let s = self.blocks[type_id]
+    if s == nil { throw Error("Unknown block: {type_id}") }
+    let b = {id: nil, type: type_id, vals: {}, slots: {}, bodies: {}}
+    if s.clauses.length > 0 { b.clauses = (s.start_clauses ?? []).slice() }
+    if s.repeat != nil {
+      b.count = {}
+      for k, r in s.repeat { b.count[k] = r.start ?? r.min ?? 1 }
+    }
+    for k, v in values { b.vals[k] = v }
+    return b
+  }
+
+  # A full copy, so one editor can change its kit without touching the others.
+  fn copy() {
+    let k = Kit(self.name)
+    for id, s in self.blocks { k.blocks[id] = {...s, parts: {...s.parts}, look: {...s.look}, code: {...s.code}} }
+    k.groups = self.groups.map(g => ({...g, blocks: (g.blocks ?? []).slice()}))
+    k.types = {...self.types}
+    k.fields = {...self.fields}
+    k.langs = {...self.langs}
+    return k
+  }
+}

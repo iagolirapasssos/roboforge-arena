@@ -1,0 +1,764 @@
+# What a person can do with blocks: add, move, copy, wrap, change, tidy...
+use "./el" { h, icon }
+use "./draw" { sentence, title_of, draw_thread }
+use "./style" { CSS }
+use "../core/util" { uid, clone, same, pick, base_name, del, drop_from }
+use "../core/doc" { find, take, put_thread, put_body, put_slot, copy_blocks, with_ids, fill, walk, walk_doc, walk_inside, add_var, var_by_name, var_uses, var_name, add_clause, drop_clause, drop_item, new_sheet }
+use "../core/to_blocks" { expression_to_block, code_to_doc }
+use "../core/generate" { generate }
+
+pub fn install(ed) {
+  let kit = ed.kit
+
+  # ---------- putting blocks somewhere ----------
+
+  # A block that exists as a step and as a value changes by itself to what the place needs.
+  let suit = (blocks, wants_value) => {
+    for b in blocks {
+      let s = kit.spec(b.type)
+      if s?.twin != nil and (s.role == "value") != wants_value { b.type = s.twin }
+    }
+    return blocks
+  }
+  ed.is_value = b => kit.role(b) == "value"
+
+  # Put blocks in a place: {to: "canvas", x, y} {to: "thread", thread, index} {to: "body", block, name, index} {to: "slot", block, name}
+  ed.put = (doc, blocks, place) => {
+    if place.to == "slot" {
+      let p = find(doc, place.block)?.block
+      if p == nil { return false }
+      let b = suit(blocks, true)[0]
+      let old = put_slot(p, place.name, b)
+      if old != nil {
+        # the value that was there goes into the new block when it fits, or beside it
+        let hole = kit.names(b, doc).find(x => x.t == "socket" and b.slots?.[x.n] == nil and kit.fits(kit.gives(old, doc), kit.part(b, x.n, doc).type))
+        if hole != nil { put_slot(b, hole.n, old) }
+        else {
+          let at = find(doc, place.block)
+          put_thread(at.sheet, at.thread.x + 60, at.thread.y - 60, [old])
+        }
+      }
+      return true
+    }
+    if place.to == "body" {
+      let p = find(doc, place.block)?.block
+      if p == nil { return false }
+      put_body(p, place.name, place.index, suit(blocks, false))
+      return true
+    }
+    if place.to == "thread" {
+      for s in doc.sheets {
+        let t = s.threads.find(x => x.id == place.thread)
+        if t != nil {
+          t.blocks.splice(place.index, 0, ...suit(blocks, false))
+          return true
+        }
+      }
+      return false
+    }
+    put_thread(ed.sheet(), place.x, place.y, blocks)
+    return true
+  }
+
+  ed.count_blocks = () => {
+    var n = 0
+    walk_doc(kit, ed.doc, (b, p) => { n += 1 })
+    return n
+  }
+
+  # Add new blocks. Without a place: after the selected block, or in the middle of the screen.
+  ed.insert = (blocks, place = nil, label = "add") => {
+    if ed.opts.readonly == true { return nil }
+    if ed.opts.max_blocks != nil and ed.count_blocks() + blocks.length > ed.opts.max_blocks {
+      ed.toast(ed.say("too_many", ed.opts.max_blocks))
+      return nil
+    }
+    with_ids(blocks)
+    let where = place ?? ed.natural_place(blocks)
+    ed.change(label, doc => {
+      for b in blocks { fill(kit, doc, b, ed.lang) }
+      ed.put(doc, blocks, where)
+    })
+    ed.select(blocks[0].id, {show: true})
+    ed.remember(blocks[0].type)
+    ed.tell(sentence(kit, blocks[0], ed.lang, ed.doc) + " " + ed.say("said_added"))
+    ed.beep("drop")
+    return blocks[0].id
+  }
+  ed.add = (type_id, vals = {}, place = nil) => {
+    let b = kit.make(type_id, vals)
+    return ed.insert([b], place)
+  }
+
+  ed.natural_place = blocks => {
+    let first = blocks[0]
+    let role = kit.role(first)
+    let at = ed.sel.length > 0 ? find(ed.doc, ed.sel.at(-1)) : nil
+    if at != nil and role != "start" {
+      let host = at.block
+      if role == "value" {
+        let hole = kit.names(host, ed.doc).find(x => x.t == "socket" and host.slots?.[x.n] == nil and kit.fits(kit.gives(first, ed.doc), kit.part(host, x.n, ed.doc).type))
+        if hole != nil { return {to: "slot", block: host.id, name: hole.n} }
+        # a call can also be a step
+        if kit.spec(first.type)?.twin == nil { return ed.middle() }
+      }
+      var step = at
+      while step != nil and (step.kind == "slot" or kit.role(step.block) == "value") { step = find(ed.doc, step.parent?.id) }
+      if step != nil and kit.role(step.block) != "end" {
+        # an empty body of the selected block is the best place
+        let empty = kit.names(step.block, ed.doc).find(x => x.t == "body" and (step.block.bodies?.[x.n] ?? []).length == 0)
+        if empty != nil and step.block.fold != true { return {to: "body", block: step.block.id, name: empty.n, index: 0} }
+        return ed.after(step.block.id)
+      }
+    }
+    if role == "step" and at == nil {
+      # nothing selected: hang it at the end of the first program
+      let t = ed.sheet().threads.find(x => kit.role(x.blocks[0]) == "start" and kit.role(x.blocks.at(-1)) != "end")
+      if t != nil { return {to: "thread", thread: t.id, index: t.blocks.length} }
+    }
+    return ed.middle()
+  }
+  ed.after = id => {
+    let p = find(ed.doc, id)
+    if p == nil { return ed.middle() }
+    if p.kind == "body" { return {to: "body", block: p.parent.id, name: p.name, index: p.index + 1} }
+    if p.kind == "slot" { return {to: "slot", block: p.parent.id, name: p.name} }
+    return {to: "thread", thread: p.thread.id, index: p.index + 1}
+  }
+  ed.middle = () => {
+    let r = ed.stage.getBoundingClientRect()
+    let c = ed.to_world(r.left + r.width * 0.4, r.top + r.height * 0.4)
+    # do not cover what is already there
+    var y = c.y
+    for i in 0..12 {
+      let hit = ed.sheet().threads.some(t => {
+        let el = ed.drawn[t.id]?.el
+        return el != nil and c.x < t.x + el.offsetWidth and c.x + 160 > t.x and y < t.y + el.offsetHeight and y + 40 > t.y
+      })
+      if not hit { break }
+      y += 50
+    }
+    return {to: "canvas", x: c.x, y: y}
+  }
+
+  # ---------- remove, copy, paste ----------
+  ed.remove = (ids = nil) => {
+    let list = ids == nil ? ed.picked() : ids.map(i => ed.block(i)).filter(x => x != nil)
+    if list.length == 0 { return nil }
+    let list_ids = list.map(b => b.id)
+    # what to select after: the block before the first one removed
+    let p = find(ed.doc, list_ids[0])
+    let next = p.kind == "slot" ? p.parent.id : (p.index > 0 ? p.list[p.index - 1].id : p.parent?.id)
+    ed.change("remove", doc => { for id in list_ids { take(doc, id) } })
+    ed.select(next != nil and ed.block(next) != nil ? next : [])
+    ed.tell(ed.say("said_removed"))
+    ed.beep("remove")
+  }
+
+  # The copied blocks travel with the names of their variables, so they work in another project.
+  ed.pack = blocks => {
+    let vars = []
+    walk(kit, blocks, (b, p) => {
+      for n, v in b.vals ?? {} {
+        let x = ed.doc.vars.find(y => y.id == v)
+        if x != nil and not vars.some(y => y.id == x.id) { vars.push(x) }
+      }
+    }, nil, ed.doc)
+    return {cordel: "blocks", vars: vars, blocks: blocks}
+  }
+  # Blocks from a pack, ready for this document: new ids, and variables matched by name.
+  ed.unpack = (pack, doc) => {
+    let text0 = JSON.stringify(copy_blocks(pack.blocks))
+    var text = text0
+    for v in pack.vars ?? [] {
+      if doc.vars.some(x => x.id == v.id and x.name == v.name) { continue }
+      let mine = add_var(doc, str(v.name))
+      if mine.id != v.id { text = text.split("\"{v.id}\"").join("\"{mine.id}\"").split("\"p_{v.id}\"").join("\"p_{mine.id}\"") }
+    }
+    return with_ids(JSON.parse(text))
+  }
+  # The VelloScript code of some blocks alone.
+  ed.code_of = blocks => {
+    let list = clone(blocks)
+    let first = kit.role(list[0])
+    if first == "value" { list.splice(0, list.length, {id: uid("b"), type: "talk.say", vals: {}, slots: {what: list[0]}, bodies: {}}) }
+    let doc = {...ed.doc, sheets: [{id: "x", name: "", notes: [], threads: [{id: "x", x: 0, y: 0, blocks: list}]}, ...ed.doc.sheets.map(s => ({...s, threads: []}))]}
+    return generate(kit, doc, "velo", {loose: true, words: ed.lang}).code
+  }
+  ed.copy = () => {
+    let list = ed.picked()
+    if list.length == 0 { return nil }
+    ed.clip = JSON.stringify(ed.pack(clone(list)))
+    ed.toast(ed.say("copied"))
+    return ed.clip
+  }
+  ed.paste = (text = nil) => {
+    let raw = text ?? ed.clip
+    if raw == nil or str(raw).trim() == "" or ed.opts.readonly == true { return false }
+    var pack = nil
+    try {
+      let x = JSON.parse(raw)
+      if x.cordel == "blocks" and is_list(x.blocks) { pack = x }
+    } catch e { pack = nil }
+    if pack == nil { return ed.paste_code(raw) }
+    let blocks = ed.unpack(pack, ed.doc)
+    if blocks.length == 0 { return false }
+    # values and starts cannot hang together with steps: each one gets its own string
+    if blocks.length > 1 and blocks.some(b => kit.role(b) == "value" or kit.role(b) == "start") {
+      let m = ed.middle()
+      ed.change("paste", doc => { blocks.forEach((b, i) => put_thread(ed.sheet(), m.x + i * 24, m.y + i * 60, [b])) })
+      ed.select(blocks.map(b => b.id))
+      return true
+    }
+    ed.insert(blocks, nil, "paste")
+    ed.select(blocks.map(b => b.id))
+    return true
+  }
+  # VelloScript code copied from anywhere becomes blocks.
+  ed.paste_code = (code) => {
+    try {
+      let d = code_to_doc(kit, str(code))
+      let threads = d.sheets[0].threads
+      if threads.length == 0 { return false }
+      let first = threads[0].blocks
+      if first.every(b => b.type == "code.step" or b.type == "start.run") and not str(code).includes("\n") and first.length < 3 and not RegExp("[(=]").test(str(code)) { return false }
+      let packs = threads.map(t => t.blocks[0].type == "start.run" and kit.spec("start.run") != nil and ed.sheet().threads.length > 0 ? t.blocks.slice(1) : t.blocks).filter(l => l.length > 0)
+      packs.forEach((blocks, i) => ed.insert(ed.unpack({vars: d.vars, blocks: blocks}, ed.doc), i == 0 and kit.role(blocks[0]) != "start" ? nil : ed.middle(), "paste"))
+      return packs.length > 0
+    } catch e { return false }
+  }
+  ed.duplicate = () => {
+    let list = ed.picked()
+    if list.length == 0 { return nil }
+    let copies = copy_blocks(list)
+    let last = list.at(-1)
+    let role = kit.role(list[0])
+    let p = find(ed.doc, last.id)
+    if role == "value" or role == "start" {
+      let r = ed.el_of(list[0].id).getBoundingClientRect()
+      let w = ed.to_world(r.left + 30, r.bottom + 14)
+      ed.change("duplicate", doc => { copies.forEach((b, i) => put_thread(ed.sheet(), w.x + i * 20, w.y + i * 40, [b])) })
+    } else { ed.change("duplicate", doc => { ed.put(doc, copies, ed.after(last.id)) }) }
+    ed.select(copies.map(b => b.id))
+  }
+
+  # ---------- changing blocks ----------
+  ed.toggle = (what, ids = nil) => {
+    let list = ids ?? ed.sel
+    if list.length == 0 { return nil }
+    let all_on = list.every(i => ed.block(i)?.[what] == true)
+    ed.change(what, doc => {
+      for i in list {
+        let b = find(doc, i)?.block
+        if b != nil { if all_on { del(b, what) } else { b[what] = true } }
+      }
+    })
+  }
+  ed.edit_note = id => {
+    let b = ed.block(id)
+    if b == nil { return nil }
+    let t = h("textarea", {class: "cd-line", rows: "4", "aria-label": ed.say("note")})
+    t.value = b.note ?? ""
+    ed.dialog(ed.say("note"), t, [{label: ed.say("cancel")}, {label: ed.say("ok"), main: true, run: () => {
+      let v = t.value.trim()
+      ed.change("note", doc => {
+        let x = find(doc, id).block
+        if v == "" { del(x, "note") } else { x.note = v }
+      })
+    }}])
+  }
+  ed.add_clause = (id, cid) => ed.change("part", doc => {
+    let b = find(doc, id).block
+    add_clause(b, kit.spec(b.type), cid)
+    fill(kit, doc, b, ed.lang)
+  })
+  ed.remove_clause = (id, i) => ed.change("part", doc => drop_clause(find(doc, id).block, i))
+  ed.count_part = (id, name, by) => ed.change("part", doc => {
+    let b = find(doc, id).block
+    let info = kit.spec(b.type).repeat[name]
+    let n = (b.count ?? {})[name] ?? 1
+    if by > 0 and n < (info.max ?? 50) {
+      if b.count == nil { b.count = {} }
+      b.count[name] = n + 1
+      fill(kit, doc, b, ed.lang)
+    }
+    if by < 0 and n > (info.min ?? 0) {
+      let old = drop_item(b, name, n - 1)
+      # a value block in the removed part is not lost
+      if old != nil {
+        let at = find(doc, id)
+        put_thread(at.sheet, at.thread.x + 80, at.thread.y - 50, [old])
+      }
+    }
+  })
+
+  # Put the selected steps inside a new block (if, repeat...).
+  ed.wrappers = () => values(kit.blocks).filter(s => s.role == "step" and s.hidden != true and kit.names(kit.make(s.id)).some(x => x.t == "body"))
+  ed.can_wrap = () => {
+    let list = ed.picked()
+    if list.length == 0 or list.some(b => kit.role(b) == "value" or kit.role(b) == "start") { return false }
+    let p = find(ed.doc, list[0].id)
+    return list.every((b, i) => p.list[p.index + i]?.id == b.id)
+  }
+  ed.wrap = type_id => {
+    if not ed.can_wrap() { return nil }
+    let list = ed.picked()
+    let w = with_ids([kit.make(type_id)])[0]
+    let body = kit.names(w).find(x => x.t == "body").n
+    ed.change("wrap", doc => {
+      let p = find(doc, list[0].id)
+      let blocks = p.list.splice(p.index, list.length, w)
+      w.bodies[body] = blocks
+      fill(kit, doc, w, ed.lang)
+    })
+    ed.select(w.id)
+  }
+  # The opposite: the blocks inside take the place of the block around them.
+  ed.unwrap = id => {
+    ed.change("unwrap", doc => {
+      let p = find(doc, id)
+      let inside = kit.names(p.block, doc).filter(x => x.t == "body").map(x => p.block.bodies?.[x.n] ?? []).flat()
+      if p.kind != "slot" { p.list.splice(p.index, 1, ...inside) }
+      if p.kind == "thread" and p.list.length == 0 { drop_from(p.sheet.threads, p.thread) }
+    })
+    ed.select([])
+  }
+
+  # Blocks of the same family that can take the place of this one.
+  ed.swaps = b => {
+    let s = kit.spec(b.type)
+    let g = kit.group_of(b.type)
+    if s == nil or g == nil { return [] }
+    let gives = kit.gives(b, ed.doc)
+    return values(kit.blocks).filter(x => x.id != b.type and x.group == g.id and x.hidden != true and x.role == s.role and (x.role != "value" or JSON.stringify(x.gives) == JSON.stringify(gives)))
+  }
+  # Change the kind of a block and keep everything that fits: first by name, then in order.
+  ed.swap = (id, type_id) => {
+    ed.change("swap", doc => {
+      let b = find(doc, id).block
+      let old = {vals: b.vals, slots: b.slots, bodies: b.bodies, names: kit.names(b, doc)}
+      let fresh = kit.make(type_id)
+      b.type = type_id
+      b.vals = {}
+      b.slots = {}
+      b.bodies = {}
+      if fresh.clauses == nil { del(b, "clauses") } else { b.clauses = fresh.clauses }
+      if fresh.count == nil { del(b, "count") } else { b.count = fresh.count }
+      let left = old.names.filter(x => x.t != "field")
+      for p in kit.names(b, doc) {
+        if p.t == "field" {
+          if old.vals[p.n] != nil and kit.part(b, p.n, doc).field == "name" { b.vals[p.n] = old.vals[p.n] }
+          continue
+        }
+        var i = left.findIndex(x => x.t == p.t and x.n == p.n)
+        if i < 0 { i = left.findIndex(x => x.t == p.t) }
+        if i < 0 { continue }
+        let from = left.splice(i, 1)[0].n
+        if p.t == "body" { if old.bodies?.[from] != nil { b.bodies[p.n] = old.bodies[from] } }
+        else {
+          if old.slots?.[from] != nil { b.slots[p.n] = old.slots[from] }
+          if old.vals?.[from] != nil { b.vals[p.n] = old.vals[from] }
+        }
+      }
+      fill(kit, doc, b, ed.lang)
+      let lost = left.map(x => old.slots?.[x.n]).filter(x => x != nil)
+      let at = find(doc, id)
+      lost.forEach((v, i) => put_thread(at.sheet, at.thread.x + 80 + i * 30, at.thread.y - 60, [v]))
+      for l in left.filter(x => x.t == "body" and (old.bodies?.[x.n] ?? []).length > 0) { put_thread(at.sheet, at.thread.x + 360, at.thread.y, old.bodies[l.n]) }
+    })
+  }
+
+  # x * 2 + 1 typed in a socket becomes blocks. In text sockets it needs a = first, as in a spreadsheet.
+  ed.try_expression = (id, name, text, types) => {
+    var s = str(text).trim()
+    let number = types.length == 1 and types[0] == "number"
+    if s.startsWith("=") { s = s.slice(1).trim() } else if not number { return false }
+    if s == "" or Number.isFinite(Number(s.replace(",", "."))) { return false }
+    if ed.block(id) == nil or ed.block(id).slots?.[name] != nil { return false }
+    try {
+      let r = expression_to_block(kit, ed.doc, s)
+      if r.block.type == "code.value" and number { return false }
+      if r.node.t == "num" { return false }
+      ed.change("expression", doc => {
+        let b = find(doc, id).block
+        del(b.vals, name)
+        put_slot(b, name, r.block)
+      })
+      ed.select(r.block.id)
+      return true
+    } catch e { return false }
+  }
+
+  # ---------- moving with the keyboard ----------
+  # way: "up", "down", "in", "out"
+  ed.nudge = way => {
+    let list = ed.picked()
+    if list.length == 0 { return nil }
+    let first = find(ed.doc, list[0].id)
+    if first.kind == "slot" { return nil }
+    let ids = list.map(b => b.id)
+    if not list.every((b, i) => first.list[first.index + i]?.id == b.id) { return nil }
+    let n = list.length
+    let host = first.parent
+    let least = kit.role(first.list[0]) == "start" ? 1 : 0
+    if first.index < least { return nil }
+    var place = nil
+    let ends = kit.role(list.at(-1)) == "end"
+    if way == "up" and first.index > least { place = {list: first.list, index: first.index - 1} }
+    if way == "down" and first.index + n < first.list.length and not (ends or (kit.role(first.list[first.index + n]) == "end")) { place = {list: first.list, index: first.index + 1} }
+    if way == "in" and first.index > least {
+      let above = first.list[first.index - 1]
+      let body = kit.names(above, ed.doc).filter(x => x.t == "body").at(-1)
+      if body != nil {
+        if above.bodies == nil { above.bodies = {} }
+        if above.bodies[body.n] == nil { above.bodies[body.n] = [] }
+        let inside = above.bodies[body.n]
+        if inside.length == 0 or kit.role(inside.at(-1)) != "end" { place = {list: inside, index: inside.length} }
+      }
+    }
+    if way == "out" and host != nil and not ends {
+      let p = find(ed.doc, host.id)
+      if p.kind != "slot" { place = {list: p.list, index: p.index + 1} }
+    }
+    if place == nil { return ed.beep("no") }
+    let moved = first.list.splice(first.index, n)
+    place.list.splice(place.index, 0, ...moved)
+    ed.commit("move", "nudge/" + ids.join())
+    ed.select(ids, {show: true})
+    ed.tell(ed.say("said_moved"))
+  }
+
+  # The next visible block in reading order.
+  ed.walk_to = by => {
+    # up and down go from step to step; left and right go in and out of them
+    let all = []
+    for t in ed.sheet().threads.slice().sort((a, b) => a.y - b.y or a.x - b.x) {
+      walk(kit, t.blocks, (b, p) => {
+        if p.kind != "slot" { all.push(b.id) }
+        return b.fold != true
+      }, nil, ed.doc)
+    }
+    if all.length == 0 { return nil }
+    # from a value, first back to its step
+    var from = find(ed.doc, ed.sel.at(-1))
+    while from != nil and from.kind == "slot" { from = find(ed.doc, from.parent.id) }
+    let i = all.indexOf(from?.block.id)
+    let n = i < 0 ? (by > 0 ? 0 : all.length - 1) : clamp(i + by, 0, all.length - 1)
+    ed.select(all[n], {show: true, speak: true})
+  }
+  ed.step_out = () => {
+    let p = find(ed.doc, ed.sel.at(-1))
+    if p?.parent != nil { ed.select(p.parent.id, {show: true, speak: true}) }
+  }
+  ed.step_in = () => {
+    let b = ed.block(ed.sel.at(-1))
+    if b == nil { return nil }
+    var first = nil
+    walk_inside(kit, b, (x, p) => {
+      if first == nil { first = x.id }
+      return false
+    }, ed.doc)
+    if first != nil { return ed.select(first, {show: true, speak: true}) }
+    # nothing inside: the next value of the same step
+    let all = []
+    walk(kit, ed.sheet().threads.map(t => t.blocks).flat(), (x, p) => {
+      all.push({id: x.id, kind: p.kind})
+      return x.fold != true
+    }, nil, ed.doc)
+    let after = all[all.findIndex(x => x.id == b.id) + 1]
+    if after != nil and after.kind == "slot" { ed.select(after.id, {show: true, speak: true}) }
+  }
+  ed.edit_first = () => {
+    let el = ed.el_of(ed.sel.at(-1))
+    let t = [...(el?.querySelectorAll("input, .cd-choice, textarea, .cd-ask, .cd-switch, .cd-color") ?? [])].find(x => same(x.closest(".cd-b"), el))
+    if t != nil {
+      t.focus()
+      if t.select != nil and is_fn(t.select) { t.select() }
+    }
+  }
+
+  # ---------- variables ----------
+  ed.new_variable = done => {
+    ed.ask_text(ed.say("variable_name"), "", name => {
+      if var_by_name(ed.doc, name) != nil {
+        ed.toast(ed.say("same_name"))
+        return false
+      }
+      var made = nil
+      ed.change("variable", doc => { made = add_var(doc, name) })
+      if done != nil { done(made.id) }
+    })
+  }
+  ed.rename_variable = id => {
+    ed.ask_text(ed.say("variable_name"), var_name(ed.doc, id), name => {
+      let other = var_by_name(ed.doc, name)
+      if other != nil and other.id != id {
+        ed.toast(ed.say("same_name"))
+        return false
+      }
+      ed.change("variable", doc => { doc.vars.find(v => v.id == id).name = name })
+    })
+  }
+  ed.delete_variable = id => {
+    let uses = var_uses(kit, ed.doc)[id] ?? []
+    let go = () => ed.change("variable", doc => {
+      for b in uses { take(doc, b.id) }
+      doc.vars = doc.vars.filter(v => v.id != id)
+    })
+    if uses.length == 0 { return go() }
+    ed.ask_yes(ed.say("variable_used", var_name(ed.doc, id), uses.length), ed.say("remove"), go)
+  }
+  ed.name_menu = (anchor, f) => {
+    let items = ed.doc.vars.map(v => ({label: v.name, on: v.id == f.value, run: () => f.set(v.id, false)}))
+    items.sort((a, b) => a.label.localeCompare(b.label))
+    let more = [{line: true}, {label: ed.say("new_variable"), icon: "add", run: () => ed.new_variable(id => f.set(id, false))}]
+    if f.value != nil {
+      let n = var_name(ed.doc, f.value)
+      more.push({label: ed.say("rename_variable", n), icon: "edit", run: () => ed.rename_variable(f.value)})
+      more.push({label: ed.say("delete_variable", n), icon: "delete", danger: true, run: () => ed.delete_variable(f.value)})
+    }
+    ed.menu(anchor, [...items, ...more], {search: items.length > 9})
+  }
+
+  # ---------- the order of things on the canvas ----------
+  # Programs first, then blocks people define, then drafts, in columns with the same space between them.
+  ed.tidy = (silent = false) => {
+    let sheet = ed.sheet()
+    if sheet.threads.length == 0 { return nil }
+    let rank = t => {
+      let s = kit.spec(t.blocks[0].type)
+      return s?.main == true ? 0 : (s?.names_block == true ? 1 : (kit.role(t.blocks[0]) == "start" ? 2 : 3))
+    }
+    let list = sheet.threads.slice().sort((a, b) => rank(a) - rank(b) or a.y - b.y or a.x - b.x)
+    let size = t => {
+      let el = ed.drawn[t.id]?.el
+      return {w: el?.offsetWidth ?? 200, h: el?.offsetHeight ?? 60}
+    }
+    let tall = max(560, max(list.map(t => size(t).h)))
+    let go = doc => {
+      var x = 40
+      var y = 40
+      var wide = 0
+      for t in list {
+        let s = size(t)
+        if y > 40 and y + s.h > tall + 40 {
+          x += wide + 60
+          y = 40
+          wide = 0
+        }
+        t.x = round(x)
+        t.y = round(y)
+        y += s.h + 36
+        wide = max(wide, s.w)
+      }
+    }
+    if silent {
+      go(ed.doc)
+      ed.render()
+    } else {
+      ed.change("tidy", go)
+      ed.fit_all()
+    }
+  }
+
+  # ---------- my drawer (snippets kept in this browser) ----------
+  let store = "cordel.snippets." + (ed.opts.name ?? "")
+  ed.snippets = () => {
+    try { return JSON.parse(localStorage.getItem(store) ?? "[]") } catch e { return [] }
+  }
+  ed.save_snippets = list => {
+    try { localStorage.setItem(store, JSON.stringify(list)) } catch e { return nil }
+    ed.bus.emit("snippets")
+  }
+  ed.save_snippet = () => {
+    let list = ed.picked()
+    if list.length == 0 { return nil }
+    let pack = ed.pack(clone(list))
+    ed.ask_text(ed.say("snippet_name"), sentence(kit, list[0], ed.lang, ed.doc).slice(0, 30), name => {
+      ed.save_snippets([...ed.snippets(), {id: uid("k"), name: name, pack: pack}])
+    })
+  }
+  ed.remember = type_id => { ed.recent = [type_id, ...ed.recent.filter(x => x != type_id)].slice(0, 6) }
+
+  # ---------- sheets ----------
+  ed.add_sheet = () => {
+    ed.ask_text(ed.say("new_sheet"), "{ed.say("sheet")} {ed.doc.sheets.length + 1}", name => {
+      ed.change("sheet", doc => { doc.sheets.push(new_sheet(name)) })
+      ed.go_sheet(ed.doc.sheets.length - 1)
+    })
+  }
+  ed.rename_sheet = i => ed.ask_text(ed.say("rename_sheet"), ed.doc.sheets[i].name, name => {
+    ed.change("sheet", doc => { doc.sheets[i].name = name })
+    ed.bus.emit("sheet", i)
+  })
+  ed.delete_sheet = i => {
+    if ed.doc.sheets.length < 2 { return nil }
+    ed.change("sheet", doc => { doc.sheets.splice(i, 1) })
+    ed.go_sheet(max(0, i - 1))
+  }
+
+  # ---------- the right-click menu ----------
+  ed.block_menu = (id, anchor) => {
+    if not ed.sel.includes(id) { ed.select(id) }
+    let b = ed.block(id)
+    let spec = kit.spec(b.type)
+    let many = ed.picked().length
+    let one = many == 1
+    let items = [
+      {label: ed.say("duplicate"), icon: "content_copy", keys: "Ctrl D", run: ed.duplicate},
+      {label: ed.say("copy"), icon: "file_copy", keys: "Ctrl C", run: () => ed.copy()},
+      {line: true},
+    ]
+    let swaps = one ? ed.swaps(b) : []
+    if swaps.length > 0 { items.push({label: ed.say("swap") + "...", icon: "swap_horiz", run: () => ed.menu(anchor, swaps.map(s => ({label: title_of(kit, s.id, ed.lang), run: () => ed.swap(id, s.id)})), {search: swaps.length > 9})}) }
+    if ed.can_wrap() { items.push({label: ed.say("wrap") + "...", icon: "select_all", run: () => ed.menu(anchor, ed.wrappers().map(s => ({label: title_of(kit, s.id, ed.lang), run: () => ed.wrap(s.id)})), {search: true})}) }
+    if one and spec != nil and spec.role != "start" and kit.names(b, ed.doc).some(x => x.t == "body") { items.push({label: ed.say("unwrap"), icon: "move_up", run: () => ed.unwrap(id)}) }
+    if one { items.push({label: ed.say("note") + "...", icon: "sticky_note_2", run: () => ed.edit_note(id)}) }
+    if one and spec?.role != "value" { items.push({label: ed.say(b.stop == true ? "no_stop" : "stop_here"), icon: "pause_circle", run: () => ed.toggle("stop", [id])}) }
+    items.push({label: ed.say(b.off == true ? "turn_on" : "turn_off"), icon: "visibility_off", keys: "Ctrl /", run: () => ed.toggle("off")})
+    items.push({label: ed.say("look") + "...", icon: "palette", run: () => ed.open_side("look")})
+    items.push({label: ed.say("save_snippet") + "...", icon: "bookmark_add", run: ed.save_snippet})
+    for extra in ed.opts.block_menu ?? [] { items.push({...extra, run: () => extra.run(ed, id)}) }
+    items.push({line: true})
+    items.push({label: one ? ed.say("remove") : ed.say("remove_n", many), icon: "delete", keys: "Del", danger: true, run: () => ed.remove()})
+    ed.menu(anchor, ed.opts.readonly == true ? [items[1]] : items)
+  }
+  ed.canvas_menu = (x, y) => {
+    let at = ed.to_world(x, y)
+    let ro = ed.opts.readonly == true
+    let items = ro ? [] : [
+      {label: ed.say("quick_add"), icon: "add", keys: "/", run: () => ed.open_palette({at: {to: "canvas", x: at.x, y: at.y}, anchor: {x: x, y: y}})},
+      {label: ed.say("paste"), icon: "content_paste", keys: "Ctrl V", off: ed.clip == nil, run: () => ed.paste()},
+      {label: ed.say("sticky"), icon: "sticky_note_2", run: () => ed.add_sticky(at.x, at.y)},
+      {line: true},
+      {label: ed.say("undo"), icon: "undo", keys: "Ctrl Z", off: ed.hist.back.length == 0, run: () => ed.undo()},
+      {label: ed.say("redo"), icon: "redo", keys: "Ctrl Y", off: ed.hist.ahead.length == 0, run: () => ed.redo()},
+      {label: ed.say("tidy"), icon: "cleaning_services", keys: "Shift T", run: () => ed.tidy()},
+      {line: true},
+    ]
+    items.push({label: ed.say("select_all"), icon: "select_all", keys: "Ctrl A", run: ed.select_all})
+    items.push({label: ed.say("zoom_fit"), icon: "fit_screen", keys: "F", run: () => ed.fit_all()})
+    items.push({label: ed.say("export_picture"), icon: "image", run: () => ed.save_picture()})
+    for extra in ed.opts.canvas_menu ?? [] { items.push({...extra, run: () => extra.run(ed, at)}) }
+    ed.menu({x: x, y: y}, items)
+  }
+  ed.select_all = () => {
+    let ids = []
+    for t in ed.sheet().threads { for b in t.blocks { ids.push(b.id) } }
+    ed.select(ids)
+  }
+
+  # ---------- files ----------
+  ed.copy_text = text => {
+    # browsers can say no (no permission, or a page inside a page)
+    window.navigator.clipboard?.writeText(text).catch(e => {
+      let t = h("textarea", {}, text)
+      ed.over.append(t)
+      t.select()
+      document.execCommand("copy")
+      t.remove()
+    })
+  }
+  ed.download = (name, content, mime) => {
+    let blob = is_str(content) ? new Blob([content], {type: mime}) : content
+    let url = URL.createObjectURL(blob)
+    let a = h("a", {download: name})
+    a.href = url
+    document.body.append(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 4000)
+  }
+  ed.file_name = end => (str(ed.doc.name ?? "") == "" ? "cordel" : ed.doc.name.replace(RegExp("[^\\p\{L\}\\p\{N\}_-]+", "gu"), "-")) + end
+
+  # A picture of all the blocks, as SVG text with the styles inside.
+  ed.picture = () => {
+    let b = ed.bounds()
+    if b == nil { return nil }
+    let pad = 24
+    var w = ceil(b.x2 - b.x + pad * 2)
+    var hh = ceil(b.y2 - b.y + pad * 2)
+    let box = document.createElement("div")
+    box.setAttribute("xmlns", "http://www.w3.org/1999/xhtml")
+    box.className = "cd cd--shot"
+    box.dataset.skin = ed.skin
+    box.dataset.theme = ed.root.dataset.theme
+    box.setAttribute("style", (ed.root.getAttribute("style") ?? "") + ";width:{w}px;height:{hh}px")
+    let css = document.createElement("style")
+    css.textContent = CSS
+    box.append(css)
+    let world = document.createElement("div")
+    world.className = "cd-world"
+    world.style.transform = "translate({pad - b.x}px, {pad - b.y}px)"
+    let dc = {...ed.dc(false), full: true}
+    for t in ed.sheet().threads { world.append(draw_thread(dc, t, ed.is_draft(t))) }
+    for n in ed.world.querySelectorAll(".cd-sticky") {
+      let c = n.cloneNode(true)
+      let area = c.querySelector("textarea")
+      if area != nil {
+        let d = h("div", {class: "cd-stext"}, n.querySelector("textarea").value)
+        area.replaceWith(d)
+      }
+      world.append(c)
+    }
+    box.append(world)
+    # measured on the page, because pictures of blocks are not as big as the blocks that can be edited
+    box.style.position = "fixed"
+    box.style.left = "-99999px"
+    document.body.append(box)
+    var right = pad
+    var low = pad
+    let at = world.getBoundingClientRect()
+    for e in world.children {
+      let r = e.getBoundingClientRect()
+      right = max(right, r.right - at.left)
+      low = max(low, r.bottom - at.top)
+    }
+    box.remove()
+    box.style.position = "static"
+    w = ceil(right - b.x + pad * 2)
+    hh = ceil(low - b.y + pad * 2)
+    box.style.width = "{w}px"
+    box.style.height = "{hh}px"
+    let html = new window.XMLSerializer().serializeToString(box)
+    return {svg: "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{hh}\"><foreignObject width=\"100%\" height=\"100%\">{html}</foreignObject></svg>", w: w, h: hh}
+  }
+  ed.save_picture = () => {
+    let p = ed.picture()
+    if p == nil { return nil }
+    let img = new Image()
+    img.onload = () => {
+      let c = document.createElement("canvas")
+      let k = min(2, 8000 / max(p.w, p.h))
+      c.width = p.w * k
+      c.height = p.h * k
+      let g = c.getContext("2d")
+      g.scale(k, k)
+      g.drawImage(img, 0, 0)
+      try { c.toBlob(blob => ed.download(ed.file_name(".png"), blob, "image/png")) }
+      catch e { ed.download(ed.file_name(".svg"), p.svg, "image/svg+xml") }
+    }
+    img.onerror = () => ed.download(ed.file_name(".svg"), p.svg, "image/svg+xml")
+    img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(p.svg)
+  }
+
+  # ---------- sounds, made on the spot ----------
+  var audio = nil
+  ed.beep = kind => {
+    if ed.sound != true or window.AudioContext == nil { return nil }
+    if audio == nil { audio = new window.AudioContext() }
+    let o = audio.createOscillator()
+    let g = audio.createGain()
+    let t = audio.currentTime
+    let [from, to, len_] = {drop: [520, 780, 0.07], pick: [420, 480, 0.04], remove: [360, 140, 0.12], no: [180, 170, 0.08]}[kind] ?? [500, 500, 0.05]
+    o.type = "triangle"
+    o.frequency.setValueAtTime(from, t)
+    o.frequency.exponentialRampToValueAtTime(to, t + len_)
+    g.gain.setValueAtTime(0.12, t)
+    g.gain.exponentialRampToValueAtTime(0.001, t + len_)
+    o.connect(g)
+    g.connect(audio.destination)
+    o.start(t)
+    o.stop(t + len_)
+  }
+}

@@ -1,0 +1,64 @@
+# @vitest-environment jsdom
+use js "vitest" { describe, it, expect, beforeAll }
+use "../src/ui/blocks" { BlocksEditor }
+use "../src/i18n" { setLang }
+use "../src/examples" { EXAMPLES }
+use js "yjs" as Y
+
+let line = EXAMPLES.find(e => e.id == "line").code.velloscript
+
+describe("the block editor on the page", () => {
+  var ed = nil
+  let saved = []
+  beforeAll(() => {
+    # jsdom has no canvas: the small map of the blocks draws on nothing
+    let pen = new Proxy({}, { get: () => () => ({ width: 0 }) })
+    HTMLCanvasElement.prototype.getContext = () => pen
+    setLang("pt")
+    let host = document.createElement("div")
+    document.body.append(host)
+    ed = BlocksEditor(host, { onChange: (json, code) => saved.push(code) })
+  })
+  it("opens a program, and lights the block of the line that is running", () => {
+    ed.load(nil, line)
+    let lines = ed.code().split("\n")
+    let at = lines.findIndex(l => l.includes("frente(")) + 1
+    ed.follow(at)
+    let lit = ed.container.querySelectorAll(".cd-b.cd--now")
+    expect(lit.length).toBe(1)
+    expect(lit[0].textContent).toContain("andar para frente")
+    ed.follow(0)
+    expect(ed.container.querySelectorAll(".cd--now").length).toBe(0)
+  })
+  it("saves changes made by the person, and not the opening of a program", async () => {
+    await sleep(0.3)
+    expect(saved.length).toBe(0)
+    ed.ed.change("test", doc => { doc.name = "x" })
+    await sleep(0.4)
+    expect(saved.length).toBe(1)
+    expect(saved[0]).toContain("motores(-5, velocidade)")
+  })
+  it("speaks the language of the page", () => {
+    setLang("en")
+    ed.load(ed.json(), "")
+    expect(ed.code()).toContain("motors(-5, velocidade)")
+    expect(ed.container.textContent).toContain("drive forward")
+    expect(ed.container.querySelectorAll(".cd").length).toBe(1)
+  })
+})
+
+describe("the text editor", () => {
+  it("colours VelloScript and shows its mistakes", async () => {
+    let { CodeEditor } = await use "../src/ui/codeeditor"
+    let host = document.createElement("div")
+    document.body.append(host)
+    let doc = new Y.Doc()
+    let text = doc.getText("t")
+    text.insert(0, 'let v = 40 # speed\nprint("go \{v + 1} now", nil)\nwhile true \{ frente(v) }\n')
+    let code = CodeEditor(host)
+    code.bind(text, "velloscript")
+    let parts = [...host.querySelectorAll(".cm-line span")].map(s => s.textContent)
+    for want in ["let", "40", "# speed", '"go ', ' now"', "nil", "while", "true"] { expect(parts, want).toContain(want) }
+    expect(parts).not.toContain('"go \{v + 1} now"')
+  })
+})

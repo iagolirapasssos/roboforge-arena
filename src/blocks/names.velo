@@ -1,0 +1,36 @@
+# The robot commands and the colours have a name in each language. Blocks say them in the language of the
+# interface, so the code beside them reads like the rest of the page.
+use "../runtime/api" { API, API_BY_KEY }
+
+pub let COLORS = [
+  { en: "black", pt: "preto", es: "negro" }, { en: "white", pt: "branco", es: "blanco" }, { en: "gray", pt: "cinza", es: "gris" },
+  { en: "red", pt: "vermelho", es: "rojo" }, { en: "orange", pt: "laranja", es: "naranja" }, { en: "yellow", pt: "amarelo", es: "amarillo" },
+  { en: "green", pt: "verde", es: "verde" }, { en: "blue", pt: "azul", es: "azul" }, { en: "purple", pt: "roxo", es: "morado" }
+]
+
+pub fn command(key, lang) = API_BY_KEY[key]?.[lang] ?? API_BY_KEY[key].en
+
+# "preto" -> "black". Text that is not a colour stays the same.
+pub fn colorIn(name, lang) {
+  let c = COLORS.find(c => c.en == name or c.pt == name or c.es == name)
+  return c?.[lang] ?? name
+}
+
+let KEYS = {}
+for a in API { for n in [a.pt, a.en, a.es] { if KEYS?.[n] == nil { KEYS[n] = a.key } } }
+let SEES_COLOR = Set(["cor", "color", "colorEs"])
+
+# The same program with the names of another language: cor(1) == "preto" -> color(1) == "black".
+# Only calls to commands change, never the names that the program makes.
+pub fn translateCode(code, lang) {
+  let own = Set([...code.matchAll(RegExp(r"\b(?:fn|let|var|class)\s+([\p{L}_][\p{L}\p{N}_]*)", "gu"))].map(m => m[1]))
+  var colors = false
+  let out = code.replace(RegExp(r"(?<![\p{L}\p{N}_.])([a-zA-Z]+)(?=\()", "gu"), (m, name) => {
+    let key = KEYS?.[name]
+    if key == nil or key == "print" or own.has(name) { return m }
+    let to = command(key, lang)
+    if SEES_COLOR.has(name) and to != name { colors = true }
+    return to
+  })
+  return colors ? out.replace(RegExp(r'"([a-z]+)"', "g"), (m, w) => '"{colorIn(w, lang)}"') : out
+}

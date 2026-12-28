@@ -1,0 +1,190 @@
+# Things that open over the editor: menus, small windows, questions and short messages.
+use "./el" { h, icon, icon_button }
+use "../core/util" { plain }
+
+pub fn install(ed) {
+  ed.pops = []
+
+  # Show an element next to an anchor (an element, or a point {x, y}).
+  ed.pop = (anchor, content, opts = {}) => {
+    if opts.keep != true { ed.close_pop() }
+    let back = document.activeElement
+    let box = h("div", {class: "cd-pop " + (opts.class ?? "")}, content)
+    ed.over.append(box)
+    let place = () => {
+      let r = anchor.getBoundingClientRect == nil ? {left: anchor.x, right: anchor.x, top: anchor.y, bottom: anchor.y} : anchor.getBoundingClientRect()
+      let w = box.offsetWidth
+      let hh = box.offsetHeight
+      let vw = window.innerWidth
+      let vh = window.innerHeight
+      var x = ed.rtl ? r.right - w : r.left
+      var y = r.bottom + 6
+      if y + hh > vh - 8 { y = r.top - hh - 6 }
+      if y < 8 { y = max(8, min(r.bottom + 6, vh - hh - 8)) }
+      box.style.left = "{clamp(x, 8, max(8, vw - w - 8))}px"
+      box.style.top = "{y}px"
+    }
+    place()
+    let item = {box: box, back: back, closed: opts.closed}
+    ed.pops.push(item)
+    return box
+  }
+  ed.close_pop = () => {
+    while ed.pops.length > 0 {
+      let p = ed.pops.pop()
+      p.box.remove()
+      if p.closed != nil { p.closed() }
+      if p.back != nil and p.back.isConnected and (document.activeElement == nil or Object.is(document.activeElement, document.body)) { p.back.focus({preventScroll: true}) }
+    }
+  }
+  ed.listen(document, "pointerdown", e => {
+    if ed.pops.length > 0 and not ed.pops.some(p => p.box.contains(e.target)) { ed.close_pop() }
+  }, true)
+
+  # items: {label, icon, run, on, keys, danger, off, line: true, color}
+  ed.menu = (anchor, items, opts = {}) => {
+    let list = h("div", {class: "cd-menu", role: "menu"})
+    let rows = []
+    let build = () => {
+      list.replaceChildren()
+      rows.splice(0, rows.length)
+      let q = find == nil ? "" : plain(find.value)
+      for it in items {
+        if it.title != nil {
+          if q == "" { list.append(h("div", {class: "cd-mt"}, it.title)) }
+          continue
+        }
+        if it.line == true {
+          if q == "" { list.append(h("hr")) }
+          continue
+        }
+        if q != "" and not plain(it.label).includes(q) { continue }
+        let b = h("button", {type: "button", role: "menuitem", class: "cd-mi" + (it.danger == true ? " danger" : "") + (it.on == true ? " on" : "")})
+        if it.icon != nil { b.append(icon(it.icon, 17)) }
+        if it.color != nil {
+          let c = h("i", {class: "cd-mic"})
+          c.style.background = it.color
+          b.append(c)
+        }
+        b.append(h("span", {}, it.label))
+        if it.keys != nil { b.append(h("kbd", {}, it.keys)) }
+        if it.on == true { b.append(icon("check", 16)) }
+        if it.off == true { b.disabled = true }
+        b.addEventListener("click", () => {
+          ed.close_pop()
+          it.run()
+        })
+        rows.push(b)
+        list.append(b)
+      }
+    }
+    let find = opts.search == true ? h("input", {class: "cd-find", type: "text", placeholder: ed.say("search_options"), "aria-label": ed.say("search_options")}) : nil
+    build()
+    let wrap = h("div", {}, find, list)
+    let move = by => {
+      let open = rows.filter(r => not r.disabled)
+      if open.length == 0 { return nil }
+      let i = open.findIndex(r => Object.is(r, document.activeElement))
+      open[(i + by + open.length + (i < 0 and by < 0 ? 1 : 0)) % open.length].focus()
+    }
+    wrap.addEventListener("keydown", e => {
+      if e.key == "ArrowDown" or e.key == "ArrowUp" {
+        e.preventDefault()
+        move(e.key == "ArrowDown" ? 1 : -1)
+      }
+      if e.key == "Escape" or e.key == "Tab" {
+        e.preventDefault()
+        ed.close_pop()
+      }
+      if e.key == "Enter" and find != nil and Object.is(document.activeElement, find) and rows.length > 0 {
+        e.preventDefault()
+        rows[0].click()
+      }
+      e.stopPropagation()
+    })
+    if find != nil { find.addEventListener("input", build) }
+    let box = ed.pop(anchor, wrap, {class: "menu", closed: opts.closed})
+    let first = rows.find(r => r.classList.contains("cd--on")) ?? rows.at(0)
+    if find != nil { find.focus() } else if first != nil { first.focus({preventScroll: false}) }
+    return box
+  }
+
+  # ---------- questions ----------
+  ed.dialog = (title, content, buttons, opts = {}) => {
+    let back = document.activeElement
+    let box = h("div", {class: "cd-dialog " + (opts.class ?? ""), role: "dialog", "aria-modal": "true", "aria-label": title})
+    let shade = h("div", {class: "cd-shade"}, box)
+    let close = () => {
+      shade.remove()
+      if back != nil and back.isConnected { back.focus({preventScroll: true}) }
+      if opts.closed != nil { opts.closed() }
+    }
+    box.append(h("header", {}, h("h2", {}, title), icon_button("close", ed.say("close"), close)))
+    box.append(h("div", {class: "cd-dbody"}, content))
+    if buttons.length > 0 {
+      let foot = h("footer")
+      for b in buttons {
+        let x = h("button", {type: "button", class: "cd-btn " + (b.main == true ? "main" : "")}, b.label)
+        x.addEventListener("click", () => {
+          if b.run == nil or b.run() != false { close() }
+        })
+        foot.append(x)
+      }
+      box.append(foot)
+    }
+    shade.addEventListener("pointerdown", e => { if Object.is(e.target, shade) { close() } })
+    shade.addEventListener("keydown", e => {
+      e.stopPropagation()
+      if e.key == "Escape" { close() }
+      if e.key == "Tab" {
+        # keep the focus inside the window
+        let all = [...box.querySelectorAll("button, input, textarea, select, a[href], [tabindex='0']")].filter(x => not x.disabled and x.offsetParent != nil)
+        if all.length == 0 { return nil }
+        if e.shiftKey and Object.is(document.activeElement, all[0]) {
+          e.preventDefault()
+          all.at(-1).focus()
+        } else if not e.shiftKey and Object.is(document.activeElement, all.at(-1)) {
+          e.preventDefault()
+          all[0].focus()
+        }
+      }
+    })
+    ed.over.append(shade)
+    let first = box.querySelector("input, textarea, .cd-btn.cd--main") ?? box.querySelector("button")
+    if first != nil { first.focus() }
+    return {box: box, close: close}
+  }
+  # Ask for a text. done(text) runs only when the person says OK.
+  ed.ask_text = (title, value, done) => {
+    let i = h("input", {class: "cd-line", type: "text", value: value, "aria-label": title, maxlength: "200"})
+    let go = () => {
+      let v = i.value.trim()
+      if v == "" { return false }
+      return done(v)
+    }
+    let d = ed.dialog(title, i, [{label: ed.say("cancel")}, {label: ed.say("ok"), main: true, run: go}])
+    i.addEventListener("keydown", e => {
+      if e.key == "Enter" {
+        e.preventDefault()
+        if go() != false { d.close() }
+      }
+    })
+    i.select()
+  }
+  ed.ask_yes = (title, yes, done) => {
+    ed.dialog(title, "", [{label: ed.say("cancel")}, {label: yes, main: true, run: done}])
+  }
+
+  # ---------- short messages ----------
+  ed.toast = (text, kind = "") => {
+    let t = h("div", {class: "cd-toast " + kind, role: "status"}, text)
+    ed.toasts.append(t)
+    setTimeout(() => t.classList.add("cd--bye"), 3200)
+    setTimeout(() => t.remove(), 3600)
+  }
+  # Said out loud by screen readers.
+  ed.tell = text => {
+    ed.live.textContent = ""
+    setTimeout(() => { ed.live.textContent = text }, 30)
+  }
+}

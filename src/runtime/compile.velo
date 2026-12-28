@@ -2,15 +2,17 @@
 use "../lang/asyncify" { asyncify, CodeError }
 use "../lang/python" { pythonToJs }
 use "../lang/portugol" { portugolToJs }
+use "../lang/vello" { velloToJs }
 
-pub let LANGS = ["blocks", "javascript", "python", "portugol"]
+pub let LANGS = ["blocks", "javascript", "velloscript", "python", "portugol"]
 
 pub fn compile(lang, source) {
   let src = String(source ?? "")
   try {
     if lang == "python" { return { js: asyncify(pythonToJs(src), { lines: false }) } }
+    if lang == "velloscript" { return { js: velloToJs(src) } }
     if lang == "portugol" { return { js: asyncify(portugolToJs(src), { lines: true }) } }
-    # javascript and blocks (Blockly generates JavaScript)
+    # javascript
     return { js: asyncify("\{" + src + "\n}", { lines: true }) }
   } catch e {
     if e is CodeError { return { error: { message: e.message, line: e.line } } }

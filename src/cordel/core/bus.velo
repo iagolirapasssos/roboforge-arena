@@ -1,0 +1,19 @@
+# A tiny event bus: bus.on("change", fn(e) { ... }) and bus.emit("change", {...}).
+pub class Bus {
+  subs = {}
+
+  # Listen to an event. "*" hears every event. Returns a function that stops listening.
+  fn on(name, f) {
+    if self.subs[name] == nil { self.subs[name] = [] }
+    self.subs[name].push(f)
+    return () => {
+      let i = self.subs[name].indexOf(f)
+      if i >= 0 { self.subs[name].splice(i, 1) }
+    }
+  }
+
+  fn emit(name, data = nil) {
+    for f in (self.subs[name] ?? []).slice() { f(data) }
+    for f in (self.subs["*"] ?? []).slice() { f({name: name, data: data}) }
+  }
+}

@@ -1,0 +1,206 @@
+# Choosing a color: a square with every shade, the hues, the opacity, ready colors, the four numbers and the code to type.
+#   color_picker(ed, anchor, "rgba(229, 72, 77, 1)", c => ...)        c comes while the person chooses
+# opts.kind: "rgba" (the usual one) or "hex", that has no opacity. opts.lazy: c comes when the hand rests.
+use "./el" { h, icon }
+use "../core/rgba" { read_color, write_color, from_hsv, to_hsv }
+
+let SWATCHES = ["#e0457b", "#e5484d", "#f76b15", "#ffba18", "#99c21c", "#30a46c", "#12a594", "#0ea5e9", "#3e63dd", "#6e56cf", "#ab4aba", "#8d6e63", "#ffffff", "#b0b4ba", "#60646c", "#111418"]
+let KEEP = "cordel.colors"
+var recent = nil
+fn recents() {
+  if recent == nil {
+    recent = []
+    try { recent = JSON.parse(window.localStorage.getItem(KEEP) ?? "[]").filter(c => read_color(c) != nil).slice(0, 8) } catch e { recent = [] }
+  }
+  return recent
+}
+fn remember_color(c) {
+  if SWATCHES.some(s => write_color(read_color(s)) == c) { return nil }
+  recent = [c, ...recents().filter(x => x != c)].slice(0, 8)
+  try { window.localStorage.setItem(KEEP, JSON.stringify(recent)) } catch e { nil }
+}
+
+# A small sample. What is see-through shows a checkerboard behind it.
+pub fn show_color(el, text) { el.style.setProperty("--k", write_color(read_color(text) ?? [0, 0, 0, 0])) }
+
+pub fn color_picker(ed, anchor, value, done, opts = {}) {
+  let hex = opts.kind == "hex"
+  let start = read_color(value) ?? [224, 69, 123, 1]
+  var [hue, sat, light] = to_hsv(start[0], start[1], start[2])
+  var clear = hex ? 1 : start[3]
+  var rgb = start.slice(0, 3)
+  var changed = false
+  var wait = nil
+
+  let knob = h("i")
+  let square = h("div", {class: "cd-cs", tabindex: "0", role: "slider", "aria-label": ed.say("shade"), "aria-valuemin": "0", "aria-valuemax": "100"}, knob)
+  let hues = h("input", {type: "range", class: "cd-ch", min: "0", max: "359", step: "1", "aria-label": ed.say("hue")})
+  let clears = h("input", {type: "range", class: "cd-ca", min: "0", max: "1", step: "0.01", "aria-label": ed.say("opacity")})
+  let sample = h("span", {class: "cd-color cd-cnow"})
+  let code = h("input", {type: "text", class: "cd-ccode", spellcheck: "false", autocomplete: "off", autocapitalize: "off", maxlength: "80", "aria-label": ed.say("color_code"), title: ed.say("color_code_tip")})
+  let boxes = ["R", "G", "B", ...(hex ? [] : ["A"])].map((n, i) => h("input", {type: "number", min: "0", max: i == 3 ? "1" : "255", step: i == 3 ? "0.05" : "1", "aria-label": [ed.say("red"), ed.say("green"), ed.say("blue"), ed.say("opacity")][i]}))
+
+  let text = () => write_color([...rgb, clear], hex ? "hex" : "rgba")
+  # except: the box where the person is typing now
+  let show = (except = nil) => {
+    let base = write_color(from_hsv(hue, 1, 1), "hex")
+    square.style.setProperty("--h", base)
+    knob.style.left = "{sat * 100}%"
+    knob.style.top = "{(1 - light) * 100}%"
+    knob.style.background = write_color(rgb, "hex")
+    square.setAttribute("aria-valuenow", str(round(sat * 100)))
+    square.setAttribute("aria-valuetext", text())
+    if not Object.is(except, hues) { hues.value = str(round(hue)) }
+    if not Object.is(except, clears) { clears.value = str(clear) }
+    clears.style.setProperty("--h", write_color(rgb, "hex"))
+    show_color(sample, text())
+    code.classList.remove("cd--odd")
+    if not Object.is(except, code) { code.value = text() }
+    boxes.forEach((b, i) => { if not Object.is(except, b) { b.value = str(i == 3 ? clear : rgb[i]) } })
+  }
+  # The block gets the color while the person moves the hand, not more than once per picture of the screen.
+  # lazy: it waits for the hand to rest, for owners that do a lot with each color
+  let tell = () => {
+    wait = nil
+    done(text())
+  }
+  let send = () => {
+    changed = true
+    if opts.lazy == true {
+      clearTimeout(wait)
+      wait = setTimeout(tell, 220)
+    } else if wait == nil { wait = setTimeout(tell, 16) }
+  }
+  let from_shade = except => {
+    rgb = from_hsv(hue, sat, light)
+    show(except)
+    send()
+  }
+  let take = (c, except = nil) => {
+    rgb = c.slice(0, 3)
+    clear = hex ? 1 : c[3]
+    let [a, b, v] = to_hsv(...rgb)
+    # grey has no hue and black has no shade: the hand stays where it was
+    if b > 0 { hue = a }
+    if v > 0 { sat = b }
+    light = v
+    show(except)
+    send()
+  }
+
+  let point = e => {
+    let r = square.getBoundingClientRect()
+    sat = clamp((e.clientX - r.left) / r.width, 0, 1)
+    light = 1 - clamp((e.clientY - r.top) / r.height, 0, 1)
+    from_shade(nil)
+  }
+  square.addEventListener("pointerdown", e => {
+    e.preventDefault()
+    square.setPointerCapture(e.pointerId)
+    square.focus({preventScroll: true})
+    point(e)
+  })
+  square.addEventListener("pointermove", e => { if e.buttons > 0 { point(e) } })
+  square.addEventListener("keydown", e => {
+    let by = {ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1]}[e.key]
+    if by != nil {
+      e.preventDefault()
+      let k = e.shiftKey ? 0.1 : 0.02
+      sat = clamp(sat + by[0] * k, 0, 1)
+      light = clamp(light + by[1] * k, 0, 1)
+      from_shade(nil)
+    }
+  })
+  hues.addEventListener("input", () => {
+    hue = Number(hues.value)
+    # from grey, black or white the bar would change nothing
+    if sat < 0.02 or light < 0.02 {
+      sat = 1
+      light = 1
+    }
+    from_shade(hues)
+  })
+  clears.addEventListener("input", () => {
+    clear = Number(clears.value)
+    show(clears)
+    send()
+  })
+  boxes.forEach((b, i) => b.addEventListener("input", () => {
+    let v = Number(b.value)
+    if b.value == "" or not Number.isFinite(v) { return nil }
+    let c = [...rgb, clear]
+    c[i] = i == 3 ? round(clamp(v, 0, 1) * 100) / 100 : round(clamp(v, 0, 255))
+    take(c, b)
+  }))
+  code.addEventListener("input", () => {
+    let typed = code.value.trim()
+    let c = read_color(typed) ?? read_color("#" + typed)
+    if c == nil { code.classList.add("cd--odd") } else { take(c, code) }
+  })
+  code.addEventListener("focus", () => code.select())
+  for b in [code, ...boxes] { b.addEventListener("blur", () => show()) }
+
+  let tile = c => {
+    let s = h("button", {type: "button", class: "cd-sw", title: c, "aria-label": c})
+    show_color(s, c)
+    s.addEventListener("click", () => take(read_color(c)))
+    return s
+  }
+  let ready = h("div", {class: "cd-csw"}, ...SWATCHES.map(c => tile(write_color(read_color(c), hex ? "hex" : "rgba"))))
+  let used = recents().filter(c => not hex or read_color(c)[3] == 1)
+  if used.length > 0 { ready.append(...used.map(tile)) }
+
+  var drop = nil
+  if window.EyeDropper != nil {
+    drop = h("button", {type: "button", class: "cd-cdrop", title: ed.say("pick_screen"), "aria-label": ed.say("pick_screen")}, icon("colorize", 18))
+    drop.addEventListener("click", async () => {
+      try {
+        let got = read_color((await new window.EyeDropper().open()).sRGBHex)
+        if got != nil { take([got[0], got[1], got[2], clear]) }
+      } catch e { nil }
+    })
+  }
+  let ok = h("button", {type: "button", class: "cd-cok", title: ed.say("ok"), "aria-label": ed.say("ok")}, icon("check", 18))
+  ok.addEventListener("click", () => ed.close_pop())
+
+  let wrap = h("div", {class: "cd-colors", role: "group", "aria-label": ed.say("color")},
+    square,
+    h("div", {class: "cd-cbars"}, sample, h("div", {}, hues, hex ? nil : clears), drop),
+    h("div", {class: "cd-cnum"}, ...boxes.map((b, i) => h("label", {}, b, h("span", {}, ["R", "G", "B", "A"][i])))),
+    h("div", {class: "cd-cline"}, code, ok),
+    ready)
+  wrap.addEventListener("keydown", e => {
+    if e.key == "Escape" or (e.key == "Enter" and e.target.tagName == "INPUT") {
+      e.preventDefault()
+      ed.close_pop()
+    }
+    e.stopPropagation()
+  })
+  show()
+  ed.pop(anchor, wrap, {closed: () => {
+    if wait != nil {
+      clearTimeout(wait)
+      tell()
+    }
+    if changed { remember_color(write_color([...rgb, clear])) }
+  }})
+  square.focus({preventScroll: true})
+}
+
+# The part of a block. part.format: "hex" keeps #rrggbb, for kits that need it.
+pub fn color_field(f) {
+  let b = h("button", {type: "button", class: "cd-color", "aria-haspopup": "dialog"})
+  let show = v => {
+    show_color(b, v)
+    b.title = str(v ?? "")
+    b.setAttribute("aria-label", "{f.ed?.say("color") ?? "color"} {v ?? ""}")
+  }
+  show(f.value)
+  var now_ = f.value
+  if f.live { b.addEventListener("click", () => color_picker(f.ed, b, now_, c => {
+    now_ = c
+    show(c)
+    f.set(c, true)
+  }, {kind: f.part.format ?? "rgba"})) }
+  return b
+}

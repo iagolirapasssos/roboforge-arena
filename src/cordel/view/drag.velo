@@ -1,0 +1,446 @@
+# Fingers, pens and mice: dragging blocks, moving the canvas, selecting with a box, zooming.
+use "./el" { h, icon }
+use "./draw" { draw_list, draw_block }
+use "../core/util" { same, clone, uid }
+use "../core/doc" { find, take, with_ids, fill, put_thread, holds }
+
+pub fn install(ed) {
+  let kit = ed.kit
+  var act = nil        # what is happening now: {kind: "wait" | "pan" | "box" | "drag" | "pinch", ...}
+  let fingers = new Map()
+  let mark = h("div", {class: "cd-mark"}, h("i"))
+  let layer = h("div", {class: "cd-drag"})
+  ed.over.append(layer)
+  ed.dragging = () => act?.kind == "drag"
+
+  # ---------- where can the dragged blocks go? ----------
+
+  # Every free place on the screen, measured once when the drag starts and again when the canvas moves.
+  let measure = d => {
+    let out = []
+    let first = d.blocks[0]
+    let last = d.blocks.at(-1)
+    let value = kit.role(first) == "value"
+    let twin = kit.spec(first.type)?.twin != nil and d.blocks.length == 1
+    if value or twin {
+      let gives = value ? kit.gives(first, ed.doc) : kit.gives({...first, type: kit.spec(first.type).twin}, ed.doc)
+      for el in ed.world.querySelectorAll(".cd-socket") {
+        let host = find(ed.doc, el.dataset.of)?.block
+        if host == nil { continue }
+        let part = kit.part(host, el.dataset.socket, ed.doc)
+        if not kit.fits(gives, part.type) { continue }
+        let r = el.getBoundingClientRect()
+        out.push({el: el, r: r, area: r.width * r.height, place: {to: "slot", block: host.id, name: el.dataset.socket}})
+      }
+    }
+    if (not value or twin) and kit.role(first) != "start" {
+      let ends = kit.role(last) == "end"
+      for list in ed.world.querySelectorAll(".cd-list") {
+        let kids = [...list.children].filter(x => x.classList.contains("cd-b"))
+        if kids.length > 0 and kids[0].classList.contains("cd--value") { continue }
+        let r = list.getBoundingClientRect()
+        let spot = i => list.dataset.list == "body" ? {to: "body", block: list.dataset.of, name: list.dataset.name, index: i} : {to: "thread", thread: list.dataset.of, index: i}
+        let x = r.left + (ed.rtl ? r.width : 0)
+        let deep = list.dataset.list == "body" ? 1 : 0
+        if kids.length == 0 {
+          out.push({x: x + 14 * ed.view.z, y: r.top + 4, w: r.width, deep: deep, place: spot(0)})
+          continue
+        }
+        for i, k in kids {
+          let b = k.getBoundingClientRect()
+          if i == 0 and not k.classList.contains("cd--start") and not ends { out.push({x: b.left, y: b.top - 2, w: b.width, deep: deep, top: true, place: spot(0)}) }
+          let closed = k.classList.contains("cd--end")
+          if not closed and not (ends and i < kids.length - 1) { out.push({x: b.left, y: b.bottom + 2, w: b.width, deep: deep, place: spot(i + 1)}) }
+        }
+      }
+    }
+    d.spots = out
+  }
+
+  let nearest = (d, px, py) => {
+    let z = ed.view.z
+    let left = px - d.dx
+    let top = py - d.dy
+    var best = nil
+    var best_score = 46 * max(0.8, z)
+    for s in d.spots {
+      var score = 9999
+      if s.r != nil {
+        # a socket: the pointer or the corner of the block is near it. Smaller sockets win.
+        let ax = clamp(px, s.r.left, s.r.right)
+        let ay = clamp(py, s.r.top, s.r.bottom)
+        let bx = clamp(left + 8, s.r.left, s.r.right)
+        let by = clamp(top + 12, s.r.top, s.r.bottom)
+        let d1 = Math.hypot(px - ax, py - ay)
+        let d2 = Math.hypot(left + 8 - bx, top + 12 - by)
+        score = min(d1, d2) + min(8, s.area / 20000)
+        if score > 30 { continue }
+      } else {
+        let away_x = abs(left - s.x)
+        # the pointer itself may also be over the place
+        let over_x = px >= s.x - 30 and px <= s.x + max(s.w, 140) ? 6 : 999
+        let y1 = abs(top - s.y)
+        let y2 = abs(py - s.y) + 4
+        let y3 = s.top == true ? abs(top + d.h - s.y) : 9999
+        score = min(min(away_x * 0.7, over_x + abs(px - s.x) * 0.04) + min(y1, y2, y3), 9999) - s.deep * 3
+      }
+      if score < best_score {
+        best_score = score
+        best = s
+      }
+    }
+    return best
+  }
+
+  let show_spot = s => {
+    for e in ed.world.querySelectorAll(".cd-hot") { e.classList.remove("cd-hot") }
+    mark.remove()
+    if s == nil { return nil }
+    if s.r != nil {
+      s.el.classList.add("cd-hot")
+      return nil
+    }
+    let at = ed.to_world(s.x, s.y)
+    mark.style.left = "{at.x - 8}px"
+    mark.style.top = "{at.y}px"
+    mark.style.width = "{clamp(s.w / ed.view.z, 90, 260)}px"
+    ed.world.append(mark)
+  }
+
+  # ---------- dragging ----------
+
+  # d: {blocks, from: "canvas" | "shelf", px, py, dx, dy}
+  let begin = (d, e) => {
+    ed.close_pop()
+    act = {kind: "drag", id: e.pointerId, ...d}
+    if document.activeElement != nil and ed.stage.contains(document.activeElement) and not same(document.activeElement, ed.stage) { document.activeElement.blur() }
+    if d.from == "canvas" {
+      act.before = JSON.stringify(ed.doc)
+      let ids = d.ids
+      act.blocks = []
+      for i in ids { act.blocks.push(...take(ed.doc, i, d.rest == true)) }
+      ed.sel = []
+      ed.render()
+    }
+    ed.root.classList.add("cd--dragging")
+    layer.replaceChildren()
+    let ghost = kit.role(act.blocks[0]) == "value" and act.blocks.length == 1 ? draw_block(ed.dc(false), act.blocks[0]) : draw_list(ed.dc(false), act.blocks, {kind: "thread"})
+    let holder = h("div", {class: "cd-ghost"}, ghost)
+    holder.style.transform = "scale({ed.view.z})"
+    layer.append(holder)
+    ed.flush()
+    let gr = holder.getBoundingClientRect()
+    act.h = gr.height
+    if d.from == "shelf" {
+      act.dx = min(act.dx, gr.width - 6)
+      act.dy = min(act.dy, 20 * ed.view.z)
+    }
+    measure(act)
+    ed.beep("pick")
+    move(e)
+    if d.from == "canvas" { ed.shelf.classList.add("cd--bin") }
+    ed.bus.emit("drag", true)
+  }
+  var last = nil
+  let move = e => {
+    last = {x: e.clientX, y: e.clientY}
+    layer.style.transform = "translate({e.clientX - act.dx}px, {e.clientY - act.dy}px)"
+    let over_shelf = inside(ed.shelf, e.clientX, e.clientY) and ed.shelf.isConnected
+    act.bin = over_shelf
+    layer.classList.toggle("cd--bin", over_shelf and act.from == "canvas")
+    ed.shelf.classList.toggle("cd--hot", over_shelf and act.from == "canvas")
+    let on_stage = inside(ed.stage, e.clientX, e.clientY)
+    act.on_stage = on_stage
+    act.spot = over_shelf or not on_stage ? nil : nearest(act, e.clientX, e.clientY)
+    show_spot(act.spot)
+  }
+  # Near the edge of the canvas, the canvas moves by itself. Not before the pointer was away from the
+  # edges: a block that comes from the shelf crosses one, and what it goes to must not run away.
+  let slide = () => {
+    if act?.kind != "drag" { return nil }
+    if act.on_stage == true and act.bin != true and last != nil {
+      let r = ed.stage.getBoundingClientRect()
+      let edge = 34
+      var dx = 0
+      var dy = 0
+      if last.x < r.left + edge { dx = 9 } else if last.x > r.right - edge { dx = -9 }
+      if last.y < r.top + edge { dy = 9 } else if last.y > r.bottom - edge { dy = -9 }
+      if dx == 0 and dy == 0 { act.inner = true } else if act.inner == true {
+        ed.pan(dx, dy)
+        measure(act)
+      }
+    }
+    requestAnimationFrame(slide)
+  }
+  let finish = () => {
+    layer.replaceChildren()
+    layer.classList.remove("cd--bin")
+    show_spot(nil)
+    ed.root.classList.remove("cd--dragging")
+    ed.shelf.classList.remove("cd--bin", "cd--hot")
+    act = nil
+    ed.bus.emit("drag", false)
+  }
+  let cancel = () => {
+    let a = act
+    finish()
+    if a?.kind == "drag" and a.from == "canvas" {
+      ed.doc = JSON.parse(a.before)
+      ed.render()
+    }
+  }
+  ed.cancel_drag = () => {
+    if act?.kind != "drag" { return false }
+    cancel()
+    return true
+  }
+  let drop = e => {
+    let a = act
+    move(e)
+    let spot = a.spot
+    var at = ed.to_world(e.clientX - a.dx, e.clientY - a.dy)
+    let g = ed.opts.grid
+    if g > 0 { at = {x: round(at.x / g) * g, y: round(at.y / g) * g} }
+    finish()
+    if a.from == "shelf" {
+      if a.bin or not a.on_stage { return nil }
+      ed.insert(a.blocks, spot?.place ?? {to: "canvas", x: at.x, y: at.y})
+      return nil
+    }
+    if a.bin {
+      ed.commit("remove")
+      ed.tell(ed.say("said_removed"))
+      ed.beep("remove")
+      return nil
+    }
+    let ids = a.blocks.map(b => b.id)
+    # several values dragged together cannot hang on one string
+    if spot == nil and a.blocks.length > 1 and a.blocks.some(b => kit.role(b) == "value" or kit.role(b) == "start") {
+      a.blocks.forEach((b, i) => put_thread(ed.sheet(), at.x + i * 10, at.y + i * 54, [b]))
+    } else { ed.put(ed.doc, a.blocks, spot?.place ?? {to: "canvas", x: at.x, y: at.y}) }
+    ed.commit("move")
+    ed.select(ids)
+    ed.beep("drop")
+  }
+
+  # Start dragging new blocks that come from the shelf or the palette.
+  ed.drag_new = (blocks, e, dx = 20, dy = 14) => {
+    if ed.opts.readonly == true { return nil }
+    if ed.opts.max_blocks != nil and ed.count_blocks() >= ed.opts.max_blocks {
+      ed.toast(ed.say("too_many", ed.opts.max_blocks))
+      return nil
+    }
+    let made = with_ids(blocks)
+    for b in made { fill(kit, ed.doc, b, ed.lang) }
+    begin({from: "shelf", blocks: made, dx: dx * ed.view.z, dy: dy * ed.view.z}, e)
+    requestAnimationFrame(slide)
+  }
+
+  # ---------- pointer down on the canvas ----------
+  let stage = ed.stage
+  let FREE = ".cd-range, .cd-dot, .cd-sticky, .cd-date, .cd-dial, [data-free]"
+
+  stage.addEventListener("pointerdown", e => {
+    if act?.kind == "drag" { return nil }
+    let t = e.target
+    fingers.set(e.pointerId, {x: e.clientX, y: e.clientY})
+    if fingers.size == 2 {
+      # two fingers: zoom and move
+      if act?.kind == "wait" and act.timer != nil { clearTimeout(act.timer) }
+      let [a, b] = [...fingers.values()]
+      act = {kind: "pinch", d: Math.hypot(a.x - b.x, a.y - b.y), z: ed.view.z, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2}
+      e.preventDefault()
+      return nil
+    }
+    if t.closest(FREE) != nil { return nil }
+    if e.button == 2 { return nil }
+    let typing = t.closest("input, textarea")
+    if typing != nil and same(typing, document.activeElement) { return nil }
+    let el = t.closest(".cd-b")
+    let mid = e.button == 1
+    if el == nil or mid or not ed.world.contains(el) {
+      if t.closest("button") != nil { return nil }
+      e.preventDefault()
+      if document.activeElement != nil and not same(document.activeElement, stage) { document.activeElement.blur() }
+      stage.focus({preventScroll: true})
+      if (e.shiftKey or ed.tool == "box") and not mid {
+        act = {kind: "box", id: e.pointerId, x: e.clientX, y: e.clientY, keep: e.shiftKey ? ed.sel.slice() : []}
+      } else { act = {kind: "pan", id: e.pointerId, x: e.clientX, y: e.clientY, far: 0} }
+      stage.setPointerCapture(e.pointerId)
+      if e.pointerType != "mouse" { hold(e, nil) }
+      return nil
+    }
+    # an input that is not being used: wait to see if it is a click or a drag
+    if typing != nil { e.preventDefault() }
+    let id = el.dataset.id
+    act = {kind: "wait", id: e.pointerId, el: el, block: id, x: e.clientX, y: e.clientY, input: typing, bead: t.closest(".cd-bead") != nil, add: e.ctrlKey or e.metaKey or e.shiftKey, one: e.altKey, touch: e.pointerType != "mouse"}
+    if e.pointerType != "mouse" { hold(e, id) }
+  })
+  # A long press opens the menu on touch screens.
+  let hold = (e, id) => {
+    let mine = act
+    act.timer = setTimeout(() => {
+      if act == nil or not same(act, mine) or (act.kind != "wait" and act.kind != "pan") { return nil }
+      if act.kind == "pan" and act.far > 6 { return nil }
+      act = nil
+      if window.navigator.vibrate != nil { window.navigator.vibrate(12) }
+      if id == nil { ed.canvas_menu(e.clientX, e.clientY) } else { ed.block_menu(id, {x: e.clientX, y: e.clientY}) }
+    }, 520)
+  }
+
+  ed.listen(window, "pointermove", e => {
+    if fingers.has(e.pointerId) { fingers.set(e.pointerId, {x: e.clientX, y: e.clientY}) }
+    if act == nil { return nil }
+    if act.kind == "pinch" {
+      if fingers.size < 2 { return nil }
+      let [a, b] = [...fingers.values()]
+      let mx = (a.x + b.x) / 2
+      let my = (a.y + b.y) / 2
+      ed.pan(mx - act.mx, my - act.my)
+      act.mx = mx
+      act.my = my
+      ed.zoom_at(act.z * Math.hypot(a.x - b.x, a.y - b.y) / max(1, act.d), mx, my)
+      return nil
+    }
+    if act.id != e.pointerId { return nil }
+    if act.kind == "pan" {
+      let dx = e.clientX - act.x
+      let dy = e.clientY - act.y
+      act.far += abs(dx) + abs(dy)
+      act.x = e.clientX
+      act.y = e.clientY
+      ed.pan(dx, dy)
+      return nil
+    }
+    if act.kind == "box" {
+      draw_box(e)
+      return nil
+    }
+    if act.kind == "drag" {
+      e.preventDefault()
+      move(e)
+      return nil
+    }
+    # waiting: a small shake is still a click
+    let far = Math.hypot(e.clientX - act.x, e.clientY - act.y)
+    if far < (act.touch ? 9 : 4) { return nil }
+    if act.timer != nil { clearTimeout(act.timer) }
+    if ed.opts.readonly == true {
+      act = {kind: "pan", id: e.pointerId, x: e.clientX, y: e.clientY, far: 10}
+      return nil
+    }
+    let a = act
+    let r = (a.el.querySelector(".cd-card") ?? a.el).getBoundingClientRect()
+    let p = find(ed.doc, a.block)
+    if p == nil {
+      act = nil
+      return nil
+    }
+    let group = ed.sel.includes(a.block) and ed.sel.length > 1
+    let alone = a.bead or (a.one ? ed.opts.drag != "one" : ed.opts.drag == "one")
+    let list = group ? ed.picked().map(b => b.id) : [a.block]
+    # the string is a little to the left of the card
+    let hang = p.kind == "slot" or kit.role(p.block) == "value" ? 0 : 14 * ed.view.z
+    begin({from: "canvas", ids: list, rest: not group and not alone and p.kind != "slot", blocks: [p.block], dx: a.x - r.left + hang, dy: a.y - r.top + 3 * ed.view.z}, e)
+    requestAnimationFrame(slide)
+    no_click()
+  })
+  # After a drag that started on a button, the browser sends a click: ignore it.
+  let no_click = () => {
+    let stop = c => {
+      c.stopPropagation()
+      c.preventDefault()
+    }
+    window.addEventListener("click", stop, true)
+    let end = () => setTimeout(() => window.removeEventListener("click", stop, true), 30)
+    window.addEventListener("pointerup", end, {once: true, capture: true})
+    window.addEventListener("pointercancel", end, {once: true, capture: true})
+  }
+
+  let up = (e, lost) => {
+    fingers.delete(e.pointerId)
+    if act == nil { return nil }
+    if act.timer != nil { clearTimeout(act.timer) }
+    if act.kind == "pinch" {
+      if fingers.size < 2 { act = nil }
+      return nil
+    }
+    if act.id != e.pointerId { return nil }
+    let a = act
+    if a.kind == "drag" {
+      if lost { cancel() } else { drop(e) }
+      return nil
+    }
+    act = nil
+    if a.kind == "box" {
+      box.remove()
+      return nil
+    }
+    if a.kind == "pan" {
+      if a.far < 5 { ed.select([]) }
+      return nil
+    }
+    if lost { return nil }
+    # a click on a block
+    ed.select(a.block, {add: a.add, toggle: a.add})
+    if a.input != nil and a.input.isConnected {
+      a.input.focus({preventScroll: true})
+      if a.input.select != nil and a.input.matches("input") { a.input.select() }
+    } else if e.target.closest("button, textarea, input, select") == nil { stage.focus({preventScroll: true}) }
+  }
+  ed.listen(window, "pointerup", e => up(e, false))
+  ed.listen(window, "pointercancel", e => up(e, true))
+
+  # ---------- selection box ----------
+  let box = h("div", {class: "cd-box"})
+  let draw_box = e => {
+    if not box.isConnected { ed.over.append(box) }
+    let x = min(act.x, e.clientX)
+    let y = min(act.y, e.clientY)
+    let w = abs(act.x - e.clientX)
+    let hh = abs(act.y - e.clientY)
+    box.style.left = "{x}px"
+    box.style.top = "{y}px"
+    box.style.width = "{w}px"
+    box.style.height = "{hh}px"
+    let hit = []
+    for el in ed.world.querySelectorAll(".cd-b") {
+      # only blocks whose own top row is inside; the ones inside a chosen block come with it
+      let r = (el.querySelector(".cd-row") ?? el).getBoundingClientRect()
+      if r.left < x + w and r.right > x and r.top < y + hh and r.bottom > y {
+        if el.parentElement.closest(".cd-b") == nil or not hit.includes(el.parentElement.closest(".cd-b").dataset.id) { hit.push(el.dataset.id) }
+      }
+    }
+    ed.select([...act.keep.filter(i => not hit.includes(i)), ...hit])
+  }
+
+  # ---------- wheel, double click, right click ----------
+  stage.addEventListener("wheel", e => {
+    if e.target.closest("textarea:focus, .cd-sticky textarea") != nil { return nil }
+    e.preventDefault()
+    if e.ctrlKey or e.metaKey { ed.zoom_at(ed.view.z * Math.exp(-e.deltaY * (abs(e.deltaY) < 20 ? 0.012 : 0.0022)), e.clientX, e.clientY) }
+    else if e.shiftKey and e.deltaX == 0 { ed.pan(-e.deltaY, 0) }
+    else { ed.pan(-e.deltaX, -e.deltaY) }
+    if act?.kind == "drag" { measure(act) }
+  }, {passive: false})
+  stage.addEventListener("dblclick", e => {
+    if e.target.closest(".cd-b, .cd-sticky, button") != nil or ed.opts.readonly == true { return nil }
+    let at = ed.to_world(e.clientX, e.clientY)
+    ed.open_palette({at: {to: "canvas", x: at.x, y: at.y}, anchor: {x: e.clientX, y: e.clientY}})
+  })
+  stage.addEventListener("contextmenu", e => {
+    if e.target.closest("input:focus, textarea:focus") != nil { return nil }
+    e.preventDefault()
+    if act?.kind == "drag" { return nil }
+    if act?.timer != nil { clearTimeout(act.timer) }
+    act = nil
+    let el = e.target.closest(".cd-b")
+    if el != nil and ed.world.contains(el) { ed.block_menu(el.dataset.id, {x: e.clientX, y: e.clientY}) }
+    else if e.target.closest(".cd-sticky") == nil { ed.canvas_menu(e.clientX, e.clientY) }
+  })
+}
+
+fn inside(el, x, y) {
+  let r = el.getBoundingClientRect()
+  return x >= r.left and x <= r.right and y >= r.top and y <= r.bottom
+}

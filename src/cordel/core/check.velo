@@ -1,0 +1,86 @@
+# Finds what is probably wrong, before running: {block_id: [message keys]}
+use "./doc" { walk_doc, find, var_name }
+use "./util" { base_name }
+
+pub fn check(kit, doc, loose = false) {
+  let bad = {}
+  let add = (id, key, n = nil) => {
+    if bad[id] == nil { bad[id] = [] }
+    if not bad[id].some(x => x.key == key) { bad[id].push({key: key, n: n}) }
+  }
+  # which variables ever get a value?
+  let gets = set([])
+  let titles = {}
+  walk_doc(kit, doc, (b, p) => {
+    if b.type == "data.set" { gets.add(b.vals.name) }
+    for n, v in b.vals ?? {} {
+      let part = kit.part(b, n, doc)
+      if part.field == "name" and part.bind != nil { gets.add(v) }
+    }
+    if kit.spec(b.type)?.names_block == true {
+      let t = str(b.vals.title ?? "").trim().toLowerCase()
+      if titles[t] != nil { add(b.id, "bad_same_name") }
+      titles[t] = b.id
+    }
+  })
+  for s in doc.sheets {
+    for t in s.threads {
+      let live = loose or kit.role(t.blocks[0]) == "start"
+      look(kit, doc, t.blocks, {loop: false, mine: t.blocks[0].type == "mine.define", live: live}, add, gets)
+    }
+  }
+  return bad
+}
+
+fn look(kit, doc, blocks, at, add, gets) {
+  for b in blocks {
+    if b.off == true { continue }
+    let spec = kit.spec(b.type)
+    if spec == nil {
+      add(b.id, "bad_unknown")
+      continue
+    }
+    if spec.inside_loop == true and not at.loop and at.live { add(b.id, "bad_loop") }
+    if b.type == "mine.give" and not at.mine and at.live { add(b.id, "bad_give") }
+    if (b.type == "mine.call" or b.type == "mine.ask") and find(doc, b.vals.of) == nil { add(b.id, "bad_call") }
+    let inner = {...at, loop: at.loop or spec.loops == true}
+    for p in kit.names(b, doc) {
+      if p.t == "body" { look(kit, doc, b.bodies?.[p.n] ?? [], inner, add, gets) }
+      else if p.t == "socket" {
+        let part = kit.part(b, p.n, doc)
+        let v = b.slots?.[p.n]
+        if v != nil {
+          if not kit.fits(kit.gives(v, doc) ?? "any", part.type) { add(b.id, "bad_type") }
+          look(kit, doc, [v], at, add, gets)
+        } else if at.live and part.optional != true {
+          let types = is_list(part.type) ? part.type : [part.type ?? "any"]
+          let typed = types.includes("text") or types.includes("any")
+          let x = b.vals?.[p.n] ?? part.value
+          if (x == nil or x == "") and not typed { add(b.id, "bad_missing") }
+          if types.length == 1 and types[0] == "number" and x != nil and x != "" and not Number.isFinite(Number(x)) { add(b.id, "bad_type") }
+          if (b.type == "decide.not" or b.type == "decide.default") and (x == nil or x == "") { add(b.id, "bad_missing") }
+        }
+      } else {
+        let part = kit.part(b, p.n, doc)
+        if part.field == "name" and part.bind == nil and at.live and b.type != "data.set" and not gets.has(b.vals[p.n]) { add(b.id, "bad_never_set", var_name(doc, b.vals[p.n])) }
+      }
+    }
+    if b.type == "repeat.forever" and kit.langs?.velo?.turn == nil and at.live and not leaves(kit, b) { add(b.id, "bad_forever") }
+    if spec.check != nil {
+      let m = spec.check(b, doc)
+      if m != nil { add(b.id, m) }
+    }
+  }
+}
+fn leaves(kit, b) {
+  var ok = false
+  let go = list => {
+    for x in list {
+      if ["repeat.leave", "mine.give", "time.fail", "time.wait", "code.step", "talk.ask", "mine.call"].includes(x.type) { ok = true }
+      for l in values(x.bodies ?? {}) { go(l) }
+      for v in values(x.slots ?? {}) { go([v]) }
+    }
+  }
+  go(b.bodies?.do ?? [])
+  return ok
+}

@@ -1,0 +1,288 @@
+# The kinds of fields that come with Cordel. Each one gets a map and gives back an element:
+#   {value, set(value, quiet), part, live, block, name, lang, ed}
+# quiet: true keeps the block as it is on the screen (used while typing).
+# Add your own with kit.field("piano", {draw: fn(f) { ... }}).
+use "./el" { h, icon, fit, text_width }
+use "./colors" { color_field }
+use "../core/util" { pick, safe_image }
+use "../core/doc" { var_name }
+
+# Inputs inside blocks are first a handle to drag the block; a click (without moving) starts typing.
+fn typed(f, cls, kind = "text") {
+  if not f.live { return h("span", {class: "cd-fixed " + cls}, str(f.value ?? "")) }
+  let i = h("input", {class: "cd-in " + cls, type: "text", value: str(f.value ?? ""), spellcheck: "false", autocomplete: "off", autocapitalize: "off", "aria-label": f.label ?? f.name})
+  if kind == "number" { i.setAttribute("inputmode", "decimal") }
+  if f.hint != nil { i.setAttribute("placeholder", f.hint) }
+  i.addEventListener("input", () => {
+    fit(i)
+    f.set(i.value, true)
+  })
+  i.addEventListener("keydown", e => {
+    if e.key == "Enter" or e.key == "Escape" { i.blur() }
+  })
+  f.ed.after_draw(() => fit(i))
+  return i
+}
+
+fn text_field(f) = typed(f, "text")
+
+fn number_field(f) {
+  let el = typed(f, "number", "number")
+  if not f.live { return el }
+  let p = f.part
+  # keep it a number inside its limits when the person leaves the field
+  el.addEventListener("change", () => {
+    var n = Number(el.value.trim().replace(",", "."))
+    if el.value.trim() == "" or not Number.isFinite(n) { n = p.value ?? 0 }
+    if p.min != nil { n = max(n, p.min) }
+    if p.max != nil { n = min(n, p.max) }
+    if p.step != nil { n = round(round(n / p.step) * p.step, 10) }
+    el.value = str(n)
+    fit(el)
+    f.set(n, true)
+  })
+  el.addEventListener("keydown", e => {
+    if e.key != "ArrowUp" and e.key != "ArrowDown" { return nil }
+    let n = Number(el.value)
+    if not Number.isFinite(n) { return nil }
+    e.preventDefault()
+    e.stopPropagation()
+    let by = (p.step ?? 1) * (e.shiftKey ? 10 : 1) * (e.key == "ArrowUp" ? 1 : -1)
+    var next = round(n + by, 10)
+    if p.min != nil { next = max(next, p.min) }
+    if p.max != nil { next = min(next, p.max) }
+    el.value = str(next)
+    fit(el)
+    f.set(next, true)
+  })
+  return el
+}
+
+fn area(f, cls) {
+  let v = str(f.value ?? "")
+  if not f.live { return h("span", {class: "cd-fixed text " + cls}, v == "" ? "..." : v.split("\n")[0].slice(0, f.full == true ? 400 : 24)) }
+  let t = h("textarea", {class: "cd-area " + cls, rows: "1", spellcheck: "false", "aria-label": f.name})
+  t.value = v
+  let size = () => {
+    let lines = t.value.split("\n")
+    t.rows = max(1, lines.length)
+    let st = window.getComputedStyle(t)
+    let w = max(lines.map(l => text_width(l == "" ? "x" : l, st.font)))
+    t.style.width = "{ceil(clamp(w + 22, 90, 460))}px"
+  }
+  t.addEventListener("input", () => {
+    size()
+    f.set(t.value, true)
+  })
+  t.addEventListener("keydown", e => {
+    if e.key == "Escape" { t.blur() }
+    if e.key == "Tab" and cls == "code" {
+      e.preventDefault()
+      t.setRangeText("  ", t.selectionStart, t.selectionEnd, "end")
+      t.dispatchEvent(new window.Event("input"))
+    }
+  })
+  f.ed.after_draw(size)
+  return t
+}
+fn code_field(f) {
+  if f.part.line == true {
+    let el = typed(f, "code")
+    return el
+  }
+  return area(f, "code")
+}
+
+pub fn option_text(o, lang) = pick(is_map(o[1]) and o[1].text != nil ? o[1].text : o[1], lang)
+
+fn choice_field(f) {
+  let list = is_fn(f.part.options) ? f.part.options(f.block, f.ed?.doc) : f.part.options
+  let now_ = list.find(o => str(o[0]) == str(f.value)) ?? list[0]
+  let face = o => {
+    let out = []
+    if is_map(o[1]) and o[1].icon != nil { out.push(icon(o[1].icon, 16)) }
+    if is_map(o[1]) and o[1].image != nil and safe_image(o[1].image) { out.push(h("img", {src: o[1].image, alt: "", class: "cd-optimg"})) }
+    let s = option_text(o, f.lang)
+    if s != "" { out.push(s) }
+    return out
+  }
+  if not f.live { return h("span", {class: "cd-choice"}, ...face(now_)) }
+  let b = h("button", {type: "button", class: "cd-choice", "aria-haspopup": "listbox", "aria-label": option_text(now_, f.lang)}, ...face(now_), icon("arrow_drop_down", 16))
+  let open = () => f.ed.menu(b, list.map(o => ({label: option_text(o, f.lang), icon: is_map(o[1]) ? o[1].icon : nil, on: str(o[0]) == str(f.value), run: () => f.set(o[0], false)})).concat((f.part.more ?? []).map(m => ({label: pick(m.label, f.lang), icon: m.icon, run: () => m.run(f)}))), {search: list.length > 9})
+  b.addEventListener("click", open)
+  # arrows change the value without opening the menu
+  b.addEventListener("keydown", e => {
+    if not e.altKey and (e.key == "ArrowDown" or e.key == "ArrowUp") and e.shiftKey {
+      e.preventDefault()
+      e.stopPropagation()
+      let i = list.indexOf(now_)
+      let n = list[(i + (e.key == "ArrowDown" ? 1 : list.length - 1)) % list.length]
+      f.set(n[0], false)
+    }
+  })
+  return b
+}
+
+fn name_field(f) {
+  let label = f.value == nil ? pick(f.part.suggest ?? "?", f.lang) : var_name(f.doc, f.value)
+  if not f.live { return h("span", {class: "cd-choice name"}, label) }
+  let b = h("button", {type: "button", class: "cd-choice name", "aria-haspopup": "listbox"}, label, icon("arrow_drop_down", 16))
+  b.addEventListener("click", () => f.ed.name_menu(b, f))
+  return b
+}
+
+fn switch_field(f) {
+  let on = f.value == true or f.value == "true"
+  let b = h("button", {type: "button", role: "switch", class: "cd-switch" + (on ? " on" : ""), "aria-checked": on ? "true" : "false", "aria-label": f.label ?? f.name}, h("i"))
+  if f.live { b.addEventListener("click", () => f.set(not on, false)) }
+  return b
+}
+
+fn slider_field(f) {
+  let p = f.part
+  let out = h("output", {class: "cd-out"}, str(f.value ?? p.value ?? 0))
+  let r = h("input", {type: "range", class: "cd-range", min: str(p.min ?? 0), max: str(p.max ?? 100), step: str(p.step ?? 1), value: str(f.value ?? p.value ?? 0), "aria-label": f.label ?? f.name})
+  if not f.live { r.disabled = true }
+  r.addEventListener("input", () => {
+    out.textContent = r.value
+    f.set(Number(r.value), true)
+  })
+  return h("span", {class: "cd-slider"}, r, out)
+}
+
+# A dial: drag around the circle, or type the number.
+fn angle_field(f) {
+  let b = h("button", {type: "button", class: "cd-choice"}, "{f.value ?? 0}°")
+  if not f.live { return b }
+  b.addEventListener("click", () => {
+    var v = Number(f.value ?? 0)
+    let hand = h("i", {class: "cd-hand"})
+    let dial = h("div", {class: "cd-dial", tabindex: "0", role: "slider", "aria-valuemin": "0", "aria-valuemax": "359"}, hand)
+    let num = h("output", {}, "")
+    let show = () => {
+      hand.style.transform = "rotate({-v}deg)"
+      num.textContent = "{v}°"
+      dial.setAttribute("aria-valuenow", str(v))
+      b.textContent = "{v}°"
+      f.set(v, true)
+    }
+    let point = e => {
+      let r = dial.getBoundingClientRect()
+      let a = Math.atan2(r.top + r.height / 2 - e.clientY, e.clientX - r.left - r.width / 2) * 180 / pi
+      v = round(a / 15) * 15 % 360
+      if e.shiftKey { v = round(a) % 360 }
+      show()
+    }
+    dial.addEventListener("pointerdown", e => {
+      dial.setPointerCapture(e.pointerId)
+      point(e)
+    })
+    dial.addEventListener("pointermove", e => { if e.buttons > 0 { point(e) } })
+    dial.addEventListener("keydown", e => {
+      let by = {ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1}[e.key]
+      if by != nil {
+        e.preventDefault()
+        v = (v + by * (e.shiftKey ? 15 : 1)) % 360
+        show()
+      }
+    })
+    f.ed.pop(b, h("div", {class: "cd-dialbox"}, dial, num))
+    show()
+    dial.focus()
+  })
+  return b
+}
+
+fn date_field(f) {
+  if not f.live { return h("span", {class: "cd-fixed"}, str(f.value ?? "")) }
+  let i = h("input", {type: "date", class: "cd-date", value: str(f.value ?? "")})
+  i.addEventListener("change", () => f.set(i.value, true))
+  return i
+}
+
+# Waits for a key and keeps its name.
+fn key_field(f) {
+  let b = h("button", {type: "button", class: "cd-key"}, f.value == " " ? "Space" : str(f.value ?? "?"))
+  if not f.live { return b }
+  b.addEventListener("click", () => {
+    b.textContent = "..."
+    b.classList.add("cd--wait")
+    let take = e => {
+      e.preventDefault()
+      e.stopPropagation()
+      b.removeEventListener("keydown", take)
+      f.set(e.key, false)
+    }
+    b.addEventListener("keydown", take)
+    b.focus()
+  })
+  b.addEventListener("blur", () => {
+    b.classList.remove("cd--wait")
+    b.textContent = f.value == " " ? "Space" : str(f.value ?? "?")
+  })
+  return b
+}
+
+# A little screen of on/off lights. The value is a list of rows like "01010".
+fn grid_field(f) {
+  let w = f.part.width ?? 5
+  let rows = f.part.height ?? 5
+  let v = (is_list(f.value) ? f.value : []).slice()
+  while v.length < rows { v.push("0".repeat(w)) }
+  let box = h("span", {class: "cd-grid"})
+  box.style.gridTemplateColumns = "repeat({w}, 1fr)"
+  var paint = nil
+  for y in 0..rows {
+    for x in 0..w {
+      let c = h("button", {type: "button", class: "cd-dot" + (str(v[y]).charAt(x) == "1" ? " on" : ""), "aria-label": "{x + 1}, {y + 1}"})
+      let put = on => {
+        c.classList.toggle("cd--on", on)
+        v[y] = str(v[y]).slice(0, x) + (on ? "1" : "0") + str(v[y]).slice(x + 1)
+        f.set(v.slice(), true)
+      }
+      if f.live {
+        c.addEventListener("pointerdown", e => {
+          e.stopPropagation()
+          if c.hasPointerCapture(e.pointerId) { c.releasePointerCapture(e.pointerId) }
+          paint = not c.classList.contains("cd--on")
+          put(paint)
+        })
+        c.addEventListener("pointerenter", e => { if e.buttons > 0 and paint != nil { put(paint) } })
+        c.addEventListener("keydown", e => {
+          if e.key == " " or e.key == "Enter" {
+            e.preventDefault()
+            e.stopPropagation()
+            put(not c.classList.contains("cd--on"))
+          }
+        })
+      }
+      box.append(c)
+    }
+  }
+  return box
+}
+
+fn picture_field(f) {
+  let src = str(f.value ?? "")
+  if src == "" or not safe_image(src) { return h("span") }
+  let i = h("img", {src: src, alt: pick(f.part.alt ?? "", f.lang), class: "cd-pic", draggable: "false"})
+  i.style.height = "{f.part.height ?? 28}px"
+  return i
+}
+
+pub let FIELDS = {
+  text: {draw: text_field},
+  number: {draw: number_field},
+  long: {draw: f => area(f, "long")},
+  code: {draw: code_field},
+  choice: {draw: choice_field},
+  name: {draw: name_field},
+  switch: {draw: switch_field},
+  color: {draw: color_field},
+  slider: {draw: slider_field},
+  angle: {draw: angle_field},
+  date: {draw: date_field},
+  key: {draw: key_field},
+  grid: {draw: grid_field},
+  picture: {draw: picture_field},
+}

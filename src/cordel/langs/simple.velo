@@ -1,0 +1,40 @@
+# A quick way to describe another language that blocks can turn into:
+#
+#   kit.language("arduino", simple_language({label: "Arduino", file: ".ino", comment: "//"}))
+#   kit.define("led.on", {say: "turn the light on", code: {arduino: "digitalWrite(13, HIGH);"}})
+#
+# Blocks bring their own text for each language; this only knows how to put the pieces together.
+use "../core/generate" { indent, strip_marks, ATOM }
+
+pub fn simple_language(o = {}) {
+  let mark = o.comment ?? "//"
+  let open = o.open ?? "\{"
+  let close = o.close ?? "\}"
+  let quote_ = o.quote ?? (s => JSON.stringify(s))
+  return {
+    label: o.label ?? "Code",
+    file: o.file ?? ".txt",
+    ident: o.ident ?? (name => {
+      let s = str(name).trim().normalize("NFD").replace(RegExp("[\\u0300-\\u036f]", "g"), "").replace(RegExp("[^A-Za-z0-9_]+", "g"), "_")
+      return RegExp("^[A-Za-z_]").test(s) ? s : "_" + s
+    }),
+    reserved: n => (o.reserved ?? []).includes(n),
+    literal: (v, part, g) => {
+      let s = strip_marks(v)
+      if v == true or v == false or part.type == "bool" { return [s == "true" ? (o.yes ?? "true") : (o.no ?? "false"), ATOM] }
+      let is_num = is_int(v) or is_float(v) or part.type == "number" or (part.type != "text" and RegExp("^-?[0-9]+(\\.[0-9]+)?$").test(s))
+      return [is_num ? (s == "" ? "0" : s) : quote_(s), ATOM]
+    },
+    empty_value: (part, g) => [part.type == "number" ? "0" : part.type == "text" ? quote_("") : part.type == "bool" ? (o.no ?? "false") : (o.nothing ?? "null"), ATOM],
+    comment: s => s.split("\n").map(l => (mark + " " + l).trimEnd()).join("\n"),
+    wrap: body => open + "\n" + (body == "" ? "" : indent(body) + "\n") + close,
+    alone: s => s + (o.end ?? ""),
+    unknown: b => [mark + " ?", ATOM],
+    declare: (id, changes) => o.declare ?? "",
+    step: (b, g) => "",
+    finish: (p, g) => {
+      let text = [keys(g.needs).join("\n"), ...values(g.helpers), ...p.defs, ...p.main].filter(x => x != "").join("\n\n") + "\n"
+      return o.finish != nil ? o.finish(text, g) : text
+    },
+  }
+}

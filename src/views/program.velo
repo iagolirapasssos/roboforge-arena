@@ -1,6 +1,7 @@
-# Program and test: code editor (blocks, JavaScript, Python, Portugol) beside the arena.
+# Program and test: code editor (blocks, VelloScript, JavaScript, Python, Portugol) beside the arena.
 use "../ui/codeeditor" { CodeEditor }
-use js "../ui/blocks.js" { BlocksEditor, blocksToCode }
+use "../ui/blocks" { BlocksEditor }
+use "../blocks/program" { savedCode, codeToBlocks, blocksToCode }
 use "./arenarun" { ArenaRunner }
 use "../core/competitions" { COMPETITIONS, getCompetition, withArena }
 use "../core/custom-arenas" { listArenas, resolveComp }
@@ -8,11 +9,11 @@ use "../core/arenas" { getArena }
 use "../core/robot" { PRESETS }
 use "../examples" { EXAMPLES }
 use "../runtime/api" { API }
-use "../project" { CODE_LANGS }
+use "../project" { CODE_LANGS, blockProgram }
 use "../i18n" { t, getLang, translateError }
 use "../ui/dom" { el, ic, toast, confirmDialog, modal, readFileText }
 
-let LANG_TABS = [["blocks", "extension", "lang_blocks"], ["javascript", "javascript", "JavaScript"], ["python", "code", "Python"], ["portugol", "translate", "Portugol"]]
+let LANG_TABS = [["blocks", "extension", "lang_blocks"], ["velloscript", "bolt", "VelloScript"], ["javascript", "javascript", "JavaScript"], ["python", "code", "Python"], ["portugol", "translate", "Portugol"]]
 let COLOR_SWATCH = { black: "#111", white: "#f5f5f5", gray: "#8a8f98", red: "#e53935", orange: "#fb8c00", yellow: "#fdd835", green: "#43a047", blue: "#1e88e5", purple: "#8e24aa", none: "transparent" }
 
 pub fn opponentFor(comp) {
@@ -21,14 +22,14 @@ pub fn opponentFor(comp) {
   return { name: t("opponent_bot"), color: "#e04f5f", design: PRESETS[sumo](), program: { lang: "python", source: ex.code.python } }
 }
 
-pub fn robotProgram(project) {
-  let p = project.program()
-  if p.fromBlocks and not p.source.trim() and project.blocksJson {
-    try { p.source = blocksToCode(project.blocksJson, "js-run") } catch {
-      # ignore
-    }
+pub fn robotProgram(project) = ready(project.program())
+
+# Blocks saved by the first block editor become code here.
+fn ready(p) {
+  if p.fromBlocks and not p.source.trim() and p.blocks {
+    try { p.source = savedCode(p.blocks) } catch e { console.warn("blocks", e) }
   }
-  return p
+  return { lang: p.lang, source: p.source, fromBlocks: p.fromBlocks }
 }
 
 pub class ProgramView {
@@ -62,7 +63,7 @@ pub class ProgramView {
 
     self.code = CodeEditor(self.codeHost, { onRun: () => self.run() })
     self.blocks = BlocksEditor(self.blocksHost, {
-      onChange: (json, js) => self.app.project.setBlocks(json, js)
+      onChange: (json, code) => self.app.project.setBlocks(json, code)
     })
     self.runner = ArenaRunner(self.stage, {
       events: {
@@ -71,10 +72,10 @@ pub class ProgramView {
         onError: (i, e) => {
           let msg = translateError(e.message)
           self.log(i, (e.line ? "{t("line")} {e.line}: " : "") + msg, "error")
-          if i == 0 and e.line { self.code.goto(e.line) }
+          if i == 0 and e.line { if self.lang == "blocks" { self.blocks.show(e.line) } else { self.code.goto(e.line) } }
         },
         onDone: i => self.log(i, t("program_finished"), "muted"),
-        onLine: (i, line, block) => { if i == 0 { self._line = line; self._block = block } },
+        onLine: (i, line) => { if i == 0 { self._line = line } },
         onRuleEvent: e => {
           if ["challenge", "victim", "room", "wrong_victim", "black_tile", "lop", "goal", "cp"].includes(e.type) {
             self.log(e.robot, t("ev_" + e.type) + (e.what ? " ({t("ch_" + e.what)})" : ""), e.type == "wrong_victim" or e.type == "black_tile" or e.type == "lop" ? "error" : "ok")
@@ -109,7 +110,7 @@ pub class ProgramView {
     self.unsub = p.onChange(origin => {
       if origin != "blocks" and origin != "local" and self.lang == "blocks" and p.lang == "blocks" {
         let json = p.blocksJson
-        if json and JSON.stringify(json) != JSON.stringify(self.blocks.json()) { self.blocks.load(json) }
+        if json and JSON.stringify(json) != JSON.stringify(self.blocks.json()) { self.blocks.load(json, p.blocksCode) }
       }
       if p.lang != self.lang { self.setLang(p.lang, false) }
     })
@@ -129,7 +130,7 @@ pub class ProgramView {
     self.blocksHost.hidden = not isBlocks
     self.codeHost.hidden = isBlocks
     if isBlocks {
-      self.blocks.load(p.blocksJson)
+      self.blocks.load(p.blocksJson, p.blocksCode)
       requestAnimationFrame(() => self.blocks.resize())
     } else {
       self.code.bind(p.codes[lang], lang, self.app.collab?.awareness or nil)
@@ -139,7 +140,7 @@ pub class ProgramView {
 
   fn _buildTools() {
     let lang = self.lang
-    let exList = EXAMPLES.filter(e => lang == "blocks" ? e.blocks : e.code)
+    let exList = EXAMPLES
     let ex = el("select", { class: "select small", onchange: async (e) => {
       let id = e.target.value
       e.target.value = ""
@@ -149,7 +150,10 @@ pub class ProgramView {
     } }, el("option", { value: "" }, t("examples")), ...exList.map(e => el("option", { value: e.id }, e.title?.[getLang()] or e.title.en)))
     let items = [ex, el("button", { class: "btn small", onclick: () => self.showApi() }, ic("menu_book"), t("commands"))]
     if lang == "blocks" {
-      items.push(el("button", { class: "btn small", onclick: () => self.showBlocksCode() }, ic("data_object"), t("see_code")))
+      items.push(el("button", { class: "btn small", title: t("blocks_to_code"), onclick: () => self.blocksToCode() }, ic("bolt"), "VelloScript"))
+    }
+    if lang == "velloscript" {
+      items.push(el("button", { class: "btn small", title: t("code_to_blocks"), onclick: () => self.codeToBlocks() }, ic("extension"), t("lang_blocks")))
     }
     self.tools.replaceChildren(...items)
   }
@@ -164,22 +168,27 @@ pub class ProgramView {
     # The example fills every language it has (blocks, JavaScript, Python, Portugol), so switching tabs
     # shows the same program in the other language.
     for l in CODE_LANGS { if exm.code?.[l] { p.setCode(l, exm.code[l]) } }
-    if exm.blocks {
-      if lang == "blocks" { self.blocks.load(exm.blocks); p.setBlocks(exm.blocks, self.blocks.code("js-run")) } else { p.setBlocks(exm.blocks, "") }
-    }
+    p.setBlocks(nil, exm.code.velloscript)
+    if lang == "blocks" { self.blocks.load(nil, exm.code.velloscript); p.setBlocks(self.blocks.json(), self.blocks.code()) }
     self.refreshPreview()
   }
 
-  fn showBlocksCode() {
-    let js = self.blocks.code("js")
-    let py = self.blocks.code("py")
-    let pre = txt => el("pre", { class: "code-pre" }, txt)
-    let body = el("div", { class: "two-col" }, el("div", {}, el("h4", {}, "JavaScript"), pre(js)), el("div", {}, el("h4", {}, "Python"), pre(py)))
-    modal(t("code_from_blocks"), body, [
-      { label: t("copy_to") + " JavaScript", icon: "content_paste", value: () => { self.app.project.setCode("javascript", js); self.setLang("javascript") } },
-      { label: t("copy_to") + " Python", icon: "content_paste", value: () => { self.app.project.setCode("python", py); self.setLang("python") } },
-      { label: t("close"), value: nil, cls: "primary" }
-    ])
+  # The program goes from blocks to text and back.
+  async fn blocksToCode() {
+    let p = self.app.project
+    let code = self.blocks.code()
+    if p.code("velloscript").trim() and p.code("velloscript").trim() != code.trim() and not await confirmDialog(t("blocks_to_code_q")) { return }
+    p.setCode("velloscript", code)
+    self.setLang("velloscript")
+  }
+  async fn codeToBlocks() {
+    let p = self.app.project
+    if not await confirmDialog(t("code_to_blocks_q")) { return }
+    try {
+      let doc = codeToBlocks(p.code("velloscript"))
+      p.setBlocks(doc, blocksToCode(doc).code)
+      self.setLang("blocks")
+    } catch e { toast(translateError(e.message), "error") }
   }
 
   fn showApi() {
@@ -216,7 +225,7 @@ pub class ProgramView {
         if not txt { self.oppSel.value = self.opponent; return }
         try {
           let obj = JSON.parse(txt)
-          self.opponentProject = { name: obj.name or "Rival", color: "#e04f5f", design: obj.robot, program: obj.program?.lang == "blocks" ? { lang: "javascript", source: obj.program.blocksJs or "" } : { lang: obj.program?.lang, source: obj.program?.codes?.[obj.program?.lang] or "" } }
+          self.opponentProject = { name: obj.name or "Rival", color: "#e04f5f", design: obj.robot, program: obj.program?.lang == "blocks" ? ready(blockProgram(obj.program)) : { lang: obj.program?.lang, source: obj.program?.codes?.[obj.program?.lang] or "" } }
         } catch { toast(t("bad_file"), "error"); self.oppSel.value = self.opponent; return }
       }
       self.opponent = self.oppSel.value
@@ -327,7 +336,7 @@ pub class ProgramView {
 
   async fn run() {
     clearTimeout(self._pv)
-    if self.lang == "blocks" { self.app.project.setBlocks(self.blocks.json(), self.blocks.code("js-run")) }
+    if self.lang == "blocks" { self.app.project.setBlocks(self.blocks.json(), self.blocks.code()) }
     self.console.replaceChildren()
     self.paused = false
     try {
@@ -343,7 +352,7 @@ pub class ProgramView {
     self.runner.stop()
     self._setRunning(false)
     self.code.setRunLine(0)
-    self.blocks.highlight(nil)
+    self.blocks.follow(0)
     self.refreshPreview()
   }
 
@@ -356,7 +365,7 @@ pub class ProgramView {
   }
 
   fn _tick(m) {
-    if self.lang == "blocks" { if self._block != self._lastBlock { self._lastBlock = self._block; self.blocks.highlight(self._block) } } else if self._line != self._lastLine { self._lastLine = self._line; self.code.setRunLine(self._line) }
+    if self._line != self._lastLine { self._lastLine = self._line; if self.lang == "blocks" { self.blocks.follow(self._line) } else { self.code.setRunLine(self._line) } }
     let now = performance.now()
     if now - (self._sensT or 0) < 120 { return }
     self._sensT = now

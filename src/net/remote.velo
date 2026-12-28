@@ -65,7 +65,7 @@ pub class RemoteClient {
     self.close()
     self.closed = false
     self.onStatus("connecting")
-    self.peer = new Peer({ debug: 0 })
+    self.peer = new Peer(to_js({ debug: 0 }))
     self.peer.on("open", () => {
       let c = self.peer.connect(ID(code), { reliable: false })
       self.conn = c

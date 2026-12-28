@@ -1,0 +1,353 @@
+# Variables, lists, records, and your own blocks (functions).
+use "./base" { t, choice, number, words, local, spot, plain_code, POST, NEG, MUL, ADD, RANGE, CMP, EQ, NONE }
+use "../core/generate" { ATOM }
+use "../core/doc" { find, walk, walk_doc, var_name }
+use "../core/util" { pick }
+use "../langs/velo" { quote }
+
+pub fn install(kit) {
+  kit.group("data", {label: t("Variables", "Variáveis", "Variables"), icon: "inventory_2", color: "#c4501b", button: "variable", dynamic: (doc, k) => doc.vars.filter(v => not is_parameter(k, doc, v.id)).map(v => ({type: "data.get", vals: {name: v.id}}))})
+  kit.group("list", {label: t("Lists", "Listas", "Listas"), icon: "format_list_bulleted", color: "#8449c9"})
+  kit.group("record", {label: t("Records", "Fichas", "Fichas"), icon: "contact_page", color: "#0b7f8c"})
+  kit.group("mine", {label: t("My blocks", "Meus blocos", "Mis bloques"), icon: "extension", color: "#b0307c", dynamic: my_calls})
+
+  # ---------- variables ----------
+  kit.define("data.set", {
+    group: "data",
+    say: t("set [name] to (value)", "guardar em [name] o valor (value)", "guardar en [name] el valor (value)"),
+    parts: {name: {field: "name", suggest: t("score", "pontos", "puntos")}, value: {type: "any", value: 0}},
+    look: {icon: "inventory_2"},
+    words: "variable variavel let var",
+    code: {velo: (b, g) => g.assign(g.field(b, "name"), g.loose(b, "value"))},
+  })
+  kit.define("data.change", {
+    group: "data",
+    say: t("add (by) to [name]", "somar (by) em [name]", "sumar (by) a [name]"),
+    parts: {name: {field: "name", suggest: t("score", "pontos", "puntos")}, by: number(1)},
+    words: "change increase mudar aumentar",
+    code: {velo: fn(b, g) {
+      let id = g.field(b, "name")
+      let by = g.loose(b, "by")
+      let name = g.var_ref(id)
+      g.touch(id)
+      let bare = plain_code(by)
+      if RegExp("^-[0-9.]+$").test(bare) { return "{name} -= {bare.slice(1)}" }
+      return "{name} += {by}"
+    }},
+  })
+  kit.define("data.get", {
+    group: "data", gives: "any", hidden: true,
+    say: "[name]",
+    parts: {name: {field: "name", suggest: t("score", "pontos", "puntos")}},
+    label: t("variable", "variável", "variable"),
+    code: {velo: (b, g) => [g.name(b, "name"), ATOM]},
+  })
+
+  # ---------- lists ----------
+  kit.define("list.new", {
+    group: "list", gives: "list",
+    say: t("list with (item*)", "lista com (item*)", "lista con (item*)"),
+    parts: {item: {type: "any", value: ""}},
+    repeat: {item: {start: 3, min: 0, max: 60}},
+    code: {velo: (b, g) => ["[{g.many(b, "item").join(", ")}]", ATOM]},
+  })
+  kit.define("list.range", {
+    group: "list", gives: "list",
+    say: t("list of numbers from (a) to (b)", "lista de números de (a) até (b)", "lista de números de (a) a (b)"),
+    parts: {a: number(1), b: number(10)},
+    code: {velo: (b, g) => ["list({g.at(b, "a", ADD)}..={g.at(b, "b", ADD)})", POST]},
+  })
+  kit.define("list.fill", {
+    group: "list", gives: "list",
+    say: t("list with (x) repeated (n) times", "lista com (x) repetido (n) vezes", "lista con (x) repetido (n) veces"),
+    parts: {x: {type: "any", value: 0}, n: number(5)},
+    code: {velo: (b, g) => ["[{g.loose(b, "x")}] * {g.at(b, "n", MUL + 1)}", MUL]},
+  })
+  kit.define("list.add", {
+    group: "list",
+    say: t("add (x) to the [where] of (list)", "pôr (x) no [where] de (list)", "poner (x) al [where] de (list)"),
+    parts: {x: {type: "any", value: ""}, list: {type: "list"}, where: choice("end", [["end", t("end", "fim", "final")], ["start", t("start", "começo", "principio")]])},
+    words: "append push adicionar incluir",
+    code: {velo: (b, g) => g.field(b, "where") == "start" ? "{g.safe(b, "list")}.insert(0, {g.loose(b, "x")})" : "{g.safe(b, "list")}.append({g.loose(b, "x")})"},
+  })
+  kit.define("list.length", {
+    group: "list", gives: "number",
+    say: t("how many items in (list)", "quantos itens em (list)", "cuántos elementos en (list)"),
+    parts: {list: {type: ["list", "map", "text"]}},
+    words: "length size tamanho",
+    code: {velo: (b, g) => ["len({g.loose(b, "list")})", POST]},
+  })
+  kit.define("list.item", {
+    group: "list", gives: "any",
+    say: t("item (i) of (list)", "item (i) de (list)", "elemento (i) de (list)"),
+    parts: {i: number(1), list: {type: "list"}},
+    code: {velo: (b, g) => ["{g.safe(b, "list")}[{spot(g, b, "i")}]", POST]},
+  })
+  kit.define("list.pick", {
+    group: "list", gives: "any",
+    say: t("the [which] item of (list)", "o [which] item de (list)", "el [which] elemento de (list)"),
+    parts: {list: {type: "list"}, which: choice("random", [["first", t("first", "primeiro", "primer")], ["last", t("last", "último", "último")], ["random", t("random", "sorteado", "sorteado")]])},
+    label: t("first / last / random item", "primeiro / último / item sorteado", "primer / último / elemento sorteado"),
+    code: {velo: fn(b, g) {
+      let w = g.field(b, "which")
+      if w == "random" {
+        g.need("use random")
+        return ["random.choice({g.loose(b, "list")})", POST]
+      }
+      return ["{g.safe(b, "list")}[{w == "first" ? 0 : -1}]", POST]
+    }},
+  })
+  kit.define("list.put", {
+    group: "list",
+    say: t("change item (i) of (list) to (x)", "trocar o item (i) de (list) por (x)", "cambiar el elemento (i) de (list) por (x)"),
+    parts: {i: number(1), list: {type: "list"}, x: {type: "any", value: ""}},
+    code: {velo: (b, g) => "{g.safe(b, "list")}[{spot(g, b, "i")}] = {g.loose(b, "x")}"},
+  })
+  kit.define("list.insert", {
+    group: "list",
+    say: t("insert (x) as item (i) of (list)", "inserir (x) como item (i) de (list)", "insertar (x) como elemento (i) de (list)"),
+    parts: {x: {type: "any", value: ""}, i: number(1), list: {type: "list"}},
+    code: {velo: (b, g) => "{g.safe(b, "list")}.insert({spot(g, b, "i")}, {g.loose(b, "x")})"},
+  })
+  kit.define("list.remove_at", {
+    group: "list",
+    say: t("remove item (i) from (list)", "tirar o item (i) de (list)", "quitar el elemento (i) de (list)"),
+    parts: {i: number(1), list: {type: "list"}},
+    code: {velo: (b, g) => "{g.safe(b, "list")}.remove_at({spot(g, b, "i")})"},
+  })
+  kit.define("list.remove", {
+    group: "list",
+    say: t("remove (x) from (list)", "tirar (x) de (list)", "quitar (x) de (list)"),
+    parts: {x: {type: "any", value: ""}, list: {type: "list"}},
+    code: {velo: (b, g) => "{g.safe(b, "list")}.remove({g.loose(b, "x")})"},
+  })
+  kit.define("list.clear", {
+    group: "list",
+    say: t("empty the list (list)", "esvaziar a lista (list)", "vaciar la lista (list)"),
+    parts: {list: {type: "list"}},
+    code: {velo: (b, g) => "{g.safe(b, "list")}.clear()"},
+  })
+  kit.define("list.has", {
+    group: "list", gives: "bool",
+    say: t("(list) has (x)", "(list) tem (x)", "(list) tiene (x)"),
+    parts: {list: {type: "list"}, x: {type: "any", value: ""}},
+    code: {velo: (b, g) => ["{g.at(b, "x", CMP + 1)} in {g.at(b, "list", CMP + 1)}", CMP]},
+  })
+  kit.define("list.find", {
+    group: "list", gives: "number",
+    say: t("place of (x) in (list)", "lugar de (x) em (list)", "lugar de (x) en (list)"),
+    parts: {x: {type: "any", value: ""}, list: {type: "list"}},
+    tip: t("The first item is 1. Gives 0 when it is not there.", "O primeiro item é 1. Dá 0 quando não encontra.", "El primer elemento es 1. Da 0 cuando no está."),
+    code: {velo: (b, g) => ["{g.safe(b, "list")}.index_of({g.loose(b, "x")}) + 1", ADD]},
+  })
+  kit.define("list.sort", {
+    group: "list", gives: "list",
+    say: t("(list) sorted, [how]", "(list) em ordem, [how]", "(list) en orden, [how]"),
+    parts: {list: {type: "list"}, how: choice("up", [["up", t("smallest first", "menor primeiro", "menor primero")], ["down", t("biggest first", "maior primeiro", "mayor primero")]])},
+    words: "order ordenar ordem",
+    code: {velo: (b, g) => ["sorted({g.loose(b, "list")}{g.field(b, "how") == "down" ? ", reverse: true" : ""})", POST]},
+  })
+  kit.define("list.change", {
+    group: "list", gives: "list",
+    say: t("(list) [how]", "(list) [how]", "(list) [how]"),
+    parts: {list: {type: "list"}, how: choice("shuffled", [["reversed", t("backwards", "de trás para frente", "al revés")], ["shuffled", t("shuffled", "embaralhada", "mezclada")], ["unique", t("without repeats", "sem repetidos", "sin repetidos")]])},
+    label: t("list backwards / shuffled / no repeats", "lista invertida / embaralhada / sem repetidos", "lista al revés / mezclada / sin repetidos"),
+    code: {velo: (b, g) => ["{g.safe(b, "list")}.{g.field(b, "how")}()", POST]},
+  })
+  kit.define("list.sum", {
+    group: "list", gives: "number",
+    say: t("[what] of (list)", "[what] de (list)", "[what] de (list)"),
+    parts: {list: {type: "list"}, what: choice("sum", [["sum", t("sum", "soma", "suma")], ["avg", t("average", "média", "promedio")], ["max", t("biggest", "maior", "mayor")], ["min", t("smallest", "menor", "menor")]])},
+    label: t("sum / average / biggest of a list", "soma / média / maior de uma lista", "suma / promedio / mayor de una lista"),
+    code: {velo: (b, g) => g.field(b, "what") == "avg" ? ["{g.safe(b, "list")}.avg()", POST] : ["{g.field(b, "what")}({g.loose(b, "list")})", POST]},
+  })
+  kit.define("list.part", {
+    group: "list", gives: "list",
+    say: t("items (a) to (b) of (list)", "itens (a) até (b) de (list)", "elementos (a) a (b) de (list)"),
+    parts: {a: number(1), b: number(3), list: {type: "list"}},
+    code: {velo: (b, g) => ["{g.safe(b, "list")}[{spot(g, b, "a")}:{g.at(b, "b", ADD)}]", POST]},
+  })
+  kit.define("list.join", {
+    group: "list", gives: "text",
+    say: t("(list) as text, with (sep) between items", "(list) como texto, com (sep) entre os itens", "(list) como texto, con (sep) entre los elementos"),
+    parts: {list: {type: "list"}, sep: words(", ")},
+    code: {velo: (b, g) => ["join({g.loose(b, "list")}, {g.loose(b, "sep")})", POST]},
+  })
+  kit.define("list.make", {
+    group: "list", gives: "list",
+    say: t("for each [x] in (list) make (value)", "para cada [x] em (list) criar (value)", "para cada [x] en (list) crear (value)"),
+    parts: {x: local("x"), list: {type: ["list", "text"]}, value: {type: "any"}},
+    words: "map mapear comprehension",
+    code: {velo: fn(b, g) {
+      let id = g.field(b, "x")
+      let list = g.at(b, "list", NONE)
+      return g.with_locals([id], () => ["[{g.loose(b, "value")} for {g.var_ref(id)} in {list}]", ATOM])
+    }},
+  })
+  kit.define("list.only", {
+    group: "list", gives: "list",
+    say: t("only each [x] of (list) where (cond)", "só cada [x] de (list) em que (cond)", "solo cada [x] de (list) donde (cond)"),
+    parts: {x: local("x"), list: {type: ["list", "text"]}, cond: {type: "bool"}},
+    words: "filter filtrar",
+    code: {velo: fn(b, g) {
+      let id = g.field(b, "x")
+      let list = g.at(b, "list", NONE)
+      return g.with_locals([id], () => ["[{g.var_ref(id)} for {g.var_ref(id)} in {list} if {g.loose(b, "cond")}]", ATOM])
+    }},
+  })
+
+  # ---------- records ----------
+  kit.define("record.new", {
+    group: "record", gives: "map",
+    say: t("record", "ficha", "ficha"),
+    start_clauses: ["pair", "pair"],
+    clauses: [{id: "pair", many: true, label: t("detail", "dado", "dato"), say: "[key]: (value)", parts: {key: {field: "text", value: "name"}, value: {type: "any", value: ""}}}],
+    words: "map dictionary dicionario mapa objeto",
+    code: {velo: fn(b, g) {
+      let pairs = (b.clauses ?? []).map((c, i) => "{record_key(g.field(b, "key@{i}"))}: {g.loose(b, "value@{i}")}")
+      return ["\{" + pairs.join(", ") + "\}", ATOM]
+    }},
+  })
+  kit.define("record.get", {
+    group: "record", gives: "any",
+    say: t("(key) of (record)", "(key) de (record)", "(key) de (record)"),
+    parts: {key: words("name"), record: {type: "map"}},
+    code: {velo: (b, g) => ["{g.safe(b, "record")}{record_path(b, g)}", POST]},
+  })
+  kit.define("record.set", {
+    group: "record",
+    say: t("in (record) set (key) to (value)", "em (record) guardar (key) com (value)", "en (record) guardar (key) con (value)"),
+    parts: {record: {type: "map"}, key: words("name"), value: {type: "any", value: ""}},
+    code: {velo: (b, g) => "{g.safe(b, "record")}{record_path(b, g)} = {g.loose(b, "value")}"},
+  })
+  kit.define("record.has", {
+    group: "record", gives: "bool",
+    say: t("(record) has (key)", "(record) tem (key)", "(record) tiene (key)"),
+    parts: {record: {type: "map"}, key: words("name")},
+    code: {velo: (b, g) => ["{g.at(b, "key", CMP + 1)} in {g.at(b, "record", CMP + 1)}", CMP]},
+  })
+  kit.define("record.remove", {
+    group: "record",
+    say: t("remove (key) from (record)", "tirar (key) de (record)", "quitar (key) de (record)"),
+    parts: {key: words("name"), record: {type: "map"}},
+    code: {velo: fn(b, g) {
+      g.need("use maps")
+      return "maps.remove({g.loose(b, "record")}, {g.loose(b, "key")})"
+    }},
+  })
+  kit.define("record.list", {
+    group: "record", gives: "list",
+    say: t("all the [what] of (record)", "[what] de (record)", "[what] de (record)"),
+    parts: {record: {type: "map"}, what: choice("keys", [["keys", t("names", "os nomes", "los nombres")], ["values", t("values", "os valores", "los valores")]])},
+    label: t("names / values of a record", "nomes / valores de uma ficha", "nombres / valores de una ficha"),
+    code: {velo: (b, g) => ["{g.field(b, "what")}({g.loose(b, "record")})", POST]},
+  })
+  kit.define("record.each", {
+    group: "record", loops: true,
+    say: t("for each name [k] and value [v] in (record) <do>", "para cada nome [k] e valor [v] em (record) <do>", "para cada nombre [k] y valor [v] en (record) <do>"),
+    parts: {k: local(t("name", "nome", "nombre")), v: local(t("value", "valor", "valor")), record: {type: "map"}},
+    code: {velo: fn(b, g) {
+      let ids = [g.field(b, "k"), g.field(b, "v")]
+      let list = g.loose(b, "record")
+      let body = g.block(b, "do", ids)
+      return "for {g.with_locals(ids, () => ids.map(i => g.var_ref(i)).join(", "))} in {list} {body}"
+    }},
+  })
+
+  # ---------- my blocks ----------
+  kit.define("mine.define", {
+    group: "mine", role: "start", names_block: true,
+    say: t("define [title] receives [param*]", "definir [title] recebe [param*]", "definir [title] recibe [param*]"),
+    parts: {title: {field: "text", value: t("my block", "meu bloco", "mi bloque"), wide: true}, param: {field: "name", bind: "param", suggest: "x"}},
+    repeat: {param: {start: 0, min: 0, max: 12}},
+    tip: t("Makes a new block. Hang its steps under it, and use the new block as many times as you want.", "Cria um bloco novo. Pendure os passos embaixo e use o bloco quantas vezes quiser.", "Crea un bloque nuevo. Cuelga los pasos debajo y usa el bloque cuantas veces quieras."),
+    look: {icon: "extension"},
+    words: "function funcao procedimento procedure",
+    code: {velo: fn(b, g, rest) {
+      let ids = [b.vals["param#{i}"] for i in 0..g.count(b, "param")].filter(x => x != nil)
+      let name = g.ident("fn", b.id, g.field(b, "title"))
+      let body = g.with_locals(ids, () => g.steps(rest))
+      let params = g.with_locals(ids, () => ids.map(i => g.var_ref(i)).join(", "))
+      return "{g.fn_waits(b.id) ? "async " : ""}fn {name}({params}) {g.lang.wrap(body)}"
+    }},
+  })
+  kit.define("mine.give", {
+    group: "mine", role: "end",
+    say: t("give back (value)", "devolver (value)", "devolver (value)"),
+    parts: {value: {type: "any", value: ""}},
+    look: {icon: "keyboard_return"},
+    words: "return retornar",
+    code: {velo: (b, g) => "return {g.loose(b, "value")}"},
+  })
+  let call = (as_value) => ({
+    group: "mine", hidden: true, gives: as_value ? "any" : nil,
+    twin: as_value ? "mine.call" : "mine.ask",
+    label: t("use my block", "usar meu bloco", "usar mi bloque"),
+    say: (b, doc, lang) => call_words(b, doc, lang),
+    parts_for: (b, doc, name) => ({type: "any", value: ""}),
+    waits: (b, g) => g.fn_waits(b.vals.of),
+    code: {velo: fn(b, g) {
+      let d = find(g.doc, b.vals.of)?.block
+      if d == nil { return as_value ? ["nil", ATOM] : g.lang.comment("missing block") }
+      let args = params_of(d).map(p => g.loose(b, "p_" + p)).join(", ")
+      let text = "{g.ident("fn", d.id, g.field(d, "title"))}({args})"
+      if g.fn_waits(d.id) { return as_value ? ["(await {text})", ATOM] : "await {text}" }
+      return as_value ? [text, POST] : text
+    }},
+  })
+  kit.define("mine.call", call(false))
+  kit.define("mine.ask", call(true))
+}
+
+pub fn params_of(def) = [def.vals["param#{i}"] for i in 0..((def.count ?? {}).param ?? 0)].filter(x => x != nil)
+
+pub fn escape_say(s) = str(s).replace(RegExp("[\\\\(\\[<]", "g"), m => "\\" + m)
+
+fn call_words(b, doc, lang) {
+  let d = doc == nil ? nil : find(doc, b.vals.of)?.block
+  if d == nil { return pick(t("a block that no longer exists", "um bloco que não existe mais", "un bloque que ya no existe"), lang) }
+  let title = pick(d.vals.title ?? t("my block", "meu bloco", "mi bloque"), lang)
+  let ps = params_of(d)
+  return escape_say(title) + ps.map(p => " " + escape_say(var_name(doc, p)) + ": (p_" + p + ")").join("")
+}
+
+# The blocks people defined, ready to use: as a step, and as a value when they give something back.
+fn my_calls(doc, kit) {
+  let out = []
+  for s in doc.sheets {
+    for th in s.threads {
+      let d = th.blocks[0]
+      if d.type != "mine.define" { continue }
+      out.push({type: "mine.call", vals: {of: d.id}})
+      var gives = false
+      walk(kit, th.blocks, (b, p) => { if b.type == "mine.give" { gives = true } }, nil, doc)
+      if gives { out.push({type: "mine.ask", vals: {of: d.id}}) }
+    }
+  }
+  return out
+}
+
+# Is this variable only a parameter or a loop variable?
+pub fn is_parameter(kit, doc, id) {
+  var is_local = false
+  var used = false
+  walk_doc(kit, doc, (b, p) => {
+    for n, v in b.vals ?? {} {
+      if v != id { continue }
+      let part = kit.part(b, n, doc)
+      if part.field != "name" { continue }
+      if part.bind == "param" { is_local = true }
+      if b.type == "data.set" { used = true }
+    }
+  })
+  return is_local and not used
+}
+
+let SIMPLE = RegExp("^[A-Za-z_][A-Za-z0-9_]*$")
+let NOT_PLAIN = set("len keys values items length name_ get set has size".split(" "))
+fn record_key(k) = SIMPLE.test(str(k)) ? str(k) : quote(k)
+fn record_path(b, g) {
+  let k = b.slots?.key == nil ? str(g.field(b, "key")) : nil
+  if k != nil and SIMPLE.test(k) and not NOT_PLAIN.has(k) { return ".{k}" }
+  return "[{g.loose(b, "key")}]"
+}

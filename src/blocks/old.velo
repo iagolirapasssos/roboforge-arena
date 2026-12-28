@@ -1,0 +1,213 @@
+# Programs made with the first block editor of RoboForge (Blockly) become VelloScript, and from there blocks
+# of the new editor. A saved workspace is plain data: { blocks: { blocks: [...] }, variables: [...] }.
+
+pub fn isOld(json) = json?.blocks?.blocks != nil
+
+let WORDS = Set(("let var fn return if else while for in break continue match class extends self super true false nil and or not try catch " +
+  "finally throw use as async await enum pub is static extern loop defer yield type new print input len str int float num bool range list " +
+  "dict set abs min max sum round floor ceil sqrt sorted reversed enumerate zip keys values items Error sleep rand copy join split clamp now").split(" "))
+
+let quote = s => '"' + str(s).replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\{", "\\\{").replaceAll("\n", "\\n") + '"'
+let indent = s => s.split("\n").map(l => l == "" ? l : "  " + l).join("\n")
+
+class Old {
+  fn init(json, reserved) {
+    self.names = Map()
+    self.taken = Set()
+    self.reserved = reserved
+    self.vars = Map()       # id -> name
+    for v in json.variables ?? [] { self.vars.set(v.id, v.name) }
+    self.used = []          # variables, in the order of use
+    self.locals = []
+    self.tops = json.blocks.blocks
+  }
+  fn ident(kind, wanted) {
+    let key = kind + ":" + wanted
+    if self.names.has(key) { return self.names.get(key) }
+    var base = str(wanted).trim().replace(RegExp(r"[^\p{L}\p{N}_]+", "gu"), "_")
+    if base == "" or RegExp(r"^\d").test(base) { base = "_" + base }
+    var name = base
+    var i = 2
+    while self.taken.has(name) or WORDS.has(name) or self.reserved.has(name) { name = "{base}_{i}"; i += 1 }
+    self.taken.add(name)
+    self.names.set(key, name)
+    return name
+  }
+  fn variable(field) {
+    let wanted = is_object(field) ? field.name ?? self.vars.get(field.id) ?? field.id : self.vars.get(field) ?? field
+    let name = self.ident("var", wanted)
+    if not self.used.includes(name) and not self.locals.includes(name) { self.used.push(name) }
+    return name
+  }
+  fn local(names, f) {
+    self.locals.push(...names)
+    let r = f()
+    self.locals.splice(self.locals.length - names.length, names.length)
+    return r
+  }
+
+  # The value of an input: [code, strength]. Strengths are the ones of VelloScript's operators.
+  fn pair(b, name, other = "0") {
+    let i = b.inputs?.[name]
+    let v = i?.block ?? i?.shadow
+    return v == nil ? [other, 20] : self.value(v)
+  }
+  fn at(b, name, strength, other = "0") {
+    let [code, s] = self.pair(b, name, other)
+    return s < strength ? "({code})" : code
+  }
+  fn loose(b, name, other = "0") = self.pair(b, name, other)[0]
+  fn binary(b, op, strength, other = "0") = ["{self.at(b, "A", strength, other)} {op} {self.at(b, "B", strength + 1, other)}", strength]
+
+  fn value(b) {
+    let f = b.fields ?? {}
+    match b.type {
+      "math_number" => { return [str(f.NUM ?? 0), f.NUM < 0 ? 14 : 20] }
+      "text" => { return [quote(f.TEXT ?? ""), 20] }
+      "logic_boolean" => { return [f.BOOL == "FALSE" ? "false" : "true", 20] }
+      "logic_negate" => { return ["not " + self.at(b, "BOOL", 7, "true"), 4] }
+      "logic_operation" => { return f.OP == "OR" ? self.binary(b, "or", 2, "false") : self.binary(b, "and", 3, "false") }
+      "logic_compare" => {
+        let op = { EQ: "==", NEQ: "!=", LT: "<", LTE: "<=", GT: ">", GTE: ">=" }?.[f.OP] ?? "=="
+        return ["{self.at(b, "A", 7)} {op} {self.at(b, "B", 7)}", op == "==" or op == "!=" ? 5 : 6]
+      }
+      "math_arithmetic" => {
+        if f.OP == "POWER" { return ["{self.at(b, "A", 18)} ** {self.at(b, "B", 18)}", 15] }
+        let [op, s] = { ADD: ["+", 12], MINUS: ["-", 12], MULTIPLY: ["*", 13], DIVIDE: ["/", 13] }?.[f.OP] ?? ["+", 12]
+        return self.binary(b, op, s)
+      }
+      "math_modulo" => { return ["{self.at(b, "DIVIDEND", 13)} % {self.at(b, "DIVISOR", 14, "1")}", 13] }
+      "math_single" => {
+        let x = self.loose(b, "NUM")
+        return match f.OP {
+          "NEG" => ["-" + self.at(b, "NUM", 18), 14]
+          "ABS" => ["abs({x})", 18]
+          "LN" => ["Math.log({x})", 18]
+          "LOG10" => ["Math.log10({x})", 18]
+          "EXP" => ["Math.exp({x})", 18]
+          "POW10" => ["10 ** " + self.at(b, "NUM", 18), 15]
+          _ => ["sqrt({x})", 18]
+        }
+      }
+      "math_round" => { return ["{ { ROUNDUP: "ceil", ROUNDDOWN: "floor" }?.[f.OP] ?? "round" }({self.loose(b, "NUM")})", 18] }
+      "math_random_int" => { return ["aleatorio({self.loose(b, "FROM", "1")}, {self.loose(b, "TO", "100")})", 18] }
+      "math_constrain" => { return ["clamp({self.loose(b, "VALUE")}, {self.loose(b, "LOW")}, {self.loose(b, "HIGH", "100")})", 18] }
+      "text_join" => {
+        let n = b.extraState?.itemCount ?? Object.keys(b.inputs ?? {}).length
+        let parts = Array.from({ length: n }, (_, i) => {
+          let code = self.loose(b, "ADD{i}", '""')
+          return code.startsWith('"') ? code.slice(1, -1) : "\{" + code + "}"
+        })
+        return ['"' + parts.join("") + '"', 20]
+      }
+      "variables_get" => { return [self.variable(f.VAR), 20] }
+      "procedures_callreturn" => { return [self.call(b), 18] }
+      "rf_distance" => { return ["distancia({f.PORT ?? 1})", 18] }
+      "rf_color" => { return ["cor({f.PORT ?? 1})", 18] }
+      "rf_color_is" => { return ['cor({f.PORT ?? 1}) == {quote(f.COLOR ?? "preto")}', 5] }
+      "rf_light" => { return ["luz({f.PORT ?? 1})", 18] }
+      "rf_touch" => { return ["toque({f.PORT ?? 1})", 18] }
+      "rf_gyro" => { return ["giroscopio()", 18] }
+      "rf_encoder" => { return ["encoder({quote(f.PORT ?? "M1")})", 18] }
+      "rf_remote_connected" => { return ["remotoConectado()", 18] }
+      "rf_remote_x" => { return ["remotoX()", 18] }
+      "rf_remote_y" => { return ["remotoY()", 18] }
+      "rf_remote_button" => { return ["botaoRemoto({quote(f.BTN ?? "A")})", 18] }
+      "rf_remote_value" => { return ["valorRemoto({quote(f.NAME ?? "speed")})", 18] }
+      "rf_time" => { return ["tempo()", 18] }
+      _ => { return ["nil", 20] }
+    }
+  }
+
+  fn call(b) {
+    let e = b.extraState ?? {}
+    let args = (e.params ?? []).map((_, i) => self.loose(b, "ARG{i}", "nil"))
+    return "{self.ident("fn", e.name ?? b.fields?.NAME ?? "f")}({args.join(", ")})"
+  }
+  fn body(b, name) {
+    let code = self.steps(b.inputs?.[name]?.block)
+    return code == "" ? "\{\n}" : "\{\n" + indent(code) + "\n}"
+  }
+  fn steps(first) {
+    let out = []
+    var b = first
+    while b != nil {
+      if b.enabled != false and not b.disabledReasons?.length {
+        let code = self.step(b)
+        if code { out.push(code) }
+      }
+      b = b.next?.block
+    }
+    return out.join("\n")
+  }
+
+  fn step(b) {
+    let f = b.fields ?? {}
+    let e = b.extraState ?? {}
+    match b.type {
+      "rf_forever" => { return "loop " + self.body(b, "DO") }
+      "rf_forward" => { return "frente({self.loose(b, "SPEED", "50")})" }
+      "rf_backward" => { return "tras({self.loose(b, "SPEED", "50")})" }
+      "rf_turn_left" => { return "girarEsquerda({self.loose(b, "SPEED", "50")})" }
+      "rf_turn_right" => { return "girarDireita({self.loose(b, "SPEED", "50")})" }
+      "rf_stop" => { return "parar()" }
+      "rf_motors" => { return "motores({self.loose(b, "L")}, {self.loose(b, "R")})" }
+      "rf_motor" => { return "motor({quote(f.PORT ?? "M1")}, {self.loose(b, "SPEED")})" }
+      "rf_turn_degrees" => { return "girarGraus({self.loose(b, "DEG", "90")}, {self.loose(b, "SPEED", "40")})" }
+      "rf_drive_cm" => { return "andarCm({self.loose(b, "CM", "10")}, {self.loose(b, "SPEED", "50")})" }
+      "rf_servo" => { return "servo({quote(f.PORT ?? "S1")}, {self.loose(b, "ANGLE")})" }
+      "rf_reset_encoders" => { return "zerarEncoders()" }
+      "rf_wait" => { return "esperar({self.loose(b, "MS", "500")})" }
+      "rf_print" => { return "print({self.loose(b, "TEXT", '""')})" }
+      "rf_beep" => { return "bip()" }
+      "rf_led" => { return "led({quote(f.COLOR ?? "verde")})" }
+      "rf_report_victim" => { return "sinalizarVitima()" }
+      "controls_if" => {
+        var code = "if {self.loose(b, "IF0", "false")} {self.body(b, "DO0")}"
+        for i in 1..=(e.elseIfCount ?? 0) { code += " else if {self.loose(b, "IF{i}", "false")} {self.body(b, "DO{i}")}" }
+        return e.hasElse ? code + " else " + self.body(b, "ELSE") : code
+      }
+      "controls_ifelse" => { return "if {self.loose(b, "IF0", "false")} {self.body(b, "DO0")} else {self.body(b, "ELSE")}" }
+      "controls_repeat_ext" => { return "for _ in 0..{self.at(b, "TIMES", 12)} {self.body(b, "DO")}" }
+      "controls_repeat" => { return "for _ in 0..{f.TIMES ?? 10} {self.body(b, "DO")}" }
+      "controls_whileUntil" => {
+        let test = f.MODE == "UNTIL" ? "not " + self.at(b, "BOOL", 7, "false") : self.loose(b, "BOOL", "false")
+        return "while {test} {self.body(b, "DO")}"
+      }
+      "controls_for" => {
+        let i = self.ident("var", self.vars.get(f.VAR?.id) ?? f.VAR?.name ?? "i")
+        let by = self.loose(b, "BY", "1")
+        let head = "for {i} in {self.at(b, "FROM", 12, "1")}..={self.at(b, "TO", 12, "10")}" + (by == "1" ? "" : " step " + by)
+        return self.local([i], () => "{head} {self.body(b, "DO")}")
+      }
+      "controls_flow_statements" => { return f.FLOW == "CONTINUE" ? "continue" : "break" }
+      "variables_set" => { return "{self.variable(f.VAR)} = {self.loose(b, "VALUE")}" }
+      "math_change" => { return "{self.variable(f.VAR)} += {self.loose(b, "DELTA", "1")}" }
+      "procedures_callnoreturn" | "procedures_callreturn" => { return self.call(b) }
+      "procedures_ifreturn" => { return "if {self.loose(b, "CONDITION", "false")} \{\n  return {b.inputs?.VALUE ? self.loose(b, "VALUE", "nil") : ""}\n}" }
+      "procedures_defnoreturn" | "procedures_defreturn" => {
+        let params = (e.params ?? []).map(p => self.ident("var", p.name))
+        return self.local(params, () => {
+          var code = self.steps(b.inputs?.STACK?.block)
+          if b.type == "procedures_defreturn" { code += (code == "" ? "" : "\n") + "return " + self.loose(b, "RETURN", "nil") }
+          return "fn {self.ident("fn", f.NAME ?? "f")}({params.join(", ")}) \{\n{indent(code)}\n}"
+        })
+      }
+      _ => { return "" }
+    }
+  }
+
+  fn program() {
+    let defs = []
+    let main = []
+    for b in self.tops {
+      let code = self.steps(b)
+      if code { (b.type.startsWith("procedures_def") ? defs : main).push(code) }
+    }
+    let vars = self.used.map(n => "var {n} = 0")
+    return [vars.join("\n"), ...defs, ...main].filter(x => x != "").join("\n\n") + "\n"
+  }
+}
+
+# reserved: the names of the robot commands, that a variable must not hide.
+pub fn oldToCode(json, reserved = Set()) = Old(json, reserved).program()

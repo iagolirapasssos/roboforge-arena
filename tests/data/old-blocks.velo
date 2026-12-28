@@ -1,0 +1,84 @@
+# Programs saved by the first block editor of RoboForge (Blockly), to check that they still open.
+let num = n => ({ shadow: { type: "math_number", fields: { NUM: n } } })
+let colorIs = (port, color) => ({ block: { type: "rf_color_is", fields: { PORT: port, COLOR: color } } })
+let not_ = b => ({ block: { type: "logic_negate", inputs: { BOOL: b } } })
+let and_ = (a, b) => ({ block: { type: "logic_operation", fields: { OP: "AND" }, inputs: { A: a, B: b } } })
+let or_ = (a, b) => ({ block: { type: "logic_operation", fields: { OP: "OR" }, inputs: { A: a, B: b } } })
+let motors = (l, r, next) => ({ block: { type: "rf_motors", inputs: { L: num(l), R: num(r) }, ...(next ? { next } : {}) } })
+let forward = (v, next) => ({ block: { type: "rf_forward", inputs: { SPEED: num(v) }, ...(next ? { next } : {}) } })
+let backward = (v, next) => ({ block: { type: "rf_backward", inputs: { SPEED: num(v) }, ...(next ? { next } : {}) } })
+let wait = (ms, next) => ({ block: { type: "rf_wait", inputs: { MS: num(ms) }, ...(next ? { next } : {}) } })
+let turnDeg = (d, v, next) => ({ block: { type: "rf_turn_degrees", inputs: { DEG: num(d), SPEED: num(v) }, ...(next ? { next } : {}) } })
+let turnRight = v => ({ block: { type: "rf_turn_right", inputs: { SPEED: num(v) } } })
+let distLess = (port, cm) => ({ block: { type: "logic_compare", fields: { OP: "LT" }, inputs: { A: { block: { type: "rf_distance", fields: { PORT: port } } }, B: { block: { type: "math_number", fields: { NUM: cm } } } } } })
+let forever = body => ({ blocks: { languageVersion: 0, blocks: [{ type: "rf_forever", x: 30, y: 30, inputs: { DO: body } }] } })
+
+let lineBlocks = forever({
+  block: {
+    type: "controls_if", extraState: { elseIfCount: 1, hasElse: true },
+    inputs: {
+      IF0: and_(colorIs(1, "preto"), not_(colorIs(2, "preto"))), DO0: motors(-5, 40),
+      IF1: and_(colorIs(2, "preto"), not_(colorIs(1, "preto"))), DO1: motors(40, -5),
+      ELSE: forward(40)
+    }
+  }
+})
+
+let sumoBlocks = forever({
+  block: {
+    type: "controls_if", extraState: { elseIfCount: 1, hasElse: true },
+    inputs: {
+      IF0: or_(colorIs(1, "branco"), colorIs(2, "branco")),
+      DO0: backward(70, wait(350, turnDeg(130, 60))),
+      IF1: distLess(1, 90), DO1: forward(100),
+      ELSE: turnRight(35)
+    }
+  }
+})
+
+# ---- phone remote (CapForge app or phone browser) ----
+let rb = (type_, fields) => ({ block: { type: type_, ...(fields ? { fields } : {}) } })
+let arith = (op, a, b) => ({ block: { type: "math_arithmetic", fields: { OP: op }, inputs: { A: a, B: b } } })
+let cmp = (op, a, b) => ({ block: { type: "logic_compare", fields: { OP: op }, inputs: { A: a, B: b } } })
+let n = v => ({ block: { type: "math_number", fields: { NUM: v } } })
+let motorsV = (l, r, next) => ({ block: { type: "rf_motors", inputs: { L: l, R: r }, ...(next ? { next } : {}) } })
+let servoTo = (port, a, next) => ({ block: { type: "rf_servo", fields: { PORT: port }, inputs: { ANGLE: num(a) }, ...(next ? { next } : {}) } })
+let ifThen = (cond, body, next) => ({ block: { type: "controls_if", inputs: { IF0: cond, DO0: body }, ...(next ? { next } : {}) } })
+let X = rb("rf_remote_x")
+let Y = rb("rf_remote_y")
+let remoteBlocks = forever({
+  block: {
+    type: "controls_if", extraState: { elseIfCount: 1, hasElse: true },
+    inputs: {
+      IF0: { block: { type: "logic_negate", inputs: { BOOL: rb("rf_remote_connected") } } },
+      DO0: { block: { type: "rf_stop" } },
+      # the distance sensor brakes: going forward with something closer than 8 cm only turns
+      IF1: and_(distLess(1, 8), cmp("GT", Y, n(0))),
+      DO1: motorsV(arith("DIVIDE", X, n(2)), arith("MINUS", n(0), arith("DIVIDE", X, n(2)))),
+      ELSE: motorsV(arith("ADD", Y, arith("DIVIDE", X, n(2))), arith("MINUS", Y, arith("DIVIDE", X, n(2))))
+    },
+    next: ifThen(rb("rf_remote_button", { BTN: "A" }), servoTo("S2", 40, servoTo("S3", 40)),
+      ifThen(rb("rf_remote_button", { BTN: "B" }), servoTo("S2", -20, servoTo("S3", -20)),
+        ifThen(rb("rf_remote_button", { BTN: "C" }), servoTo("S1", 50),
+          ifThen(rb("rf_remote_button", { BTN: "D" }), servoTo("S1", 0), wait(20)))))
+  }
+})
+
+pub let OLD = { line: lineBlocks, sumo: sumoBlocks, remote: remoteBlocks }
+
+let var_ = name => ({ block: { type: "variables_get", fields: { VAR: { id: name } } } })
+let text = s => ({ shadow: { type: "text", fields: { TEXT: s } } })
+let print_ = (value, next) => ({ block: { type: "rf_print", inputs: { TEXT: value }, ...(next ? { next } : {}) } })
+# variables, loops, functions, text and math
+pub let OLD_ALL = {
+  variables: [{ id: "a", name: "total de voltas" }, { id: "i", name: "i" }, { id: "x", name: "x" }],
+  blocks: { languageVersion: 0, blocks: [
+    { type: "procedures_defreturn", fields: { NAME: "dobro" }, extraState: { params: [{ name: "x", id: "x" }] }, inputs: { RETURN: arith("MULTIPLY", var_("x"), n(2)) } },
+    { type: "variables_set", fields: { VAR: { id: "a" } }, inputs: { VALUE: n(1) }, next: { block: {
+      type: "controls_for", fields: { VAR: { id: "i" } }, inputs: { FROM: num(1), TO: num(5), BY: num(2), DO: { block: { type: "math_change", fields: { VAR: { id: "a" } }, inputs: { DELTA: var_("i") } } } }, next: { block: {
+        type: "controls_whileUntil", fields: { MODE: "UNTIL" }, inputs: { BOOL: cmp("GTE", var_("a"), n(12)), DO: { block: { type: "math_change", fields: { VAR: { id: "a" } }, inputs: { DELTA: num(1) } } } }, next:
+          print_({ block: { type: "text_join", extraState: { itemCount: 2 }, inputs: { ADD0: text("total: "), ADD1: var_("a") } } },
+          print_({ block: { type: "procedures_callreturn", extraState: { name: "dobro", params: ["x"] }, inputs: { ARG0: arith("MINUS", n(10), arith("ADD", n(1), n(2))) } } },
+          print_({ block: { type: "math_single", fields: { OP: "ROOT" }, inputs: { NUM: num(81) } } }))) } } } } }
+  ] }
+}

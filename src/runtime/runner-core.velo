@@ -3,6 +3,7 @@ use "../lang/asyncify" { compileProgram }
 use "./api" { createRobotApi, seeded }
 use "./pyrt" { createPyRuntime }
 use "./pgrt" { createPortugolRuntime }
+use "./vellort" { createVelloRuntime }
 
 pub fn createRunner(post) {
   var snap = nil
@@ -89,7 +90,8 @@ pub fn createRunner(post) {
       __pg: pg.__pg, escreva: pg.escreva, limpa: pg.limpa,
       __ln: n => { line = n },
       __B: id => { block = id },
-      __y: () => { iter += 1; return iter > 200 ? waitUntil(() => true) : nil }
+      __y: () => { iter += 1; return iter > 200 ? waitUntil(() => true) : nil },
+      ...(m.lang == "velloscript" ? createVelloRuntime({ print, wait: ctx.wait }) : {})
     }
     let names = Object.keys(scope).filter(k => RegExp(r"^[A-Za-z_$][\w$]*$").test(k))
     var fn_ = nil

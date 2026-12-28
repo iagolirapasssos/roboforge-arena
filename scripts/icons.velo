@@ -1,11 +1,11 @@
 # Downloads a Material Symbols Rounded font with only the icons this app uses.
-# Run: npm run icons   (scans src/ for icon names)
+# Run: npm run icons   (scans src/ for icon names; the block editor draws its own icons)
 use js "node:fs" { readFileSync, writeFileSync, readdirSync, statSync }
 use js "node:path" { join }
 let known = Set(readFileSync("scripts/data/material-symbols.codepoints", "utf8").split("\n").map(l => l.split(" ")[0]).filter(Boolean))
 let files = []
 let walk = d => {
-  for f in readdirSync(d) { let p = join(d, f); if statSync(p).isDirectory() { walk(p) } else if RegExp(r"\.(velo|js|css|html)$").test(f) { files.push(p) } }
+  for f in readdirSync(d) { let p = join(d, f); if statSync(p).isDirectory() { if f != "cordel" and f != "blocks" { walk(p) } } else if RegExp(r"\.(velo|js|css|html)$").test(f) { files.push(p) } }
 }
 walk("src")
 let used = Set()

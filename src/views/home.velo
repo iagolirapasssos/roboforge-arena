@@ -30,6 +30,7 @@ pub class HomeView {
     root.className = "view home"
     let heroStage = el("div", { class: "hero-stage" })
     let langs = [["extension", t("lang_blocks"), t("home_blocks_desc")],
+      ["bolt", "VelloScript", t("home_vello_desc")],
       ["javascript", "JavaScript", t("home_js_desc")],
       ["code", "Python", t("home_py_desc")],
       ["translate", "Portugol", t("home_pg_desc")]
@@ -44,15 +45,16 @@ pub class HomeView {
       ["shield", t("feat_safe"), t("feat_safe_desc")]
     ]
     let sample = {
+      velloscript: "while true \{\n  if distancia(1) < 30 \{ girarGraus(90) }\n  else \{ frente(60) }\n}",
       python: "while True:\n    if distancia(1) < 30:\n        girarGraus(90)\n    else:\n        frente(60)",
       portugol: "enquanto (verdadeiro) \{\n  se (distancia(1) < 30) \{\n    girarGraus(90)\n  } senao \{\n    frente(60)\n  }\n}",
       javascript: "while (true) \{\n  if (distancia(1) < 30) girarGraus(90);\n  else frente(60);\n}"
     }
-    let codeBox = el("pre", { class: "code-sample" }, sample.python)
+    let codeBox = el("pre", { class: "code-sample" }, sample.velloscript)
     let codeTabs = el("div", { class: "tabs small" }, ...Object.keys(sample).map((k, i) => el("button", { class: "tab" + (i == 0 ? " on" : ""), onclick: e => {
       codeBox.textContent = sample[k]
       codeTabs.querySelectorAll(".tab").forEach(b => b.classList.toggle("on", same(b, e.currentTarget)))
-    } }, k == "javascript" ? "JavaScript" : k == "python" ? "Python" : "Portugol")))
+    } }, { velloscript: "VelloScript", javascript: "JavaScript", python: "Python", portugol: "Portugol" }[k])))
 
     root.replaceChildren(
       el("section", { class: "hero" },
@@ -66,7 +68,7 @@ pub class HomeView {
             el("a", { class: "btn big ghost", href: "#/tournaments" }, ic("emoji_events"), t("home_cta_tournaments")),
             el("a", { class: "btn big ghost", href: "#/docs" }, ic("menu_book"), t("nav_docs"))),
           el("div", { class: "hero-stats" },
-            el("div", {}, el("b", {}, "4"), el("span", {}, t("home_stat_langs"))),
+            el("div", {}, el("b", {}, "5"), el("span", {}, t("home_stat_langs"))),
             el("div", {}, el("b", {}, String(COMPETITIONS.length - 1)), el("span", {}, t("home_stat_modes"))),
             el("div", {}, el("b", {}, "100%"), el("span", {}, t("home_stat_free")))))),
       el("section", { class: "band" },

@@ -1,0 +1,76 @@
+# The VelloScript language for Cordel: how blocks become native VelloScript code.
+use "../core/generate" { indent, strip_marks, ATOM }
+
+let WORDS = set(("let var fn return if else while for in break continue match class extends self super true false nil and or not " +
+  "try catch finally throw use as async await enum pub is static extern loop defer yield type new " +
+  # built-in functions and names of the page: a variable must not hide them
+  "print println input len str int float num bool range list dict set abs min max sum round floor ceil sqrt sorted reversed " +
+  "enumerate zip keys values items assert Error panic sleep repr chr ord hex bin all any filter reduce each copy deepcopy hash " +
+  "exit now rand isnil format debug pi inf nan argv tuple freeze is_int is_float is_str is_list is_map is_fn join split char_list " +
+  "clamp lerp sign fetch_json fetch_text console JSON Math Date Promise Object Array Number String Boolean Symbol Map Set " +
+  "document window navigator localStorage process performance crypto alert prompt math random date json dom pen Pen " +
+  "undefined null this function delete default switch case do const typeof instanceof void with export import eval arguments").split(" "))
+
+# A name in any alphabet becomes a VelloScript name: "my score" -> my_score, "2nd" -> _2nd
+fn velo_ident(name) {
+  var s = str(name).trim().replace(RegExp(r"[^\p{L}\p{N}_]+", "gu"), "_")
+  s = s.replace(RegExp("[\\u0080-\\u00bf\\ue000-\\uf8ff]", "g"), "")
+  if s == "" or s == "_" { s = "value" }
+  if RegExp("^[0-9]").test(s) { s = "_" + s }
+  return s
+}
+
+pub fn quote(s) {
+  let t = strip_marks(s).replaceAll("\\", "\\\\").replaceAll("\"", "\\\"").replaceAll("\{", "\\\{").replaceAll("\}", "\\\}")
+    .replaceAll("\r", "").replaceAll("\n", "\\n").replaceAll("\t", "\\t")
+  return "\"" + t + "\""
+}
+
+fn literal(v, part, g) {
+  let want = part.type ?? "any"
+  if v == true or v == false { return [v ? "true" : "false", ATOM] }
+  if is_int(v) or is_float(v) { return [str(v), v < 0 ? 14 : ATOM] }
+  let s = str(v)
+  if want == "number" or (want == "any" and RegExp("^-?[0-9]+(\\.[0-9]+)?$").test(s.trim())) {
+    let n = Number(s.trim())
+    if Number.isFinite(n) and s.trim() != "" { return [str(n), n < 0 ? 14 : ATOM] }
+  }
+  if want == "bool" { return [s == "true" ? "true" : "false", ATOM] }
+  return [quote(s), ATOM]
+}
+
+pub let velo = {
+  label: "VelloScript",
+  file: ".velo",
+  ident: velo_ident,
+  reserved: n => WORDS.has(n) or n.startsWith("cordel_"),
+  literal: literal,
+  empty_value: (part, g) => match is_list(part.type) ? part.type[0] : part.type {
+    "number" => ["0", ATOM]
+    "text" => ["\"\"", ATOM]
+    "bool" => ["false", ATOM]
+    "list" => ["[]", ATOM]
+    "map" => ["\{\}", ATOM]
+    _ => ["nil", ATOM]
+  },
+  comment: s => s.split("\n").map(l => ("# " + l).trimEnd()).join("\n"),
+  wrap: body => body == "" ? "\{\n\}" : "\{\n" + indent(body) + "\n\}",
+  alone: s => s,
+  unknown: b => ["nil", ATOM],
+  declare: (id, changes) => changes ? "var " : "let ",
+  # with trace: true the program tells the editor which block it is running, and can be paused and stopped
+  step: (b, g) => {
+    let seen = [...keys(g.globals), ...g.locals.flat()]
+    let vars = seen.filter((x, i) => seen.indexOf(x) == i).map(id => "{quote(id)}: {g.var_ref_name(id)}")
+    return "await cordel_run.at({quote(b.id)}, fn() = \{{vars.join(", ")}\})"
+  },
+  finish: (p, g) => {
+    let top = []
+    for k, line in g.needs { top.push(line) }
+    if g.trace { top.push("let cordel_run = window.cordel_run") }
+    let vars = g.early_vars().map(id => "var {g.var_ref(id)} = nil")
+    let helpers = values(g.helpers)
+    let parts = [top.sort((a, b) => a.startsWith("use") == b.startsWith("use") ? (a < b ? -1 : 1) : (a.startsWith("use") ? -1 : 1)).join("\n"), vars.join("\n"), ...helpers, ...p.defs, ...p.main]
+    return parts.filter(x => x != "").join("\n\n") + "\n"
+  },
+}

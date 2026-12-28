@@ -1,0 +1,68 @@
+# Takes some blocks out of a document and keeps the rest of the program together:
+#   a step in the middle goes away and the ones above and below stay joined
+#   what was inside a step that goes away takes its place
+#   a start block goes away and its steps stay where they are, loose
+#   a value goes away and its place is empty again; a calculation that was inside it stays, loose
+use "./doc" { put_thread }
+use "./util" { del }
+
+# gone(type) says which blocks go away. Gives how many went.
+pub fn unplug(doc, gone) {
+  var n = 0
+  for sheet in doc.sheets {
+    let threads = sheet.threads.slice()
+    sheet.threads = []
+    for t in threads {
+      let loose = []
+      let keep = list => {
+        let out = []
+        for b in list {
+          if not gone(b.type) {
+            inside(b)
+            out.push(b)
+            continue
+          }
+          n += 1
+          for v in values(b.slots ?? {}) { save(v) }
+          for inner in values(b.bodies ?? {}) { out.push(...keep(inner)) }
+        }
+        return out
+      }
+      let inside = b => {
+        for k in keys(b.slots ?? {}) {
+          let v = b.slots[k]
+          if gone(v.type) {
+            del(b.slots, k)
+            save(v)
+          } else { inside(v) }
+        }
+        for k in keys(b.bodies ?? {}) { b.bodies[k] = keep(b.bodies[k]) }
+      }
+      # what was in a place that does not exist any more: only calculations are worth keeping
+      let save = v => {
+        if gone(v.type) {
+          n += 1
+          for x in values(v.slots ?? {}) { save(x) }
+          return nil
+        }
+        inside(v)
+        if keys(v.slots ?? {}).length > 0 { loose.push(v) }
+      }
+      t.blocks = keep(t.blocks)
+      if t.blocks.length > 0 { sheet.threads.push(t) }
+      for i, v in loose { put_thread(sheet, t.x + 340, t.y + i * 60, [v]) }
+    }
+  }
+  return n
+}
+# How many blocks of these kinds a document has.
+pub fn count_of(doc, gone) {
+  var n = 0
+  let look = b => {
+    if gone(b.type) { n += 1 }
+    for v in values(b.slots ?? {}) { look(v) }
+    for list in values(b.bodies ?? {}) { for x in list { look(x) } }
+  }
+  for s in doc?.sheets ?? [] { for t in s.threads { for b in t.blocks { look(b) } } }
+  return n
+}

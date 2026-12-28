@@ -1,0 +1,118 @@
+# Reads code back into blocks made by other people. A block that says its code with a template,
+#   say: "move the robot (n) steps"    code: "robot.forward($n)"
+# can be found again in code: the template is read as VelloScript, and compared with the program.
+use "./read" { Reader }
+
+let MARK = "cordelq_"
+let SKIP = ["from", "to", "src", "line"]
+
+# The template of a block, or nil when its code is made by a function.
+pub fn template_of(spec, lang) {
+  let c = spec.code?.[lang]
+  if is_str(c) { return c }
+  if is_list(c) and is_str(c[0]) { return c[0] }
+  if is_map(c) and is_str(c.text) { return c.text }
+  return nil
+}
+
+fn pattern_of(kit, spec) {
+  let text = template_of(spec, "velo")
+  if text == nil or spec.role == "start" or spec.clauses.length > 0 or spec.repeat != nil or spec.standard == true { return nil }
+  let kinds = {}
+  for n in kit.names(kit.make(spec.id)) { kinds[n.n] = n.t }
+  let marked = text.replace(RegExp("\\$~?([a-zA-Z_][a-zA-Z0-9_]*)", "g"), (m, name) => {
+    if kinds[name] == nil { return m }
+    return kinds[name] == "body" ? "\{ {MARK}{name} \}" : MARK + name
+  })
+  try {
+    let r = Reader(marked)
+    if spec.role == "value" { return {spec: spec, kinds: kinds, node: r.only()} }
+    let list = r.program()
+    if list.length != 1 or list[0].t == "raw" { return nil }
+    # only a place to fill in: it would match everything
+    if list[0].t == "do" and list[0].value.t == "name" { return nil }
+    return {spec: spec, kinds: kinds, node: list[0]}
+  } catch e { return nil }
+}
+
+pub fn patterns_of(kit) {
+  let out = {step: [], value: []}
+  for id, spec in kit.blocks {
+    let p = pattern_of(kit, spec)
+    if p != nil { (spec.role == "value" ? out.value : out.step).push(p) }
+  }
+  return out
+}
+
+# Compare. Gives {slots, vals, bodies}, or nil when it is something else.
+pub fn match_pattern(kit, p, node) {
+  let got = {slots: {}, vals: {}, bodies: {}}
+  return same_shape(kit, p, p.node, node, got) ? got : nil
+}
+
+fn same_shape(kit, p, a, n, got) {
+  if is_list(a) {
+    if not is_list(n) { return false }
+    if a.length == 1 and a[0].t == "do" and a[0].value.t == "name" and a[0].value.name.startsWith(MARK) {
+      let name = a[0].value.name.slice(MARK.length)
+      if p.kinds[name] == "body" {
+        got.bodies[name] = n
+        return true
+      }
+    }
+    if a.length != n.length { return false }
+    for i, x in a { if not same_shape(kit, p, x, n[i], got) { return false } }
+    return true
+  }
+  if is_map(a) {
+    if not is_map(n) { return false }
+    if a.t == "name" and a.name.startsWith(MARK) {
+      let name = a.name.slice(MARK.length)
+      if p.kinds[name] == "socket" {
+        if got.slots[name] != nil { return false }
+        got.slots[name] = n
+        return true
+      }
+      let v = match n.t {
+        "num" => n.v
+        "bool" => str(n.v)
+        "name" => n.name
+        _ => nil
+      }
+      return v != nil and keep(kit, p, name, v, got)
+    }
+    for k in set([...keys(a), ...keys(n)]) {
+      if SKIP.includes(k) { continue }
+      if not same_shape(kit, p, a[k], n[k], got) { return false }
+    }
+    return true
+  }
+  if is_str(a) and a.includes(MARK) {
+    if not is_str(n) { return false }
+    # "led_$which" against "led_red"
+    let names = []
+    let escape = s => s.replace(RegExp("[.*+?^$\{\}()|\\[\\]\\\\]", "g"), "\\$&")
+    var re = ""
+    var at = 0
+    for m in a.matchAll(RegExp(MARK + "([a-zA-Z_][a-zA-Z0-9_]*)", "g")) {
+      re += escape(a.slice(at, m.index)) + "([^]*)"
+      names.push(m[1])
+      at = m.index + m[0].length
+    }
+    let m = RegExp("^" + re + escape(a.slice(at)) + "$").exec(n)
+    if m == nil { return false }
+    for i, name in names { if not keep(kit, p, name, m[i + 1], got) { return false } }
+    return true
+  }
+  return a == n
+}
+
+# A value for a field: it must be one that the field can have.
+fn keep(kit, p, name, value, got) {
+  if p.kinds[name] != "field" { return false }
+  let part = p.spec.parts[name] ?? {}
+  if part.field == "choice" and is_list(part.options) and not part.options.some(o => str(o[0]) == str(value)) { return false }
+  if got.vals[name] != nil and got.vals[name] != value { return false }
+  got.vals[name] = value
+  return true
+}

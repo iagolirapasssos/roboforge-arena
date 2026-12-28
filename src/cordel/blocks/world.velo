@@ -1,0 +1,336 @@
+# Things to see: drawing with a pen, building a page. And time, errors, and raw VelloScript code.
+use "./base" { t, choice, number, words, local, plain_code, POST, WEAK }
+use "../core/generate" { ATOM }
+use "../langs/velo" { quote }
+
+let PEN = r"""
+class Pen {
+  fn init(width = 640, height = 480) {
+    self.canvas = dom.create("canvas", {width: width, height: height, style: "max-width:100%;background:#fff;border-radius:12px"})
+    dom.mount(self.canvas)
+    self.ctx = self.canvas.getContext("2d")
+    self.ctx.translate(width / 2, height / 2)
+    self.ctx.scale(1, -1)
+    self.ctx.lineCap = "round"
+    self.ctx.lineWidth = 3
+    self.x = 0
+    self.y = 0
+    self.angle = 90
+    self.down = true
+  }
+  fn go(x, y) {
+    if self.down {
+      self.ctx.beginPath()
+      self.ctx.moveTo(self.x, self.y)
+      self.ctx.lineTo(x, y)
+      self.ctx.stroke()
+    }
+    self.x = x
+    self.y = y
+  }
+  fn forward(steps) { self.go(self.x + steps * Math.cos(self.angle * pi / 180), self.y + steps * Math.sin(self.angle * pi / 180)) }
+  fn turn(degrees) { self.angle -= degrees }
+  fn color(c) {
+    self.ctx.strokeStyle = c
+    self.ctx.fillStyle = c
+  }
+  fn width(w) { self.ctx.lineWidth = w }
+  fn circle(radius, filled) {
+    self.ctx.beginPath()
+    self.ctx.arc(self.x, self.y, abs(radius), 0, 2 * pi)
+    if filled { self.ctx.fill() } else { self.ctx.stroke() }
+  }
+  fn write(s, size = 24) {
+    self.ctx.save()
+    self.ctx.translate(self.x, self.y)
+    self.ctx.scale(1, -1)
+    self.ctx.font = "{size}px system-ui, sans-serif"
+    self.ctx.fillText(str(s), 0, 0)
+    self.ctx.restore()
+  }
+  fn clear() { self.ctx.clearRect(-self.canvas.width, -self.canvas.height, self.canvas.width * 2, self.canvas.height * 2) }
+}
+let pen = Pen()
+""".trim()
+
+fn pen(g, text) {
+  g.need("use dom")
+  g.helper("pen", PEN)
+  return text
+}
+
+pub fn slug(s) {
+  let x = str(s).trim().toLowerCase().replace(RegExp(r"[^\p{L}\p{N}_-]+", "gu"), "-")
+  return x == "" ? "item" : RegExp("^[0-9-]").test(x) ? "n" + x : x
+}
+fn target(b, g, name = "id") = quote("#" + slug(g.field(b, name)))
+
+pub fn install(kit) {
+  kit.group("draw", {label: t("Draw", "Desenhar", "Dibujar"), icon: "brush", color: "#c23a86"})
+  kit.group("page", {label: t("Page", "Página", "Página"), icon: "web", color: "#3a6ea8"})
+  kit.group("time", {label: t("Time and errors", "Tempo e erros", "Tiempo y errores"), icon: "schedule", color: "#5f6b7a"})
+  kit.group("code", {label: t("VelloScript code", "Código VelloScript", "Código VelloScript"), icon: "terminal", color: "#3f4754"})
+
+  # ---------- draw ----------
+  kit.define("draw.move", {
+    group: "draw",
+    say: t("move [way] (steps) steps", "andar para [way] (steps) passos", "avanzar hacia [way] (steps) pasos"),
+    parts: {way: choice("1", [["1", t("forward", "frente", "adelante")], ["-1", t("back", "trás", "atrás")]]), steps: number(100)},
+    look: {icon: "arrow_upward"},
+    words: "turtle tartaruga forward andar",
+    code: {velo: (b, g) => pen(g, "pen.forward({g.field(b, "way") == "-1" ? "-" + g.at(b, "steps", 14) : g.loose(b, "steps")})")},
+  })
+  kit.define("draw.turn", {
+    group: "draw",
+    say: t("turn [way] (degrees) degrees", "virar à [way] (degrees) graus", "girar a la [way] (degrees) grados"),
+    parts: {way: choice("1", [["1", t("right", "direita", "derecha")], ["-1", t("left", "esquerda", "izquierda")]]), degrees: number(90)},
+    look: {icon: "turn_right"},
+    code: {velo: (b, g) => pen(g, "pen.turn({g.field(b, "way") == "-1" ? "-" + g.at(b, "degrees", 14) : g.loose(b, "degrees")})")},
+  })
+  kit.define("draw.go", {
+    group: "draw",
+    say: t("go to x (x) y (y)", "ir para x (x) y (y)", "ir a x (x) y (y)"),
+    parts: {x: number(0), y: number(0)},
+    look: {icon: "my_location"},
+    code: {velo: (b, g) => pen(g, "pen.go({g.loose(b, "x")}, {g.loose(b, "y")})")},
+  })
+  kit.define("draw.pen", {
+    group: "draw",
+    say: t("[state] the pen", "[state] a caneta", "[state] el lápiz"),
+    parts: {state: choice("up", [["up", t("lift", "levantar", "levantar")], ["down", t("lower", "abaixar", "bajar")]])},
+    look: {icon: "edit"},
+    code: {velo: (b, g) => pen(g, "pen.down = {g.field(b, "state") == "down" ? "true" : "false"}")},
+  })
+  kit.define("draw.color", {
+    group: "draw",
+    say: t("draw with the color (color)", "desenhar com a cor (color)", "dibujar con el color (color)"),
+    parts: {color: {type: "text", value: "rgba(224, 69, 123, 1)", editor: "color"}},
+    look: {icon: "palette"},
+    code: {velo: (b, g) => pen(g, "pen.color({g.loose(b, "color")})")},
+  })
+  kit.define("draw.width", {
+    group: "draw",
+    say: t("pen thickness (w)", "espessura da caneta (w)", "grosor del lápiz (w)"),
+    parts: {w: number(5)},
+    look: {icon: "line_weight"},
+    code: {velo: (b, g) => pen(g, "pen.width({g.loose(b, "w")})")},
+  })
+  kit.define("draw.circle", {
+    group: "draw",
+    say: t("draw a [fill] circle of radius (r)", "desenhar um círculo [fill] de raio (r)", "dibujar un círculo [fill] de radio (r)"),
+    parts: {r: number(50), fill: choice("true", [["true", t("filled", "cheio", "relleno")], ["false", t("hollow", "vazado", "vacío")]])},
+    look: {icon: "circle"},
+    code: {velo: (b, g) => pen(g, "pen.circle({g.loose(b, "r")}, {g.field(b, "fill") == "false" ? "false" : "true"})")},
+  })
+  kit.define("draw.write", {
+    group: "draw",
+    say: t("write (what) with size (size)", "escrever (what) com tamanho (size)", "escribir (what) con tamaño (size)"),
+    parts: {what: {type: "any", value: t("Hi", "Oi", "Hola")}, size: number(24)},
+    look: {icon: "title"},
+    code: {velo: (b, g) => pen(g, "pen.write({g.loose(b, "what")}, {g.loose(b, "size")})")},
+  })
+  kit.define("draw.clear", {
+    group: "draw",
+    say: t("clear the drawing", "apagar o desenho", "borrar el dibujo"),
+    look: {icon: "ink_eraser"},
+    code: {velo: (b, g) => pen(g, "pen.clear()")},
+  })
+  kit.define("draw.ink", {
+    group: "draw", gives: "text",
+    say: t("color [c]", "cor [c]", "color [c]"),
+    parts: {c: {field: "color", value: "rgba(224, 69, 123, 1)"}},
+    look: {icon: "palette"}, words: "rgba hex",
+    code: {velo: (b, g) => [quote(g.field(b, "c")), ATOM]},
+  })
+  kit.define("draw.mix", {
+    group: "draw", gives: "text",
+    say: t("color red (r) green (g) blue (b) opacity (a)", "cor vermelho (r) verde (g) azul (b) opacidade (a)", "color rojo (r) verde (g) azul (b) opacidad (a)"),
+    parts: {r: number(255), g: number(120), b: number(0), a: number(1)},
+    words: "rgb rgba",
+    code: {velo: fn(b, g) {
+      let c = ["r", "g", "b", "a"].map(n => g.loose(b, n))
+      if c.some(x => RegExp("[\"'\{\}\\\\?]").test(plain_code(x))) { return ["\"rgba(\" + join([{c.join(", ")}], \", \") + \")\"", 12] }
+      return ["\"rgba({c.map(x => "\{" + x + "\}").join(", ")})\"", ATOM]
+    }},
+  })
+
+  # ---------- page ----------
+  kit.define("page.add", {
+    group: "page",
+    say: t("put a [kind] on the page: (text) named [id]", "pôr na página um [kind]: (text) com o nome [id]", "poner en la página un [kind]: (text) con el nombre [id]"),
+    parts: {
+      kind: choice("h1", [["h1", t("big title", "título grande", "título grande")], ["h2", t("title", "título", "título")], ["p", t("paragraph", "parágrafo", "párrafo")], ["li", t("list item", "item de lista", "elemento de lista")]]),
+      text: {type: "any", value: t("Hello!", "Olá!", "¡Hola!")}, id: {field: "text", value: "title"},
+    },
+    look: {icon: "title"},
+    words: "dom html",
+    code: {velo: fn(b, g) {
+      g.need("use dom")
+      return "dom.mount(dom.create({quote(g.field(b, "kind"))}, \{id: {quote(slug(g.field(b, "id")))}\}, {g.loose(b, "text")}))"
+    }},
+  })
+  kit.define("page.button", {
+    group: "page",
+    say: t("put a button (label) and when it is clicked <do>", "pôr um botão (label) e quando clicarem nele <do>", "poner un botón (label) y cuando lo pulsen <do>"),
+    parts: {label: {type: "any", value: t("Click me", "Clique aqui", "Pulsa aquí")}},
+    look: {icon: "ads_click"},
+    code: {velo: fn(b, g) {
+      g.need("use dom")
+      let label = g.loose(b, "label")
+      let body = g.later(() => g.block(b, "do"))
+      return "dom.mount(dom.create(\"button\", \{on_click: {g.waits_in(b.bodies?.do ?? []) ? "async " : ""}fn() {body}\}, {label}))"
+    }},
+  })
+  kit.define("page.box", {
+    group: "page",
+    say: t("put a box to type in, with the hint (hint), named [id]", "pôr uma caixa para digitar, com a dica (hint), com o nome [id]", "poner una caja para escribir, con la pista (hint), con el nombre [id]"),
+    parts: {hint: words(t("Your name", "Seu nome", "Tu nombre")), id: {field: "text", value: "box"}},
+    look: {icon: "input"},
+    code: {velo: fn(b, g) {
+      g.need("use dom")
+      return "dom.mount(dom.create(\"input\", \{id: {quote(slug(g.field(b, "id")))}, placeholder: {g.loose(b, "hint")}\}))"
+    }},
+  })
+  kit.define("page.typed", {
+    group: "page", gives: "text",
+    say: t("text typed in [id]", "texto digitado em [id]", "texto escrito en [id]"),
+    parts: {id: {field: "text", value: "box"}},
+    code: {velo: fn(b, g) {
+      g.need("use dom")
+      return ["dom.value({target(b, g)})", POST]
+    }},
+  })
+  kit.define("page.change", {
+    group: "page",
+    say: t("change the text of [id] to (text)", "mudar o texto de [id] para (text)", "cambiar el texto de [id] a (text)"),
+    parts: {id: {field: "text", value: "title"}, text: {type: "any", value: ""}},
+    look: {icon: "edit_note"},
+    code: {velo: fn(b, g) {
+      g.need("use dom")
+      return "dom.text({target(b, g)}, {g.loose(b, "text")})"
+    }},
+  })
+  kit.define("page.paint", {
+    group: "page",
+    say: t("paint the [what] of [id] with (color)", "pintar [what] de [id] com (color)", "pintar [what] de [id] con (color)"),
+    parts: {id: {field: "text", value: "title"}, color: {type: "text", value: "rgba(224, 69, 123, 1)", editor: "color"}, what: choice("color", [["color", t("letters", "as letras", "las letras")], ["background", t("background", "o fundo", "el fondo")]])},
+    look: {icon: "format_paint"},
+    code: {velo: fn(b, g) {
+      g.need("use dom")
+      return "dom.css({target(b, g)}, \{{g.field(b, "what")}: {g.loose(b, "color")}\})"
+    }},
+  })
+  kit.define("page.picture", {
+    group: "page",
+    say: t("put the picture at (address)", "pôr a imagem do endereço (address)", "poner la imagen de la dirección (address)"),
+    parts: {address: words("https://")},
+    look: {icon: "image"},
+    code: {velo: fn(b, g) {
+      g.need("use dom")
+      return "dom.mount(dom.create(\"img\", \{src: {g.loose(b, "address")}, style: \"max-width:100%\"\}))"
+    }},
+  })
+  kit.define("page.key", {
+    group: "page", role: "start",
+    say: t("when the key [key] is pressed", "quando apertarem a tecla [key]", "cuando pulsen la tecla [key]"),
+    parts: {key: {field: "key", value: "ArrowUp"}},
+    look: {icon: "keyboard"},
+    code: {velo: fn(b, g, rest) {
+      g.need("use dom")
+      let e = g.fresh("event")
+      let body = g.steps(rest)
+      let inner = "if {e}.key == {quote(g.field(b, "key"))} {g.lang.wrap(body)}"
+      return "dom.on(\"document\", \"keydown\", {g.waits_in(rest) ? "async " : ""}fn({e}) {g.lang.wrap(inner)})"
+    }},
+  })
+
+  # ---------- time and errors ----------
+  kit.define("time.wait", {
+    group: "time", waits: true,
+    say: t("wait (s) seconds", "esperar (s) segundos", "esperar (s) segundos"),
+    parts: {s: number(1)},
+    look: {icon: "hourglass_top"},
+    words: "sleep pause pausa",
+    code: {velo: (b, g) => "await sleep({g.loose(b, "s")})"},
+  })
+  kit.define("time.now", {
+    group: "time", gives: "number",
+    say: t("current [part]", "[part] de agora", "[part] actual"),
+    parts: {part: choice("hour", [["year", t("year", "ano", "año")], ["month", t("month", "mês", "mes")], ["day", t("day", "dia", "día")], ["weekday", t("day of the week", "dia da semana", "día de la semana")], ["hour", t("hour", "hora", "hora")], ["minute", t("minute", "minuto", "minuto")]])},
+    tip: t("In the day of the week, Sunday is 0.", "No dia da semana, domingo é 0.", "En el día de la semana, el domingo es 0."),
+    code: {velo: fn(b, g) {
+      g.need("use date")
+      return ["date.{g.field(b, "part")}(date.now())", POST]
+    }},
+  })
+  kit.define("time.today", {
+    group: "time", gives: "text",
+    say: t("today's date", "data de hoje", "fecha de hoy"),
+    code: {velo: fn(b, g) {
+      g.need("use date")
+      return ["date.format(date.now(), \"DD/MM/YYYY\")", POST]
+    }},
+  })
+  kit.define("time.clock", {
+    group: "time", gives: "number",
+    say: t("clock in milliseconds", "relógio em milissegundos", "reloj en milisegundos"),
+    code: {velo: ["now()", POST]},
+  })
+  kit.define("time.try", {
+    group: "time",
+    say: t("try <do>", "tentar <do>", "intentar <do>"),
+    start_clauses: ["catch"],
+    clauses: [
+      {id: "catch", required: true, label: t("if it fails", "se falhar", "si falla"), say: t("if it fails, the reason is in [error] <do>", "se falhar, o motivo fica em [error] <do>", "si falla, el motivo queda en [error] <do>"), parts: {error: local(t("reason", "motivo", "motivo"))}},
+      {id: "finally", label: t("at the end, always", "no fim, sempre", "al final, siempre"), say: t("at the end, always <do>", "no fim, sempre <do>", "al final, siempre <do>")},
+    ],
+    look: {icon: "health_and_safety"},
+    code: {velo: fn(b, g) {
+      var s = "try {g.block(b, "do")}"
+      for i, c in b.clauses ?? [] {
+        if c == "finally" { s += " finally {g.block(b, "do@{i}")}" }
+        else {
+          let id = b.vals["error@{i}"]
+          let body = g.block(b, "do@{i}", [id])
+          s += " catch {g.with_locals([id], () => g.var_ref(id))} {body}"
+        }
+      }
+      return s
+    }},
+  })
+  kit.define("time.fail", {
+    group: "time", role: "end",
+    say: t("stop with the error (message)", "parar com o erro (message)", "parar con el error (message)"),
+    parts: {message: words(t("Something is wrong", "Algo deu errado", "Algo salió mal"))},
+    look: {icon: "error"},
+    code: {velo: (b, g) => "throw Error({g.loose(b, "message")})"},
+  })
+  kit.define("time.message", {
+    group: "time", gives: "text",
+    say: t("message of the error (error)", "mensagem do erro (error)", "mensaje del error (error)"),
+    parts: {error: {type: "any"}},
+    code: {velo: (b, g) => ["{g.safe(b, "error")}.message", POST]},
+  })
+
+  # ---------- raw code ----------
+  kit.define("code.step", {
+    group: "code",
+    say: "VelloScript [code]",
+    parts: {code: {field: "code", value: ""}},
+    tip: t("Write VelloScript by hand. It goes into the program exactly as typed.", "Escreva VelloScript à mão. Vai para o programa exatamente como digitado.", "Escribe VelloScript a mano. Va al programa exactamente como lo escribes."),
+    look: {icon: "terminal"},
+    waits: (b, g) => str(b.vals?.code ?? "").includes("await ") or g.raw(str(b.vals?.code ?? "")).includes("await "),
+    code: {velo: (b, g) => g.raw(str(g.field(b, "code") ?? "").trimEnd())},
+  })
+  kit.define("code.value", {
+    group: "code", gives: "any",
+    say: "VelloScript [code]",
+    parts: {code: {field: "code", value: "nil", line: true}},
+    label: t("VelloScript value", "valor em VelloScript", "valor en VelloScript"),
+    waits: (b, g) => g.raw(str(b.vals?.code ?? "")).includes("await "),
+    code: {velo: fn(b, g) {
+      let s = g.raw(str(g.field(b, "code") ?? "nil").trim())
+      return [s == "" ? "nil" : s, RegExp("^[A-Za-z0-9_.]+(\\([^()]*\\))?$").test(s) ? POST : WEAK]
+    }},
+  })
+}

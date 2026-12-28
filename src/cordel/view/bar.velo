@@ -1,0 +1,122 @@
+# The bar at the top. opts.bar: false hides it; opts.bar_items adds buttons.
+use "./el" { h, icon, icon_button, clear }
+use "../core/util" { pick }
+use "../core/doc" { read_doc }
+use "../themes" { THEMES }
+
+pub let LANGS = [["en", "English"], ["pt", "Português"], ["es", "Español"]]
+
+pub fn install(ed) {
+  let bar = ed.top
+  let file = h("input", {type: "file", accept: ".cordel,.json,.velo,.vello,application/json,text/plain", hidden: true})
+  file.addEventListener("change", () => {
+    let f = file.files[0]
+    if f == nil { return nil }
+    f.text().then(text => ed.open_text(text, f.name))
+    file.value = ""
+  })
+  ed.root.append(file)
+  ed.open_text = (text, name = "") => {
+    try {
+      if name.endsWith(".velo") or name.endsWith(".vello") or not text.trim().startsWith("\{") { ed.load_code(text, name.replace(RegExp("\\.[a-z]+$"), "")) }
+      else { ed.load(read_doc(text)) }
+      return true
+    } catch e {
+      ed.toast(ed.say("bad_file", e.message), "bad")
+      return false
+    }
+  }
+  # Files dropped on the canvas open too.
+  ed.stage.addEventListener("dragover", e => e.preventDefault())
+  ed.stage.addEventListener("drop", e => {
+    e.preventDefault()
+    let f = e.dataTransfer?.files?.[0]
+    if f != nil { f.text().then(text => ed.open_text(text, f.name)) }
+  })
+  ed.save_file = () => ed.download(ed.file_name(".cordel"), JSON.stringify(ed.save(), nil, 1), "application/json")
+
+  let title = h("button", {type: "button", class: "cd-title"})
+  title.addEventListener("click", () => ed.ask_text(ed.say("project_name"), ed.doc.name, name => ed.change("name", doc => { doc.name = name })))
+  let sheets = h("div", {class: "cd-sheets", role: "tablist"})
+  let undo = icon_button("undo", ed.say("undo"), () => ed.undo())
+  let redo = icon_button("redo", ed.say("redo"), () => ed.redo())
+  let run = h("button", {type: "button", class: "cd-btn main cd-run"})
+  run.addEventListener("click", () => { if ed.run_state == "on" or ed.run_state == "page" or ed.run_state == "paused" { ed.stop() } else { ed.run() } })
+  let more = icon_button("more_vert", ed.say("menu"), () => open_more())
+  let blocks = icon_button("widgets", ed.say("shelf"), () => ed.toggle_shelf(), "cd-only-narrow cd-bopen")
+  let side = icon_button("dock_to_left", ed.say("result"), () => {
+    if ed.side.classList.contains("cd--open") { ed.close_side() } else { ed.open_side(ed.last_side ?? "code") }
+  })
+  ed.on("panel", id => { ed.last_side = id })
+
+  let open_more = () => {
+    let ro = ed.opts.readonly == true
+    let dark = THEMES
+    let items = [
+      ...(ed.opts.menu ?? []).map(x => ({...x, label: pick(x.label, ed.lang), run: () => x.run(ed)})),
+      {label: ed.say("new_project"), icon: "note_add", off: ro, run: () => ed.start_new()},
+      {label: ed.say("open_file") + "...", icon: "folder_open", off: ro, run: () => file.click()},
+      {label: ed.say("save_file"), icon: "save", run: () => ed.save_file()},
+      {label: ed.say("export_picture"), icon: "image", run: () => ed.save_picture()},
+      {line: true},
+      {label: ed.say("tidy"), icon: "cleaning_services", off: ro, run: () => ed.tidy()},
+      {label: ed.say("theme") + "...", icon: "contrast", run: () => ed.menu(more, keys(THEMES).map(t => ({label: ed.say("theme_" + t) == "theme_" + t ? pick(THEMES[t].label ?? t, ed.lang) : ed.say("theme_" + t), on: ed.theme == t, run: () => ed.set_theme(t)})))},
+      {label: ed.say("skin") + "...", icon: "style", run: () => ed.menu(more, ["paper", "solid", "outline", "woodcut", "glass"].map(s => ({label: ed.say("skin_" + s), on: ed.skin == s, run: () => ed.set_skin(s)})))},
+      {label: ed.say("language") + "...", icon: "translate", run: () => ed.menu(more, LANGS.map(l => ({label: l[1], on: ed.lang == l[0], run: () => ed.set_lang(l[0])})))},
+      {label: "{ed.say("sound")}: {ed.say(ed.sound ? "on" : "off")}", icon: ed.sound ? "volume_up" : "volume_off", run: () => {
+        ed.sound = not ed.sound
+        ed.beep("drop")
+        ed.bus.emit("sound", ed.sound)
+      }},
+      {line: true},
+      {label: ed.say("shortcuts"), icon: "keyboard", keys: "?", run: () => ed.show_keys()},
+    ]
+    ed.menu(more, items)
+  }
+
+  let draw_sheets = () => {
+    clear(sheets)
+    ed.doc.sheets.forEach((s, i) => {
+      let b = h("button", {type: "button", role: "tab", class: i == ed.sheet_at ? "on" : "", "aria-selected": i == ed.sheet_at ? "true" : "false"}, s.name)
+      b.addEventListener("click", () => {
+        if i != ed.sheet_at { return ed.go_sheet(i) }
+        if ed.opts.readonly == true { return nil }
+        ed.menu(b, [
+          {label: ed.say("rename_sheet"), icon: "edit", run: () => ed.rename_sheet(i)},
+          {label: ed.say("delete_sheet"), icon: "delete", danger: true, off: ed.doc.sheets.length < 2, run: () => ed.delete_sheet(i)},
+        ])
+      })
+      sheets.append(b)
+    })
+    if ed.opts.readonly != true { sheets.append(icon_button("add", ed.say("new_sheet"), () => ed.add_sheet(), "tiny")) }
+  }
+  let fresh = () => {
+    title.textContent = str(ed.doc.name ?? "") == "" ? ed.say("untitled") : ed.doc.name
+    title.title = ed.say("project_name")
+    undo.disabled = ed.hist.back.length == 0
+    redo.disabled = ed.hist.ahead.length == 0
+    for x in [[undo, "undo"], [redo, "redo"], [more, "menu"], [blocks, "shelf"], [side, "result"]] {
+      x[0].title = ed.say(x[1])
+      x[0].setAttribute("aria-label", ed.say(x[1]))
+    }
+    let on = ["on", "page", "paused"].includes(ed.run_state)
+    run.replaceChildren(icon(on ? "stop" : "play_arrow", 19), h("span", {}, ed.say(on ? "stop" : "run")))
+    draw_sheets()
+  }
+
+  let brand = ed.opts.brand
+  if brand != nil { bar.append(is_str(brand) ? h("b", {class: "cd-brand"}, brand) : brand) }
+  bar.append(blocks, title, sheets, h("span", {class: "cd-grow"}))
+  for x in ed.opts.bar_items ?? [] {
+    let b = h("button", {type: "button", class: "cd-btn small cd-extra", title: pick(x.label, ed.lang)}, icon(x.icon ?? "widgets", 17), h("span", {}, pick(x.label, ed.lang)))
+    b.addEventListener("click", () => x.run(ed, b))
+    ed.on("lang", () => { b.querySelector("span").textContent = pick(x.label, ed.lang) })
+    bar.append(b)
+  }
+  if ed.opts.readonly != true { bar.append(undo, redo) }
+  if is_list(ed.opts.side) and ed.opts.side.includes("run") { bar.append(run) }
+  bar.append(side, more)
+  if not is_list(ed.opts.side) or ed.opts.side.length == 0 { side.remove() }
+  for e in ["change", "load", "sheet", "lang", "run"] { ed.on(e, fresh) }
+  ed.run_state = "off"
+}

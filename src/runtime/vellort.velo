@@ -1,0 +1,33 @@
+# What VelloScript robot programs use besides the robot commands.
+
+pub fn createVelloRuntime({ print, wait }) {
+  let truthy = v => bool(v)
+  # map, filter, each and others for a function that waits: one item at a time, in order.
+  let waiting = {
+    map: async (xs, f) => { let out = []; for [x, i] in enumerate2(xs) { out.push(await f(x, i)) }; return out },
+    filter: async (xs, f) => { let out = []; for [x, i] in enumerate2(xs) { if truthy(await f(x, i)) { out.push(x) } }; return out },
+    each: async (xs, f) => { for [x, i] in enumerate2(xs) { await f(x, i) }; return xs },
+    reduce: async (xs, f, ...first) => {
+      let items = [...xs]
+      var acc = first.length > 0 ? first[0] : items.shift()
+      for x in items { acc = await f(acc, x) }
+      return acc
+    },
+    any: async (xs, f) => { for x in xs { if truthy(await f(x)) { return true } }; return false },
+    all: async (xs, f) => { for x in xs { if not truthy(await f(x)) { return false } }; return true },
+    find: async (xs, f) => { for x in xs { if truthy(await f(x)) { return x } }; return nil },
+    find_index: async (xs, f) => { for [x, i] in enumerate2(xs) { if truthy(await f(x)) { return i } }; return -1 },
+    flat_map: async (xs, f) => { let out = []; for x in xs { out.push(...await f(x)) }; return out },
+    count: async (xs, f) => { var n = 0; for x in xs { if truthy(await f(x)) { n += 1 } }; return n },
+    times: async (n, f) => { for i in 0..n { await f(i) }; return nil }
+  }
+  let same_ = { for_each: "each", forEach: "each", some: "any", every: "all", flatMap: "flat_map" }
+  return {
+    print: (...a) => print(a.map(x => str(x)).join(" ")),
+    sleep: s => wait(Number(s) * 1000),
+    input: () => "",
+    __each: (what, ...a) => waiting[same_?.[what] ?? what](...a)
+  }
+}
+
+fn enumerate2(xs) = [...xs].map((x, i) => [x, i])

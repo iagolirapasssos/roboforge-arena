@@ -1,0 +1,84 @@
+# Zoom buttons and the little map of the whole sheet.
+use "./el" { h, icon_button }
+use "./draw" { look_of }
+use "../core/util" { safe_color }
+
+pub fn install(ed) {
+  let free = {"data-free": true}
+  if ed.opts.zoom != false {
+    let bar = h("div", {class: "cd-zoom", ...free})
+    let fresh = () => bar.replaceChildren(
+      icon_button("remove", ed.say("zoom_out"), () => ed.zoom_by(0.8)),
+      icon_button("fit_screen", ed.say("zoom_fit"), () => ed.fit_all()),
+      icon_button("add", ed.say("zoom_in"), () => ed.zoom_by(1.25)),
+    )
+    fresh()
+    ed.on("lang", fresh)
+    ed.stage.append(bar)
+  }
+  if ed.opts.map == false { return nil }
+  let W = 150
+  let H = 96
+  let c = h("canvas", {class: "cd-map", width: str(W * 2), height: str(H * 2), "aria-hidden": "true", ...free})
+  c.style.width = "{W}px"
+  c.style.height = "{H}px"
+  ed.stage.append(c)
+  var frame = nil
+  var k = 1
+  var ox = 0
+  var oy = 0
+  let draw = () => {
+    frame = nil
+    let b = ed.bounds()
+    let g = c.getContext("2d")
+    g.setTransform(2, 0, 0, 2, 0, 0)
+    g.clearRect(0, 0, W, H)
+    let v = ed.view
+    let see = {x: -v.x / v.z, y: -v.y / v.z, w: ed.stage.clientWidth / v.z, h: ed.stage.clientHeight / v.z}
+    # hidden while everything is on the screen
+    let all = b == nil or (b.x >= see.x and b.y >= see.y and b.x2 <= see.x + see.w and b.y2 <= see.y + see.h)
+    let off = all or ed.stage.clientWidth < 620
+    c.hidden = off
+    if off { return nil }
+    let x1 = min(b.x, see.x)
+    let y1 = min(b.y, see.y)
+    let x2 = max(b.x2, see.x + see.w)
+    let y2 = max(b.y2, see.y + see.h)
+    k = min((W - 10) / (x2 - x1), (H - 10) / (y2 - y1))
+    ox = 5 - x1 * k
+    oy = 5 - y1 * k
+    for t in ed.sheet().threads {
+      let el = ed.drawn[t.id]?.el
+      if el == nil { continue }
+      var y = t.y
+      for kid in el.firstChild.children {
+        if not kid.classList.contains("cd-b") { continue }
+        g.fillStyle = safe_color(kid.style.getPropertyValue("--c")) ?? "#888"
+        g.fillRect(ox + (t.x + 14) * k, oy + (t.y + kid.offsetTop) * k, max(2, kid.offsetWidth * k), max(1.5, kid.offsetHeight * k - 0.6))
+      }
+    }
+    for n in ed.sheet().notes {
+      g.fillStyle = safe_color(n.color) ?? "#ffe9a8"
+      g.fillRect(ox + n.x * k, oy + n.y * k, n.w * k, n.h * k)
+    }
+    g.strokeStyle = window.getComputedStyle(ed.root).getPropertyValue("--cd-accent")
+    g.lineWidth = 1.5
+    g.strokeRect(ox + see.x * k, oy + see.y * k, see.w * k, see.h * k)
+  }
+  let ask = () => { if frame == nil { frame = requestAnimationFrame(draw) } }
+  for e in ["render", "view", "resize", "theme"] { ed.on(e, ask) }
+  let go = e => {
+    let r = c.getBoundingClientRect()
+    let x = (e.clientX - r.left - ox) / k
+    let y = (e.clientY - r.top - oy) / k
+    ed.view.x = ed.stage.clientWidth / 2 - x * ed.view.z
+    ed.view.y = ed.stage.clientHeight / 2 - y * ed.view.z
+    ed.apply_view()
+  }
+  c.addEventListener("pointerdown", e => {
+    e.stopPropagation()
+    c.setPointerCapture(e.pointerId)
+    go(e)
+  })
+  c.addEventListener("pointermove", e => { if e.buttons > 0 { go(e) } })
+}

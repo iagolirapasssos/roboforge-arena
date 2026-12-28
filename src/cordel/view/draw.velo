@@ -1,0 +1,302 @@
+# Draws blocks as cards. A thread is a string; each block hangs on it by a bead.
+#
+# dc is the drawing context: {ed, kit, doc, lang, live, bad, drafts}
+# live: false draws a picture of the block (shelf, palette, dragging) without inputs.
+use "./el" { h, icon, icon_button, fit }
+use "./fields" { FIELDS }
+use "../core/util" { pick, safe_color, safe_image, base_name }
+
+# The look of a block: its group, then its description, then what the person chose for this kind
+# of block in this project (doc.looks), then for this very block.
+pub fn look_of(kit, b, doc = nil) {
+  let g = kit.group_of(b.type)
+  let s = kit.spec(b.type)
+  let base = {color: g?.color ?? "#6b7280", icon: nil}
+  return {...base, ...(g?.look ?? {}), ...(s?.look ?? {}), ...(doc?.looks?.[b.type] ?? {}), ...(b.look ?? {})}
+}
+
+pub fn draw_thread(dc, t, draft) {
+  let el = h("div", {class: "cd-thread" + (draft ? " draft" : ""), role: "tree"})
+  el.dataset.thread = t.id
+  el.style.left = "{t.x}px"
+  el.style.top = "{t.y}px"
+  el.append(draw_list(dc, t.blocks, {kind: "thread", thread: t.id}))
+  return el
+}
+
+# A list of blocks on a string: a thread, or the body of a block.
+pub fn draw_list(dc, blocks, place) {
+  let list = h("div", {class: "cd-list" + (place.kind == "body" ? " in" : ""), role: "group"})
+  list.dataset.list = place.kind
+  if place.block != nil {
+    list.dataset.of = place.block
+    list.dataset.name = place.name
+  }
+  if place.thread != nil { list.dataset.of = place.thread }
+  for i, b in blocks {
+    list.append(draw_block(dc, b))
+    if dc.live and dc.kit.role(b) != "end" and dc.kit.role(b) != "value" { list.append(add_here(dc, b)) }
+  }
+  if blocks.length == 0 {
+    let hint = h("button", {type: "button", class: "cd-empty", tabindex: "-1"}, icon("add", 16), dc.ed.say("drop_here"))
+    if dc.live { hint.addEventListener("click", () => dc.ed.open_palette({at: {to: "body", block: place.block, name: place.name, index: 0}, anchor: hint})) }
+    list.append(hint)
+  }
+  return list
+}
+
+# The small + between two blocks: shows when the mouse is near, opens the quick search right there.
+fn add_here(dc, b) {
+  let plus = h("button", {type: "button", class: "cd-plus", tabindex: "-1", "aria-label": dc.ed.say("add_after"), title: dc.ed.say("add_after")}, icon("add", 14))
+  plus.addEventListener("click", () => dc.ed.open_palette({after: b.id, anchor: plus}))
+  return plus
+}
+
+pub fn draw_block(dc, b) {
+  let kit = dc.kit
+  let spec = kit.spec(b.type)
+  let role = kit.role(b)
+  let gives = kit.gives(b, dc.doc)
+  let out_type = is_list(gives) ? gives[0] : gives
+  let look = look_of(kit, b, dc.doc)
+  let el = h("div", {class: "cd-b {role}", role: "treeitem"})
+  el.dataset.id = b.id ?? ""
+  el.dataset.type = b.type
+  el.style.setProperty("--c", safe_color(look.color) ?? "#6b7280")
+  if look.ink != nil { el.style.setProperty("--ink", safe_color(look.ink) ?? "inherit") }
+  if look.skin != nil { el.dataset.skin = str(look.skin) }
+  if look.size != nil { el.dataset.size = str(look.size) }
+  if look.pattern != nil { el.dataset.pattern = str(look.pattern) }
+  if look.radius != nil { el.style.setProperty("--r", "{clamp(Number(look.radius), 0, 40)}px") }
+  if out_type != nil {
+    let info = kit.types[out_type] ?? kit.types.any
+    el.dataset.form = look.form ?? info.form
+    el.style.setProperty("--t", safe_color(info.color) ?? "#888")
+  }
+  if b.off == true { el.classList.add("cd--off") }
+  if b.fold == true { el.classList.add("cd--fold") }
+  if b.stop == true { el.classList.add("cd--stop") }
+  if spec == nil { el.classList.add("cd--unknown") }
+
+  if role != "value" {
+    let bead = h("span", {class: "cd-bead", title: dc.live ? dc.ed.say("bead") : ""})
+    bead.dataset.bead = "1"
+    el.append(bead)
+  }
+  if b.note != nil and b.note != "" {
+    let n = h("div", {class: "cd-note"}, icon("sticky_note_2", 13), h("span", {}, b.note))
+    if dc.live { n.addEventListener("dblclick", () => dc.ed.edit_note(b.id)) }
+    el.append(n)
+  }
+
+  let card = h("div", {class: "cd-card"})
+  if look.image != nil and safe_image(look.image) { card.style.backgroundImage = "url(\"{str(look.image).replace(RegExp("[\"\\\\\\n]", "g"), "")}\")" }
+  el.append(card)
+
+  # a block may bring its own drawing: look: {draw: fn(ctx) -> element}
+  if is_fn(look.draw) {
+    let own = look.draw({block: b, live: dc.live, lang: dc.lang, editor: dc.ed, part: name => draw_part(dc, b, name), set: (name, v) => dc.ed.set_value(b.id, name, v, false)})
+    if own != nil {
+      card.append(own)
+      return el
+    }
+  }
+
+  let rows = kit.layout(b, dc.lang, dc.doc)
+  let first = {done: false}
+  for ri, row in rows {
+    if b.fold == true and ri > 0 { break }
+    let head = row.items[0]
+    if head.t == "body" {
+      let list = b.bodies?.[head.n] ?? []
+      if dc.live or list.length > 0 { card.append(draw_list(dc, list, {kind: "body", block: b.id, name: head.n})) }
+      else { card.append(h("div", {class: "cd-list in"}, h("div", {class: "cd-empty mini"}))) }
+      continue
+    }
+    let line = h("div", {class: "cd-row" + (row.clause != nil ? " clause" : "")})
+    if ri == 0 and look.icon != nil { line.append(h("span", {class: "cd-emblem"}, icon(look.icon, 17))) }
+    for it in row.items { draw_item(dc, b, it, line) }
+    if ri == 0 { draw_tools(dc, b, spec, line, rows) }
+    if row.clause != nil and dc.live {
+      let c = spec.clauses.find(x => x.id == b.clauses[row.clause])
+      if c?.required != true { line.append(icon_button("close", dc.ed.say("remove_part"), () => dc.ed.remove_clause(b.id, row.clause), "tiny")) }
+    }
+    card.append(line)
+  }
+  if b.fold == true { card.append(h("div", {class: "cd-folded"}, dc.ed.say("folded"))) }
+  return el
+}
+
+fn draw_tools(dc, b, spec, line, rows) {
+  if not dc.live or spec == nil { return nil }
+  let bad = dc.bad[b.id]
+  if bad != nil {
+    let w = h("button", {type: "button", class: "cd-bad", title: bad.join("\n"), "aria-label": bad.join(". ")}, icon("warning", 15))
+    w.addEventListener("click", () => dc.ed.toast(bad.join(" ")))
+    line.append(w)
+  }
+  let has_body = rows.some(r => r.items[0].t == "body")
+  if spec.clauses.length > 0 and b.fold != true {
+    let free = spec.clauses.filter(c => c.many == true or not (b.clauses ?? []).includes(c.id))
+    if free.length > 0 {
+      let add = icon_button("add", dc.ed.say("add_part"), () => {
+        if free.length == 1 { dc.ed.add_clause(b.id, free[0].id) }
+        else { dc.ed.menu(add, free.map(c => ({label: pick(c.label ?? c.id, dc.lang), icon: "add", run: () => dc.ed.add_clause(b.id, c.id)}))) }
+      }, "tiny")
+      line.append(add)
+    }
+  }
+  if has_body {
+    line.append(icon_button(b.fold == true ? "unfold_more" : "unfold_less", dc.ed.say(b.fold == true ? "unfold" : "fold"), () => dc.ed.toggle("fold", [b.id]), "tiny fold"))
+  }
+}
+
+fn draw_item(dc, b, it, line) {
+  match it.t {
+    "word" => { line.append(h("span", {class: "cd-word"}, it.s)) }
+    "count" => {
+      if dc.live {
+        let less = icon_button("remove", dc.ed.say("less"), () => dc.ed.count_part(b.id, it.n, -1), "tiny")
+        let more = icon_button("add", dc.ed.say("more"), () => dc.ed.count_part(b.id, it.n, 1), "tiny")
+        if it.value <= it.min { less.disabled = true }
+        if it.value >= it.max { more.disabled = true }
+        line.append(h("span", {class: "cd-count"}, less, more))
+      }
+    }
+    _ => {
+      if it.sep != nil and it.sep != "" { line.append(h("span", {class: "cd-word"}, it.sep)) }
+      line.append(draw_part(dc, b, it.n, it.t))
+    }
+  }
+}
+
+pub fn draw_part(dc, b, name, kind = "socket") {
+  let part = dc.kit.part(b, name, dc.doc)
+  if part.field != nil or kind == "field" { return draw_field(dc, b, name, part) }
+  return draw_socket(dc, b, name, part)
+}
+
+fn value_of(b, name, part, lang) {
+  let v = b.vals?.[name]
+  return v ?? (is_map(part.value) ? pick(part.value, lang) : part.value)
+}
+
+fn draw_field(dc, b, name, part) {
+  let kind = dc.kit.fields[part.field] ?? FIELDS[part.field] ?? FIELDS.text
+  let el = kind.draw({
+    value: value_of(b, name, part, dc.lang), part: part, live: dc.live, full: dc.full, block: b, name: name, lang: dc.lang, ed: dc.ed, doc: dc.doc,
+    label: base_name(name), set: (v, quiet) => dc.ed.set_value(b.id, name, v, quiet ?? false),
+  })
+  el.dataset.field = name
+  return el
+}
+
+fn draw_socket(dc, b, name, part) {
+  let types = is_list(part.type) ? part.type : [part.type ?? "any"]
+  let info = dc.kit.types[types[0]] ?? dc.kit.types.any
+  let s = h("span", {class: "cd-socket"})
+  s.dataset.socket = name
+  s.dataset.of = b.id ?? ""
+  s.dataset.form = info.form
+  s.style.setProperty("--t", safe_color(info.color) ?? "#888")
+  let inside = b.slots?.[name]
+  if inside != nil {
+    s.classList.add("cd--full")
+    s.append(draw_block(dc, inside))
+    return s
+  }
+  let v = value_of(b, name, part, dc.lang)
+  let types_in = types.some(x => ["number", "text", "any"].includes(x))
+  if part.editor != nil or (dc.kit.fields[types[0]] != nil) {
+    # a socket can use any field as its editor: {type: "text", editor: "color"}
+    let kind = dc.kit.fields[part.editor ?? types[0]] ?? FIELDS[part.editor] ?? FIELDS.text
+    s.classList.add("cd--edit")
+    s.append(kind.draw({value: v, part: part, live: dc.live, full: dc.full, block: b, name: name, lang: dc.lang, ed: dc.ed, doc: dc.doc, label: base_name(name), set: (x, quiet) => dc.ed.set_value(b.id, name, x, quiet ?? false)}))
+    return s
+  }
+  if types.includes("bool") and types.length == 1 {
+    let word = v == true or v == "true" ? "true" : (v == false or v == "false" ? "false" : nil)
+    let label = word == nil ? "?" : dc.ed.say(word)
+    if not dc.live { return with(s, h("span", {class: "cd-fixed"}, label)) }
+    let c = h("button", {type: "button", class: "cd-ask", "aria-label": dc.ed.say("condition")}, label)
+    c.addEventListener("click", () => dc.ed.open_palette({at: {to: "slot", block: b.id, name: name}, anchor: s, want: part.type}))
+    return with(s, c)
+  }
+  if not types_in {
+    if not dc.live { return with(s, h("span", {class: "cd-fixed"}, "")) }
+    let c = h("button", {type: "button", class: "cd-ask", "aria-label": types[0]}, icon("add", 14))
+    c.addEventListener("click", () => dc.ed.open_palette({at: {to: "slot", block: b.id, name: name}, anchor: s, want: part.type}))
+    return with(s, c)
+  }
+  if not dc.live { return with(s, h("span", {class: "cd-fixed"}, str(v ?? ""))) }
+  let i = h("input", {class: "cd-in " + (types.includes("number") and not types.includes("text") ? "number" : "text"), type: "text", value: str(v ?? ""), spellcheck: "false", autocomplete: "off", autocapitalize: "off", "aria-label": base_name(name)})
+  if types.includes("number") and types.length == 1 { i.setAttribute("inputmode", "decimal") }
+  let store = quiet => {
+    let raw = i.value
+    var v2 = raw
+    if types.length == 1 and types[0] == "number" {
+      let t = raw.trim().replace(",", ".")
+      if t != "" and Number.isFinite(Number(t)) { v2 = Number(t) }
+      s.classList.toggle("cd--odd", t != "" and not Number.isFinite(Number(t)))
+    }
+    dc.ed.set_value(b.id, name, v2, quiet)
+  }
+  i.addEventListener("input", () => {
+    fit(i)
+    store(true)
+  })
+  # typing an expression (x * 2 + 1) in a number socket turns it into blocks
+  i.addEventListener("keydown", e => {
+    if e.key == "Enter" {
+      e.preventDefault()
+      e.stopPropagation()
+      if not dc.ed.try_expression(b.id, name, i.value, types) { i.blur() }
+    }
+    if e.key == "Escape" { i.blur() }
+  })
+  i.addEventListener("blur", () => { if types.length == 1 and types[0] == "number" { dc.ed.try_expression(b.id, name, i.value, types) } })
+  let plus = h("button", {type: "button", class: "cd-fx", tabindex: "-1", title: dc.ed.say("pick_value"), "aria-label": dc.ed.say("pick_value")}, icon("add", 13))
+  plus.addEventListener("click", () => dc.ed.open_palette({at: {to: "slot", block: b.id, name: name}, anchor: s, want: part.type}))
+  s.append(i, plus)
+  dc.ed.after_draw(() => fit(i))
+  return s
+}
+fn with(el, kid) {
+  el.append(kid)
+  return el
+}
+
+# The block as a sentence, for screen readers and for the search.
+pub fn sentence(kit, b, lang, doc, deep = true) {
+  let out = []
+  for row in kit.layout(b, lang, doc) {
+    for it in row.items {
+      if it.t == "word" { out.push(it.s) }
+      else if it.t == "socket" or it.t == "field" {
+        let part = kit.part(b, it.n, doc)
+        let inside = b.slots?.[it.n]
+        if inside != nil and deep { out.push(sentence(kit, inside, lang, doc)) }
+        else {
+          let v = value_of(b, it.n, part, lang)
+          if part.field == "choice" {
+            let list = is_fn(part.options) ? part.options(b, doc) : part.options
+            let o = list.find(x => str(x[0]) == str(v))
+            out.push(o == nil ? "" : pick(is_map(o[1]) and o[1].text != nil ? o[1].text : o[1], lang))
+          } else if part.field == "name" { out.push(doc?.vars.find(x => x.id == v)?.name ?? pick(part.suggest ?? "", lang)) }
+          else if is_list(v) { out.push("") }
+          else { out.push(str(v ?? "")) }
+        }
+      }
+    }
+    if row.items[0].t == "body" { break }
+  }
+  return out.filter(x => x != "").join(" ")
+}
+
+# The short name of a kind of block, for the search and the shelf.
+pub fn title_of(kit, type_id, lang, doc = nil, b = nil) {
+  let s = kit.spec(type_id)
+  if s == nil { return type_id }
+  if s.label != nil and not is_fn(s.say) { return pick(s.label, lang) }
+  return sentence(kit, b ?? kit.make(type_id), lang, doc)
+}

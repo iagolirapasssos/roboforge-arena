@@ -1,0 +1,440 @@
+# The editor: one document on the screen. The parts of the editor (menus, shelf, dragging,
+# keyboard, panels) are separate files that add their functions to this object.
+use "./el" { h, icon, icon_button }
+use "./style" { CSS }
+use "./draw" { draw_thread, draw_block, sentence, title_of }
+use "./pop" as pop
+use "./notes" as notes
+use "./actions" as actions
+use "./drag" as drag
+use "./keys" as keys_
+use "./shelf" as shelf
+use "./palette" as palette
+use "./find" as finder
+use "./panels" as panels
+use "./bar" as bar
+use "./map" as map_
+use "../core/bus" { Bus }
+use "../core/history" { History }
+use "../core/check" { check }
+use "../core/generate" { generate }
+use "../core/to_blocks" { code_to_doc }
+use "../core/util" { same, clone, uid, pick }
+use "../core/doc" { new_doc, read_doc, find, walk_doc, fill, var_name, holds }
+use "../words/ui" { ui_word }
+use "../themes" { THEMES, apply_theme }
+
+let style = {el: nil}
+fn need_css() {
+  if style.el != nil and style.el.isConnected { return nil }
+  style.el = document.createElement("style")
+  style.el.dataset.cordel = "1"
+  style.el.textContent = CSS
+  document.head.append(style.el)
+}
+
+pub class Editor {
+  fn init(target, kit, opts = {}) {
+    need_css()
+    self.kit = kit
+    self.opts = {
+      lang: "en", theme: "paper", skin: "paper", readonly: false, drag: "stack", loose: false, grid: 0, sound: false,
+      shelf: true, bar: true, side: ["run", "code", "look", "problems"], map: true, zoom: true, plus: true, language: "velo", ...opts,
+    }
+    self.lang = self.opts.lang
+    self.rtl = self.opts.rtl == true
+    self.bus = Bus()
+    self.hist = History(self.opts.undo ?? 200)
+    self.doc = new_doc()
+    self.sheet_at = 0
+    self.sel = []
+    self.view = {x: 60, y: 40, z: 1}
+    self.drawn = {}
+    self.waiting = []
+    self.off = []
+    self.bad = {}
+    self.recent = []
+    self.sound = self.opts.sound == true
+    self.widths = {}
+    self.build(target)
+    for k, v in self.opts.widths ?? {} { self.set_width(k, v) }
+    pop.install(self)
+    actions.install(self)
+    notes.install(self)
+    palette.install(self)
+    finder.install(self)
+    if self.opts.shelf != false { shelf.install(self) }
+    drag.install(self)
+    keys_.install(self)
+    panels.install(self)
+    map_.install(self)
+    # bar: "own" leaves the place of the bar for the page to fill
+    if self.opts.bar == "own" { self.run_state = "off" } else if self.opts.bar != false { bar.install(self) }
+    self.set_theme(self.opts.theme)
+    self.set_skin(self.opts.skin)
+    if self.opts.doc != nil { self.load(self.opts.doc) }
+    else if self.opts.code != nil { self.load_code(self.opts.code) }
+    else { self.start_new() }
+  }
+
+  # ---------- the page ----------
+  fn build(target) {
+    self.root = h("div", {class: "cd", lang: self.lang, dir: self.rtl ? "rtl" : "ltr"})
+    self.top = h("header", {class: "cd-bar"})
+    self.shelf = h("nav", {class: "cd-shelf", "aria-label": self.say("shelf")})
+    self.world = h("div", {class: "cd-world"})
+    self.stage = h("div", {class: "cd-stage", tabindex: "0", role: "application", "aria-label": "Cordel", "aria-roledescription": "block editor"}, self.world)
+    self.side = h("aside", {class: "cd-side"})
+    self.main = h("div", {class: "cd-main"}, self.shelf, self.stage, self.side)
+    self.over = h("div", {class: "cd-over"})
+    self.toasts = h("div", {class: "cd-toasts"})
+    self.live = h("div", {class: "cd-live", "aria-live": "polite"})
+    self.root.append(self.top, self.main, self.over, self.toasts, self.live)
+    if self.opts.bar == false { self.top.remove() }
+    if self.opts.shelf == false { self.shelf.remove() }
+    target.append(self.root)
+    # the window can change size: some panels hide on small screens
+    if window.ResizeObserver != nil {
+      self.size = new window.ResizeObserver(() => self.resized())
+      self.size.observe(self.root)
+    }
+    self.resized()
+  }
+  fn resized() {
+    let w = self.root.clientWidth
+    self.root.classList.toggle("cd--narrow", w < 820)
+    self.root.classList.toggle("cd--phone", w < 560)
+    self.bus.emit("resize")
+  }
+  # How wide a part is, in pixels: "rail", "drawer" or "side". nil gives the first size back.
+  fn set_width(what, px) {
+    if not ["rail", "drawer", "side"].includes(what) { return nil }
+    if px == nil or not Number.isFinite(Number(px)) {
+      Reflect.deleteProperty(self.widths, what)
+      self.root.style.removeProperty("--cd-w-" + what)
+    } else {
+      self.widths[what] = clamp(round(Number(px)), 40, 4000)
+      self.root.style.setProperty("--cd-w-" + what, "{self.widths[what]}px")
+    }
+  }
+  # Listeners outside the editor's own elements, removed by destroy().
+  fn listen(target, name, f, capture = false) {
+    target.addEventListener(name, f, capture)
+    self.off.push(() => target.removeEventListener(name, f, capture))
+  }
+  fn destroy() {
+    self.bus.emit("destroy")
+    for f in self.off { f() }
+    if self.size != nil { self.size.disconnect() }
+    self.root.remove()
+  }
+
+  fn say(key, n = nil, k = nil) = ui_word(key, self.lang, n, k)
+  fn on(name, f) = self.bus.on(name, f)
+
+  fn set_theme(name) {
+    self.theme = name
+    apply_theme(self.root, name)
+    self.bus.emit("theme", name)
+  }
+  fn set_skin(name) {
+    self.skin = name
+    self.root.dataset.skin = name
+  }
+  fn set_lang(lang) {
+    self.lang = lang
+    self.root.setAttribute("lang", lang)
+    self.redraw()
+    self.bus.emit("lang", lang)
+  }
+
+  # ---------- the document ----------
+  fn sheet() = self.doc.sheets[clamp(self.sheet_at, 0, self.doc.sheets.length - 1)]
+
+  fn start_new() {
+    let d = new_doc()
+    if self.opts.starter != nil {
+      # the blocks a new project starts with
+      d.sheets[0].threads.push({id: uid("t"), x: 40, y: 40, blocks: [self.kit.make(self.opts.starter)]})
+    } else if self.kit.spec("start.run") != nil { d.sheets[0].threads.push({id: uid("t"), x: 40, y: 40, blocks: [self.kit.make("start.run")]}) }
+    self.load(d)
+  }
+  fn load(data) {
+    let d = read_doc(data)
+    if self.dragging != nil and self.dragging() { self.cancel_drag() }
+    walk_doc(self.kit, d, (b, p) => { if p.kind == "thread" { fill(self.kit, d, b, self.lang) } })
+    self.doc = d
+    self.sheet_at = 0
+    self.sel = []
+    self.redraw()
+    self.hist.start(JSON.stringify(self.doc))
+    self.bus.emit("load", d)
+    self.bus.emit("change", {label: "load"})
+    self.look_at_start()
+  }
+  fn load_code(code, name = "") {
+    let d = code_to_doc(self.kit, code, name)
+    self.load(d)
+    self.tidy(true)
+    self.hist.start(JSON.stringify(self.doc))
+    self.look_at_start()
+  }
+  fn save() = clone(self.doc)
+  # The program in a language: "velo" by default. {code, map, missing}
+  fn generate(lang = nil, opts = {}) = generate(self.kit, self.doc, lang ?? self.opts.language, {loose: self.opts.loose, words: self.lang, ...opts})
+  fn code(lang = nil) = self.generate(lang).code
+
+  # Change the document. f gets the document and changes it; the rest (undo, drawing, code) is automatic.
+  # tag: changes with the same tag, one after the other, are one step of undo.
+  # quiet: the screen already shows this change (someone is typing in a block).
+  fn change(label, f, tag = nil, quiet = false) {
+    if self.opts.readonly == true { return false }
+    f(self.doc)
+    self.commit(label, tag, quiet)
+    return true
+  }
+  fn commit(label, tag = nil, quiet = false) {
+    let made = self.hist.push(JSON.stringify(self.doc), label, tag)
+    self.render(quiet)
+    if made { self.bus.emit("change", {label: label}) }
+  }
+  fn undo() { self.jump(self.hist.undo()) }
+  fn redo() { self.jump(self.hist.redo()) }
+  fn jump(step) {
+    if step == nil or self.opts.readonly == true { return nil }
+    self.doc = JSON.parse(step.text)
+    self.sheet_at = min(self.sheet_at, self.doc.sheets.length - 1)
+    self.sel = self.sel.filter(id => find(self.doc, id) != nil)
+    self.render()
+    self.bus.emit("change", {label: "undo"})
+  }
+
+  fn set_value(id, name, value, quiet) {
+    self.change("edit", doc => {
+      let b = find(doc, id)?.block
+      if b != nil { b.vals[name] = value }
+    }, "{id}/{name}", quiet)
+    if not quiet { self.focus_part(id, name) }
+  }
+
+  # The kit changed while the editor is open: new blocks, other looks.
+  fn refresh_kit() {
+    self.redraw()
+    self.bus.emit("kit")
+    self.bus.emit("change", {label: "kit"})
+  }
+
+  # ---------- drawing ----------
+  fn after_draw(f) { self.waiting.push(f) }
+  fn flush() {
+    let list = self.waiting
+    self.waiting = []
+    for f in list { f() }
+  }
+  fn dc(live = true) = {ed: self, kit: self.kit, doc: self.doc, lang: self.lang, live: live and self.opts.readonly != true, bad: live ? self.bad_words() : {}}
+  fn bad_words() {
+    let out = {}
+    for id, list in self.bad { out[id] = list.map(x => bad_text(self, x)) }
+    return out
+  }
+  # Things that change how any block is drawn: names of variables, blocks people defined, the looks.
+  fn stamp() {
+    let defs = []
+    for s in self.doc.sheets {
+      for t in s.threads {
+        let d = t.blocks[0]
+        if self.kit.spec(d.type)?.names_block == true { defs.push([d.id, d.vals, d.count]) }
+      }
+    }
+    return JSON.stringify([self.doc.vars, defs, self.lang, self.doc.looks])
+  }
+  fn redraw() {
+    self.drawn = {}
+    self.world.replaceChildren()
+    self.render()
+  }
+  fn render(quiet = false) {
+    let sheet = self.sheet()
+    self.bad = check(self.kit, self.doc, self.opts.loose == true)
+    let stamp = self.stamp()
+    let typing = document.activeElement?.closest?.(".cd-thread")?.dataset.thread
+    let here = {}
+    let dc = self.dc()
+    for t in sheet.threads {
+      here[t.id] = true
+      var warn = ""
+      let text = JSON.stringify(t.blocks)
+      for id, list in self.bad { if text.includes(id) { warn += id + list.map(x => x.key).join(",") } }
+      let key = text + stamp + warn
+      let old = self.drawn[t.id]
+      if old != nil and (old.key == key or (quiet and typing == t.id)) {
+        old.key = key
+        old.el.style.left = "{t.x}px"
+        old.el.style.top = "{t.y}px"
+        if quiet and old.warn != warn { self.mark_bad(old.el, dc) }
+        old.warn = warn
+        continue
+      }
+      let el = draw_thread(dc, t, self.is_draft(t))
+      if old != nil { old.el.replaceWith(el) } else { self.world.append(el) }
+      self.drawn[t.id] = {el: el, key: key, warn: warn}
+    }
+    for id in keys(self.drawn) {
+      if here[id] != true {
+        self.drawn[id].el.remove()
+        Reflect.deleteProperty(self.drawn, id)
+      }
+    }
+    self.draw_notes()
+    self.flush()
+    self.show_sel()
+    self.bus.emit("render")
+  }
+  # While someone types, the block is not drawn again: only its warning sign changes.
+  fn mark_bad(el, dc) {
+    for b in el.querySelectorAll(".cd-b") {
+      let now_ = dc.bad[b.dataset.id]
+      b.classList.toggle("cd--warned", now_ != nil)
+    }
+  }
+  fn is_draft(t) = self.opts.loose != true and self.kit.role(t.blocks[0]) != "start" and self.kit.spec("start.run") != nil
+
+  fn el_of(id) = id == nil ? nil : self.world.querySelector(".cd-b[data-id=\"{id}\"]")
+  fn block(id) = find(self.doc, id)?.block
+  fn focus_part(id, name) {
+    let el = self.el_of(id)
+    if el == nil { return nil }
+    let box = [...el.querySelectorAll("[data-field], [data-socket]")].find(x => (x.dataset.field ?? x.dataset.socket) == name and same(x.closest(".cd-b"), el))
+    let target = box?.matches("input, button, textarea") ? box : box?.querySelector("input, button, textarea")
+    if target != nil { target.focus({preventScroll: true}) }
+  }
+
+  # ---------- selection ----------
+  fn select(ids, opts = {}) {
+    let list = is_list(ids) ? ids : (ids == nil ? [] : [ids])
+    self.sel = opts.add == true ? [...self.sel.filter(x => not list.includes(x)), ...list.filter(x => opts.toggle != true or not self.sel.includes(x))] : list
+    self.show_sel()
+    self.bus.emit("select", self.sel.slice())
+    if opts.show == true and self.sel.length > 0 { self.show(self.sel.at(-1)) }
+    if opts.speak == true and self.sel.length == 1 {
+      let b = self.block(self.sel[0])
+      if b != nil { self.tell(sentence(self.kit, b, self.lang, self.doc)) }
+    }
+  }
+  fn show_sel() {
+    for e in self.world.querySelectorAll(".cd-b.cd--sel") { e.classList.remove("cd--sel") }
+    for id in self.sel {
+      let e = self.el_of(id)
+      if e != nil {
+        e.classList.add("cd--sel")
+        e.setAttribute("aria-selected", "true")
+      }
+    }
+  }
+  # The selected blocks without the ones inside other selected blocks, in the order of the document.
+  fn picked() {
+    let out = []
+    let ids = set(self.sel)
+    walk_doc(self.kit, self.doc, (b, p) => {
+      if ids.has(b.id) {
+        out.push(b)
+        return false
+      }
+    })
+    return out
+  }
+
+  # ---------- moving around ----------
+  fn apply_view() {
+    let v = self.view
+    self.world.style.transform = "translate({v.x}px, {v.y}px) scale({v.z})"
+    self.stage.style.setProperty("--gx", "{v.x}px")
+    self.stage.style.setProperty("--gy", "{v.y}px")
+    self.stage.style.setProperty("--gz", "{24 * v.z}px")
+    self.bus.emit("view", v)
+  }
+  fn to_world(cx, cy) {
+    let r = self.stage.getBoundingClientRect()
+    return {x: (cx - r.left - self.view.x) / self.view.z, y: (cy - r.top - self.view.y) / self.view.z}
+  }
+  fn pan(dx, dy) {
+    self.view.x += dx
+    self.view.y += dy
+    self.apply_view()
+  }
+  fn zoom_at(z, cx, cy) {
+    let v = self.view
+    let r = self.stage.getBoundingClientRect()
+    let nz = clamp(z, 0.25, 3)
+    let px = cx - r.left
+    let py = cy - r.top
+    v.x = px - (px - v.x) * nz / v.z
+    v.y = py - (py - v.y) * nz / v.z
+    v.z = nz
+    self.apply_view()
+  }
+  fn zoom_by(f) {
+    let r = self.stage.getBoundingClientRect()
+    self.zoom_at(self.view.z * f, r.left + r.width / 2, r.top + r.height / 2)
+  }
+  # The box around everything, in world units.
+  fn bounds() {
+    var b = nil
+    for t in self.sheet().threads {
+      let el = self.drawn[t.id]?.el
+      if el == nil { continue }
+      b = join_box(b, t.x, t.y, el.offsetWidth, el.offsetHeight)
+    }
+    for n in self.sheet().notes { b = join_box(b, n.x, n.y, n.w, n.h) }
+    return b
+  }
+  fn fit_all() {
+    let b = self.bounds()
+    if b == nil { return nil }
+    let w = self.stage.clientWidth
+    let hh = self.stage.clientHeight
+    let z = clamp(min((w - 80) / max(1, b.x2 - b.x), (hh - 80) / max(1, b.y2 - b.y)), 0.25, 1.2)
+    self.view = {z: z, x: (w - (b.x2 - b.x) * z) / 2 - b.x * z, y: (hh - (b.y2 - b.y) * z) / 2 - b.y * z}
+    self.apply_view()
+  }
+  fn look_at_start() {
+    let b = self.bounds()
+    let phone = self.root.classList.contains("cd--phone")
+    let z = phone ? 0.85 : 1
+    self.view = {z: z, x: 34 - (b?.x ?? 0) * z, y: 26 - (b?.y ?? 0) * z}
+    self.apply_view()
+  }
+  # Move the view just enough to see a block.
+  fn show(id) {
+    var el = self.el_of(id)
+    if el == nil {
+      let p = find(self.doc, id)
+      if p == nil { return nil }
+      let i = self.doc.sheets.findIndex(s => s.id == p.sheet.id)
+      if i != self.sheet_at { self.go_sheet(i) }
+      el = self.el_of(id)
+      if el == nil { return nil }
+    }
+    let r = el.getBoundingClientRect()
+    let s = self.stage.getBoundingClientRect()
+    let m = 40
+    var dx = 0
+    var dy = 0
+    if r.left < s.left + m { dx = s.left + m - r.left } else if r.right > s.right - m and r.width < s.width - 2 * m { dx = s.right - m - r.right }
+    if r.top < s.top + m { dy = s.top + m - r.top } else if r.top + min(r.height, 60) > s.bottom - m { dy = s.bottom - m - r.top - min(r.height, 60) }
+    if dx != 0 or dy != 0 { self.pan(dx, dy) }
+  }
+  fn go_sheet(i) {
+    self.sheet_at = i
+    self.sel = []
+    self.redraw()
+    self.look_at_start()
+    self.bus.emit("sheet", i)
+  }
+}
+
+fn bad_text(ed, x) = ed.say(x.key, x.n)
+fn join_box(b, x, y, w, hh) {
+  if b == nil { return {x: x, y: y, x2: x + w, y2: y + hh} }
+  return {x: min(b.x, x), y: min(b.y, y), x2: max(b.x2, x + w), y2: max(b.y2, y + hh)}
+}

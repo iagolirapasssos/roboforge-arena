@@ -1,0 +1,47 @@
+# Cordel: a block editor toolkit written in VelloScript.
+#
+#   use "./cordel/cordel" as cordel
+#
+#   let editor = cordel.mount("#app", {lang: "pt"})
+#   editor.on("change", fn(e) { print(editor.code()) })
+use "./view/editor" { Editor }
+use "./kit" { standard_kit, empty_kit }
+use "./langs/simple" as simple
+use "./themes" as themes
+use "./core/generate" as gen
+use "./core/doc" as docs
+use "./core/check" as checks
+use "./core/to_blocks" as reader
+use "./core/kit" as kits
+use "./view/fields" as fields
+use "./view/icons" { ICONS }
+
+pub let version = "1.0.0"
+
+# Put an editor inside an element ("#app" or an element). See docs/api.md for the options.
+# kit: the blocks to offer (default: the standard kit).
+pub fn mount(target, options = {}) {
+  let el = is_str(target) ? document.querySelector(target) : target
+  if el == nil { throw Error("Cordel: there is no element {target}") }
+  let kit = options.kit ?? standard_kit()
+  let packs = options.packs ?? []
+  for p in is_list(packs) ? packs : [packs] { kit.load(p) }
+  return Editor(el, kit, options)
+}
+
+# ---------- making your own blocks ----------
+pub fn kit() = standard_kit()
+pub fn new_kit(name = "mine") = empty_kit(name)
+# Another language for the code: see langs/simple.velo
+pub fn simple_language(options = {}) = simple.simple_language(options)
+pub fn theme(name, colors) = themes.theme(name, colors)
+pub fn icon(name, path) { ICONS[name] = path }
+
+# ---------- without a screen ----------
+pub fn new_doc(name = "") = docs.new_doc(name)
+pub fn open_doc(data) = docs.read_doc(data)
+# A document into code. {code, map}
+pub fn to_code(doc, options = {}) = gen.generate(options.kit ?? standard_kit(), docs.read_doc(doc), options.language ?? "velo", options)
+# VelloScript code into a document.
+pub fn from_code(code, options = {}) = reader.code_to_doc(options.kit ?? standard_kit(), code, options.name ?? "")
+pub fn problems(doc, options = {}) = checks.check(options.kit ?? standard_kit(), docs.read_doc(doc), options.loose == true)

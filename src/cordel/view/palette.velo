@@ -1,0 +1,229 @@
+# Quick add: press / and type. It finds blocks by their words in any language, fills in the
+# numbers and texts you type ("repeat 5", "say 'hi'"), and understands VelloScript code.
+use "./el" { h, icon }
+use "./draw" { draw_block, sentence, title_of, look_of }
+use "../core/util" { plain, pick, clone }
+use "../core/doc" { with_ids, find }
+use "../core/to_blocks" { code_to_doc, expression_to_block }
+
+pub fn install(ed) {
+  let kit = ed.kit
+
+  # Everything that can be added: {type, vals, label, words, group}
+  ed.catalog = () => {
+    let out = []
+    let seen = set([])
+    for g in kit.groups {
+      if g.hidden == true { continue }
+      let list = [...(g.blocks ?? []), ...(g.dynamic != nil ? g.dynamic(ed.doc, kit) : [])]
+      for x in list {
+        let item = is_str(x) ? {type: x} : x
+        let s = kit.spec(item.type)
+        if s == nil or (s.hidden == true and is_str(x)) { continue }
+        let b = kit.make(item.type, item.vals ?? {})
+        let label = is_fn(s.say) or item.type == "data.get" ? sentence(kit, b, ed.lang, ed.doc) : title_of(kit, item.type, ed.lang)
+        let words = ["en", "pt", "es"].map(l => pick(s.words, l) + " " + pick(s.label, l) + " " + (is_fn(s.say) ? "" : pick(s.say, l).replace(RegExp("[()\\[\\]<>*]", "g"), " "))).join(" ")
+        out.push({item: item, label: label, group: g, hay: plain(label), more: plain(words + " " + pick(g.label, ed.lang) + " " + item.type), role: s.role, gives: kit.gives(b, ed.doc), twin: s.twin})
+      }
+    }
+    for s in ed.snippets() { out.push({snippet: s, label: s.name, group: {icon: "bookmark", color: "#8a6d1f"}, hay: plain(s.name), more: "", role: "any"}) }
+    return out
+  }
+
+  # How well does a query match? Higher is better, 0 is no match.
+  let score = (c, words) => {
+    if words.length == 0 { return 1 }
+    var total = 0
+    for w in words {
+      var s = 0
+      let at = c.hay.indexOf(w)
+      if at == 0 { s = 12 } else if at > 0 and " (".includes(c.hay.charAt(at - 1)) { s = 9 } else if at > 0 { s = 5 }
+      if s == 0 {
+        let m = c.more.indexOf(w)
+        if m == 0 or (m > 0 and c.more.charAt(m - 1) == " ") { s = 4 } else if m > 0 { s = 2 }
+      }
+      if s == 0 { return 0 }
+      total += s
+    }
+    return total - c.hay.length / 200
+  }
+
+  # Do the values that were typed have a place in this block?
+  let takes = (c, vals) => {
+    if vals.length == 0 or c.item == nil { return 0 }
+    let holes = kit.names(kit.make(c.item.type, {}), ed.doc)
+    let fits_ = v => holes.some(p => {
+      let part = kit.part(kit.make(c.item.type, {}), p.n, ed.doc)
+      let t = part.field ?? part.type ?? "any"
+      return (is_list(t) ? t : [t]).includes(is_str(v) ? "text" : "number")
+    })
+    return vals.every(fits_) ? 6 : (holes.length > 0 ? 0 : -3)
+  }
+
+  # Split what was typed: words to search with, and values to fill in.
+  let read_query = q => {
+    let values_ = []
+    let rest = q.replace(RegExp("\"([^\"]*)\"|'([^']*)'|(?<![\\p\{L\}\\w])(-?[0-9]+(?:[.,][0-9]+)?)(?![\\p\{L\}\\w])", "gu"), (m, a, b, n) => {
+      values_.push(n != nil ? Number(n.replace(",", ".")) : a ?? b ?? "")
+      return " "
+    })
+    return {words: plain(rest).split(RegExp("\\s+")).filter(x => x != ""), values: values_}
+  }
+
+  let make = (c, vals) => {
+    if c.snippet != nil { return ed.unpack(c.snippet.pack, ed.doc) }
+    let b = kit.make(c.item.type, clone(c.item.vals ?? {}))
+    # put the typed values in the first places where they fit
+    let holes = kit.names(b, ed.doc)
+    for v in vals {
+      let want = is_str(v) ? ["text", "any"] : ["number", "any", "text"]
+      let i = holes.findIndex(p => {
+        let part = kit.part(b, p.n, ed.doc)
+        let types = part.field != nil ? [part.field] : (is_list(part.type) ? part.type : [part.type ?? "any"])
+        return want.some(t => types.includes(t))
+      })
+      if i < 0 { break }
+      b.vals[holes[i].n] = v
+      holes.splice(0, i + 1)
+    }
+    return [b]
+  }
+
+  # opts: {at: place, after: block id, anchor, want: type of the socket}
+  ed.open_palette = (opts = {}) => {
+    if ed.opts.readonly == true { return nil }
+    let place = opts.at ?? (opts.after != nil ? ed.after(opts.after) : nil)
+    let find_ = h("input", {class: "cd-find", type: "text", placeholder: ed.say("search"), "aria-label": ed.say("search"), spellcheck: "false", autocomplete: "off"})
+    let list = h("div", {class: "cd-plist", role: "listbox"})
+    let box = h("div", {class: "cd-palette"}, h("div", {class: "cd-pfind"}, icon("search", 18), find_), list)
+    let all = ed.catalog().filter(c => fits_place(c, place, opts.want))
+    var hits = []
+    var at = 0
+
+    let use_it = c => {
+      ed.close_pop()
+      if c.run != nil { return c.run() }
+      ed.insert(make(c, c.values ?? []), place)
+      ed.stage.focus({preventScroll: true})
+      # go on typing right away in the first empty place
+      if kit.role({type: c.item?.type ?? ""}) != "start" { ed.edit_first() }
+    }
+    let show_at = () => {
+      let rows = [...list.children]
+      rows.forEach((r, i) => {
+        r.classList.toggle("cd--on", i == at)
+        r.setAttribute("aria-selected", i == at ? "true" : "false")
+      })
+      if rows[at] != nil { rows[at].scrollIntoView({block: "nearest"}) }
+    }
+    let draw = () => {
+      let q = read_query(find_.value)
+      let found = all.map(c => ({...c, s: score(c, q.words), values: q.values})).filter(c => c.s > 0)
+      for c in found { c.s += takes(c, q.values) }
+      if q.words.length > 0 { found.sort((a, b) => b.s - a.s) }
+      else {
+        # nothing typed: what was used recently comes first
+        found.sort((a, b) => recent_rank(ed, a) - recent_rank(ed, b))
+      }
+      hits = found.slice(0, 40)
+      let code = as_code(find_.value, place, opts)
+      if code != nil {
+        if code.sure { hits.unshift(code) } else { hits.push(code) }
+      }
+      at = 0
+      list.replaceChildren()
+      hits.forEach((c, i) => {
+        let row = h("button", {type: "button", role: "option", class: "cd-prow", tabindex: "-1"})
+        if c.code != nil {
+          row.append(h("span", {class: "cd-pcode"}, icon("terminal", 17), h("code", {}, c.code)), h("small", {}, ed.say("as_code")))
+        } else if c.snippet != nil {
+          row.append(h("span", {class: "cd-pcode"}, icon("bookmark", 17), c.label))
+        } else {
+          let b = make(c, c.values)[0]
+          let pic = draw_block(ed.dc(false), b)
+          pic.classList.add("cd--mini")
+          row.append(pic)
+        }
+        row.addEventListener("click", () => use_it(c))
+        row.addEventListener("pointermove", () => {
+          if at != i {
+            at = i
+            show_at()
+          }
+        })
+        list.append(row)
+      })
+      if hits.length == 0 { list.append(h("p", {class: "cd-none"}, ed.say("nothing_found"))) }
+      show_at()
+      ed.flush()
+    }
+    find_.addEventListener("input", draw)
+    find_.addEventListener("keydown", e => {
+      e.stopPropagation()
+      if e.key == "ArrowDown" or e.key == "ArrowUp" {
+        e.preventDefault()
+        if hits.length > 0 { at = (at + (e.key == "ArrowDown" ? 1 : hits.length - 1)) % hits.length }
+        show_at()
+      }
+      if e.key == "Enter" {
+        e.preventDefault()
+        if hits[at] != nil { use_it(hits[at]) }
+      }
+      if e.key == "Escape" {
+        e.preventDefault()
+        ed.close_pop()
+        ed.stage.focus({preventScroll: true})
+      }
+    })
+    let r = ed.stage.getBoundingClientRect()
+    let sel = ed.el_of(ed.sel.at(-1))
+    let anchor = opts.anchor ?? (sel != nil ? sel.querySelector(".cd-card") : {x: r.left + r.width * 0.3, y: r.top + r.height * 0.2})
+    ed.pop(anchor, box, {class: "wide"})
+    draw()
+    find_.focus()
+  }
+
+  # What was typed, read as VelloScript.
+  let as_code = (text, place, opts) => {
+    let s = text.trim()
+    if s.length < 3 { return nil }
+    let looks = RegExp("[=(\\[+*/<>\"]").test(s)
+    if not looks { return nil }
+    try {
+      if place?.to == "slot" {
+        let test = clone(ed.doc)
+        let r = expression_to_block(kit, test, s)
+        if r.block.type == "code.value" { return nil }
+        return {code: s, sure: true, run: () => {
+          let real = expression_to_block(kit, ed.doc, s)
+          ed.insert([real.block], place)
+        }}
+      }
+      let d = code_to_doc(kit, s)
+      let t = d.sheets[0].threads.at(0)
+      if t == nil { return nil }
+      let blocks = t.blocks.filter(b => b.type != "start.run")
+      if blocks.length == 0 or blocks.every(b => b.type == "code.step") { return nil }
+      return {code: s, sure: true, run: () => ed.insert(ed.unpack({vars: d.vars, blocks: blocks}, ed.doc), place)}
+    } catch e { return nil }
+  }
+
+  let fits_place = (c, place, want) => {
+    if place == nil or place.to == "canvas" { return true }
+    if c.snippet != nil { return place.to != "slot" }
+    if place.to == "slot" {
+      let host = find(ed.doc, place.block)?.block
+      let w = want ?? (host == nil ? "any" : kit.part(host, place.name, ed.doc).type)
+      return c.role == "value" and kit.fits(c.gives, w)
+    }
+    if c.role == "start" { return false }
+    if c.role == "value" { return false }
+    if c.role == "end" { return true }
+    return true
+  }
+}
+
+fn recent_rank(ed, c) {
+  let i = ed.recent.indexOf(c.item?.type ?? "")
+  return i < 0 ? 100 : i
+}

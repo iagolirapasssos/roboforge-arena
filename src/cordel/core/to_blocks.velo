@@ -1,0 +1,730 @@
+# From VelloScript code to blocks: the way back. What has no block of its own becomes a "VelloScript code"
+# block with the original text, so any program can be opened and nothing is lost.
+use "./read" { Reader }
+use "./doc" { new_doc, add_var, var_by_name, with_ids, put_thread, find }
+use "./util" { uid }
+use "./generate" { indent }
+use "./patterns" { patterns_of, match_pattern }
+
+let KNOWN_USES = ["math", "random", "date", "dom", "maps", "json"]
+let CHANGES = ["sqrt", "abs", "round", "floor", "ceil"]
+let MATH_CHANGES = ["log", "log10", "exp", "factorial"]
+let TRIG = ["sin", "cos", "tan"]
+
+pub class Builder {
+  fn init(kit, doc, src) {
+    self.kit = kit
+    self.doc = doc
+    self.src = src
+    self.fns = {}
+    self.notes = []
+    self.own = patterns_of(kit)
+    self.uses = set(values(kit.blocks).map(s => s.code?.velo?.uses ?? []).flat())
+  }
+
+  # Is this one of the blocks that somebody added to the kit?
+  fn own_block(node, kind) {
+    for p in self.own[kind] {
+      let got = match_pattern(self.kit, p, node)
+      if got == nil { continue }
+      let b = self.make(p.spec.id)
+      for k, v in got.vals {
+        let part = self.kit.part(b, k, self.doc)
+        b.vals[k] = part.field == "name" ? self.id(v) : (part.ref != nil and self.kit.id_of != nil ? self.kit.id_of(part.ref, v) : v)
+      }
+      for k, n in got.slots { self.put(b, k, n) }
+      for k, list in got.bodies { self.body(b, k, list) }
+      return b
+    }
+  }
+
+  fn id(name) = add_var(self.doc, name).id
+  fn text_of(node) = (node.src ?? self.src).slice(node.from, node.to)
+
+  fn make(type_id, vals = {}, slots = {}) {
+    let b = self.kit.make(type_id)
+    b.id = uid("b")
+    for k, v in vals { b.vals[k] = v }
+    for k, node in slots { if node != nil { self.put(b, k, node) } }
+    return b
+  }
+
+  # Put a value in a socket: simple values are typed in, the rest become blocks.
+  fn put(b, name, node) {
+    let part = self.kit.part(b, name, self.doc)
+    let want = part.type ?? "any"
+    let types = is_list(want) ? want : [want]
+    let any = types.includes("any")
+    # a menu of things with names: the code has the name, the block keeps its id
+    if part.ref != nil and node.t == "str" and self.kit.id_of != nil {
+      b.vals[name] = self.kit.id_of(part.ref, node.v)
+      return nil
+    }
+    match node.t {
+      "num" => {
+        if any or types.includes("number") {
+          b.vals[name] = node.v
+          return nil
+        }
+      }
+      "str" => {
+        # a color in a place for any text: the block with the color picker
+        let ink = part.editor == nil and COLOR.test(node.v) ? ["looks.ink", "draw.ink"].find(k => self.kit.blocks[k] != nil) : nil
+        if ink != nil {
+          b.slots[name] = self.make(ink, {c: node.v})
+          return nil
+        }
+        let looks_number = RegExp("^\\s*-?[0-9]+(\\.[0-9]+)?\\s*$").test(node.v)
+        if types.includes("text") or (any and not looks_number and node.v != "true" and node.v != "false" and not node.v.includes("\n")) {
+          b.vals[name] = node.v
+          return nil
+        }
+      }
+      "bool" => {
+        if types.includes("bool") {
+          b.vals[name] = node.v ? "true" : "false"
+          return nil
+        }
+      }
+      _ => {}
+    }
+    b.slots[name] = self.value(node)
+  }
+
+  fn raw(node) = self.make("code.value", {code: self.text_of(node)})
+
+  # one more, one less: list[0] is item 1
+  fn plus_one(node) {
+    if node.t == "num" { return {...node, v: node.v < 0 ? node.v : node.v + 1} }
+    if node.t == "bin" and node.op == "-" and node.b.t == "num" and node.b.v == 1 { return node.a }
+    return {t: "bin", op: "+", a: node, b: {t: "num", v: 1}, from: node.from, to: node.to, src: node.src}
+  }
+  fn less_one(node) {
+    if node.t == "num" { return {...node, v: node.v - 1} }
+    if node.t == "bin" and node.op == "+" and node.b.t == "num" and node.b.v == 1 { return node.a }
+    return {t: "bin", op: "-", a: node, b: {t: "num", v: 1}, from: node.from, to: node.to, src: node.src}
+  }
+
+  # ---------- values ----------
+  fn value(n) {
+    # a kit can read some things its own way: kit.reader = {doc, step, value}
+    let special = self.kit.reader?.value?.(n, self)
+    if special != nil { return special }
+    let mine = self.own.value.length > 0 ? self.own_block(n, "value") : nil
+    if mine != nil { return mine }
+    match n.t {
+      "num" => { return self.make("number.value", {n: n.v}) }
+      "str" => { return self.make(n.v.includes("\n") ? "text.long" : "text.value", {s: n.v}) }
+      "bool" => { return self.make("decide.bool", {value: n.v ? "true" : "false"}) }
+      "nil" => { return self.make("decide.nothing") }
+      "name" => {
+        if n.name == "pi" or n.name == "inf" { return self.make("number.constant", {which: n.name}) }
+        if var_by_name(self.doc, n.name) == nil { return self.raw(n) }
+        return self.make("data.get", {name: self.id(n.name)})
+      }
+      "not" => { return self.make("decide.not", {}, {a: n.a}) }
+      "neg" => { return self.make("number.change", {op: "-"}, {x: n.a}) }
+      "choose" => { return self.make("decide.choose", {}, {cond: n.cond, a: n.a, b: n.b}) }
+      "list" => {
+        let b = self.make("list.new")
+        b.count.item = n.items.length
+        n.items.forEach((x, i) => self.put(b, "item#{i}", x))
+        return b
+      }
+      "map" => {
+        let b = self.make("record.new")
+        b.clauses = n.pairs.map(p => "pair")
+        n.pairs.forEach((p, i) => {
+          b.vals["key@{i}"] = p.key
+          self.put(b, "value@{i}", p.value)
+        })
+        return b
+      }
+      "comp" => {
+        let id = self.id(n.name)
+        if n.cond != nil {
+          let only = self.make("list.only", {x: id}, {list: n.list, cond: n.cond})
+          if n.value.t == "name" and n.value.name == n.name { return only }
+          let b = self.make("list.make", {x: id}, {value: n.value})
+          b.slots.list = only
+          return b
+        }
+        return self.make("list.make", {x: id}, {list: n.list, value: n.value})
+      }
+      "template" => { return self.template(n) }
+      "index" => {
+        if n.a.t == "str" { return self.make("text.letter", {}, {i: self.plus_one(n.i), s: n.a}) }
+        if n.a.t == "name" or n.a.t == "index" or n.a.t == "member" or n.a.t == "call" or n.a.t == "list" {
+          if n.i.t == "num" and n.i.v == -1 { return self.make("list.pick", {which: "last"}, {list: n.a}) }
+          if n.i.t == "num" or n.i.t == "bin" { return self.make("list.item", {}, {i: self.plus_one(n.i), list: n.a}) }
+          return self.make("record.get", {}, {key: n.i, record: n.a})
+        }
+      }
+      "slice" => {
+        if n.end != nil { return self.make("list.part", {}, {a: n.start == nil ? {t: "num", v: 1} : self.plus_one(n.start), b: n.end, list: n.a}) }
+      }
+      "member" => {
+        if n.a.t == "name" and var_by_name(self.doc, n.a.name) == nil {
+          if n.a.name == "math" and ["e", "phi"].includes(n.name) { return self.make("number.constant", {which: "math." + n.name}) }
+          return self.raw(n)
+        }
+        if n.name == "message" { return self.make("time.message", {}, {error: n.a}) }
+        return self.make("record.get", {key: n.name}, {record: n.a})
+      }
+      "bin" => { return self.bin(n) }
+      "call" => { return self.call(n) ?? self.raw(n) }
+      "await" => {
+        if n.a.t == "call" and n.a.f.t == "name" and self.fns[n.a.f.name] != nil { return self.call(n.a) ?? self.raw(n) }
+      }
+      _ => {}
+    }
+    return self.raw(n)
+  }
+
+  fn template(n) {
+    let ps = n.parts
+    if ps.length == 1 and not is_str(ps[0]) and ps[0].spec != nil {
+      let m = RegExp("^\\.([0-9]+)f$").exec(ps[0].spec)
+      if m != nil { return self.make("text.decimals", {d: Number(m[1])}, {x: ps[0].e}) }
+      return self.raw(n)
+    }
+    let mix = self.color_mix(ps)
+    if mix != nil { return mix }
+    let b = self.make("text.join")
+    b.count.part = ps.length
+    for i, p in ps {
+      if is_str(p) {
+        # text that looks like a number must stay text
+        self.put(b, "part#{i}", {t: "str", v: p})
+      } else if p.spec != nil {
+        b.slots["part#{i}"] = self.template({t: "template", parts: [p], from: n.from, to: n.to, src: n.src})
+      } else { self.put(b, "part#{i}", p.e) }
+    }
+    return b
+  }
+
+  # "rgb({x}, 80, {y})" is a color made of numbers, not pieces of text
+  fn color_mix(ps) {
+    let id = ["looks.rgba", "draw.mix"].find(k => self.kit.blocks[k] != nil)
+    if id == nil or ps.some(p => not is_str(p) and p.spec != nil) { return nil }
+    let one = r"\s*(@\d+@|-?\d+(?:\.\d+)?)\s*"
+    let m = RegExp("^rgba?\\({one},{one},{one}(?:,{one})?\\)$").exec(ps.map((p, i) => is_str(p) ? p : "@{i}@").join("").trim())
+    if m == nil { return nil }
+    let slots = {}
+    ["r", "g", "b", "a"].forEach((k, i) => {
+      let v = m[i + 1] ?? "1"
+      slots[k] = v.startsWith("@") ? ps[Number(v.slice(1, -1))].e : {t: "num", v: Number(v)}
+    })
+    return self.make(id, {}, slots)
+  }
+
+  fn bin(n) {
+    let ab = {a: n.a, b: n.b}
+    if ["and", "or"].includes(n.op) { return self.make("decide.both", {op: n.op}, ab) }
+    if n.op == "%" or n.op == "==" {
+      # x % 2 == 0
+      let l = n.a
+      if n.op == "==" and l.t == "bin" and l.op == "%" and l.b.t == "num" and n.b.t == "num" {
+        if l.b.v == 2 and n.b.v == 0 { return self.make("number.is", {kind: "even"}, {x: l.a}) }
+        if l.b.v == 2 and n.b.v == 1 { return self.make("number.is", {kind: "odd"}, {x: l.a}) }
+        if l.b.v == 1 and n.b.v == 0 { return self.make("number.is", {kind: "whole"}, {x: l.a}) }
+      }
+      if n.op == "==" and l.t == "bin" and l.op == "%" and n.b.t == "num" and n.b.v == 0 { return self.make("number.divides", {}, {x: l.a, d: l.b}) }
+      if n.op == "==" and n.b.t == "nil" { return self.make("decide.kind", {kind: "nil"}, {a: n.a}) }
+    }
+    if ["==", "!=", "<", ">", "<=", ">="].includes(n.op) { return self.make("decide.compare", {op: n.op}, ab) }
+    if n.op == "??" { return self.make("decide.default", {}, ab) }
+    if n.op == "is" and n.b.t == "name" {
+      let k = {int: "num", float: "num", num: "num", str: "str", bool: "bool", list: "list", map: "map"}[n.b.name]
+      if k != nil and n.b.name == k { return self.make("decide.kind", {kind: k}, {a: n.a}) }
+      return self.raw(n)
+    }
+    if n.op == "in" { return self.make("list.has", {}, {x: n.a, list: n.b}) }
+    if n.op == "not in" { return self.make("decide.not", {}, {a: {...n, op: "in", t: "bin"}}) }
+    if n.op == "+" {
+      let f = n.a
+      if f.t == "call" and f.f.t == "member" and n.b.t == "num" and n.b.v == 1 and f.args.length == 1 {
+        if f.f.name == "find" { return self.make("text.find", {}, {x: f.args[0], s: f.f.a}) }
+        if f.f.name == "index_of" { return self.make("list.find", {}, {x: f.args[0], list: f.f.a}) }
+      }
+      if is_text(n.a) or is_text(n.b) {
+        let items = [...text_items(n.a), ...text_items(n.b)]
+        let b = self.make("text.join")
+        b.count.part = items.length
+        items.forEach((x, i) => self.put(b, "part#{i}", x))
+        return b
+      }
+    }
+    if n.op == "*" and n.a.t == "list" and n.a.items.length == 1 { return self.make("list.fill", {}, {x: n.a.items[0], n: n.b}) }
+    if n.op == "*" and is_text(n.a) { return self.make("text.repeat", {}, {s: n.a, n: n.b}) }
+    if ["+", "-", "*", "/", "**", "//", "%"].includes(n.op) { return self.make("number.math", {op: n.op}, ab) }
+    return self.raw(n)
+  }
+
+  fn call(n) {
+    let a = n.args
+    let count = a.length
+    let named = keys(n.named)
+    if n.f.t == "name" {
+      let f = n.f.name
+      let def = self.fns[f]
+      if def != nil {
+        if named.length > 0 or count > def.params.length { return nil }
+        let b = self.make("mine.ask", {of: def.id})
+        a.forEach((x, i) => self.put(b, "p_" + def.params[i], x))
+        return b
+      }
+      if f == "sorted" and count == 1 {
+        if named.length == 0 { return self.make("list.sort", {how: "up"}, {list: a[0]}) }
+        if named.length == 1 and n.named.reverse?.t == "bool" and n.named.reverse.v { return self.make("list.sort", {how: "down"}, {list: a[0]}) }
+        return nil
+      }
+      if named.length > 0 { return nil }
+      if f == "input" and count == 1 { return self.make("talk.ask", {kind: "text"}, {question: trim_end(a[0])}) }
+      if ["float", "int", "num"].includes(f) and count == 1 {
+        if a[0].t == "call" and a[0].f.t == "name" and a[0].f.name == "input" and a[0].args.length == 1 { return self.make("talk.ask", {kind: "number"}, {question: trim_end(a[0].args[0])}) }
+        if f == "int" { return nil }
+        return self.make("number.from_text", {}, {x: a[0]})
+      }
+      if CHANGES.includes(f) and count == 1 { return self.make("number.change", {op: f}, {x: a[0]}) }
+      if f == "round" and count == 2 { return self.make("number.round", {}, {x: a[0], d: a[1]}) }
+      if f == "rand" and count == 0 { return self.make("number.fraction") }
+      if f == "now" and count == 0 { return self.make("time.clock") }
+      if f == "clamp" and count == 3 { return self.make("number.limit", {}, {x: a[0], a: a[1], b: a[2]}) }
+      if (f == "max" or f == "min") and count == 2 { return self.make("number.best", {which: f}, {a: a[0], b: a[1]}) }
+      if ["max", "min", "sum"].includes(f) and count == 1 { return self.make("list.sum", {what: f}, {list: a[0]}) }
+      if f == "len" and count == 1 { return self.make("list.length", {}, {list: a[0]}) }
+      if f == "str" and count == 1 { return self.make("text.of", {}, {x: a[0]}) }
+      if f == "is_map" and count == 1 { return self.make("decide.kind", {kind: "map"}, {a: a[0]}) }
+      if f == "list" and count == 1 and a[0].t == "bin" and a[0].op == "..=" { return self.make("list.range", {}, {a: a[0].a, b: a[0].b}) }
+      if f == "join" and count == 2 { return self.make("list.join", {}, {list: a[0], sep: a[1]}) }
+      if f == "join" and count == 1 and a[0].t == "list" {
+        let b = self.make("text.join")
+        b.count.part = a[0].items.length
+        a[0].items.forEach((x, i) => self.put(b, "part#{i}", x))
+        return b
+      }
+      if (f == "keys" or f == "values") and count == 1 { return self.make("record.list", {what: f}, {record: a[0]}) }
+      return nil
+    }
+    if n.f.t != "member" or named.length > 0 { return nil }
+    let on = n.f.a
+    let m = n.f.name
+    if on.t == "name" and var_by_name(self.doc, on.name) == nil {
+      if on.name == "random" and m == "int" and count == 2 { return self.make("number.random", {}, {a: a[0], b: a[1]}) }
+      if on.name == "random" and m == "choice" and count == 1 { return self.make("list.pick", {which: "random"}, {list: a[0]}) }
+      if on.name == "math" and MATH_CHANGES.includes(m) and count == 1 { return self.make("number.change", {op: "math." + m}, {x: a[0]}) }
+      if on.name == "math" and m == "is_prime" and count == 1 { return self.make("number.is", {kind: "prime"}, {x: a[0]}) }
+      if on.name == "math" and TRIG.includes(m) and count == 1 and a[0].t == "call" and a[0].f.t == "member" and a[0].f.name == "radians" { return self.make("number.change", {op: "math." + m}, {x: a[0].args[0]}) }
+      if on.name == "math" and m == "map_range" and count == 5 { return self.make("number.scale", {}, {x: a[0], a: a[1], b: a[2], c: a[3], d: a[4]}) }
+      if on.name == "date" and count == 1 and ["year", "month", "day", "weekday", "hour", "minute"].includes(m) and self.text_of(a[0]) == "date.now()" { return self.make("time.now", {part: m}) }
+      if on.name == "date" and m == "format" and count == 2 and self.text_of(n) == "date.format(date.now(), \"DD/MM/YYYY\")" { return self.make("time.today") }
+      if on.name == "dom" and m == "value" and count == 1 and is_id(a[0]) { return self.make("page.typed", {id: a[0].v.slice(1)}) }
+      return nil
+    }
+    if ["upper", "lower", "title", "capitalize", "strip", "reverse"].includes(m) and count == 0 { return self.make("text.change", {how: m}, {s: on}) }
+    if ["starts_with", "ends_with", "contains"].includes(m) and count == 1 { return self.make("text.has", {how: m}, {s: on, x: a[0]}) }
+    if ["reversed", "shuffled", "unique"].includes(m) and count == 0 { return self.make("list.change", {how: m}, {list: on}) }
+    if m == "avg" and count == 0 { return self.make("list.sum", {what: "avg"}, {list: on}) }
+    if m == "replace_all" and count == 2 { return self.make("text.replace", {}, {s: on, a: a[0], b: a[1]}) }
+    if m == "split" and count == 1 { return self.make("text.split", {}, {s: on, sep: a[0]}) }
+    if m == "count" and count == 1 { return self.make("text.count", {}, {x: a[0], s: on}) }
+    if m == "toFixed" and count == 1 and a[0].t == "num" { return self.make("text.decimals", {d: a[0].v}, {x: on}) }
+    return nil
+  }
+
+  # ---------- steps ----------
+  fn steps(list, low = -1) {
+    let out = []
+    for i, s in list {
+      if s.t == "use" and (KNOWN_USES.includes(s.name) or self.uses.has(s.name)) { continue }
+      let from = i == 0 ? low : list[i - 1].to
+      let mine = self.notes.filter(n => n.own and n.to <= s.from and n.from >= from and n.used != true)
+      # comments right above a step belong to it, the others become note blocks
+      var above = []
+      var line = s.line
+      for n in mine.slice().reverse() {
+        if n.line == line - 1 {
+          above.unshift(n.text)
+          n.used = true
+          line = n.line
+        }
+      }
+      for n in mine.filter(x => x.used != true) {
+        n.used = true
+        out.push(self.make("start.note", {text: n.text}))
+      }
+      let b = self.step(s)
+      if b == nil { continue }
+      if above.length > 0 { b.note = above.join("\n") }
+      out.push(b)
+    }
+    return out
+  }
+  fn body(b, name, list) { b.bodies[name] = list.length == 0 ? [] : self.steps(list, self.src.lastIndexOf("\{", list[0].from)) }
+
+  fn step(s) = self.kit.reader?.step?.(s, self) ?? (self.own.step.length > 0 ? self.own_block(s, "step") : nil) ?? self.known_step(s) ?? self.make("code.step", {code: dedent(self.src.slice(s.from, s.to))})
+
+  fn known_step(s) {
+    match s.t {
+      "raw" => { return self.make("code.step", {code: dedent(s.s)}) }
+      "use" => { return self.make("code.step", {code: "use " + s.name}) }
+      "set" => { return self.make("data.set", {name: self.id(s.name)}, {value: s.value}) }
+      "assign" => {
+        let g = s.target
+        if g.t == "name" and var_by_name(self.doc, g.name) != nil {
+          if s.op == "+=" { return self.make("data.change", {name: self.id(g.name)}, {by: s.value}) }
+          if s.op == "-=" {
+            let by = s.value.t == "num" ? {...s.value, v: 0 - s.value.v} : {t: "neg", a: s.value}
+            return self.make("data.change", {name: self.id(g.name)}, {by: by})
+          }
+          return self.make("data.set", {name: self.id(g.name)}, {value: {t: "bin", op: s.op.slice(0, -1), a: g, b: s.value}})
+        }
+        if s.op != "=" { return nil }
+        if g.t == "index" {
+          if g.i.t == "num" or g.i.t == "bin" { return self.make("list.put", {}, {i: self.plus_one(g.i), list: g.a, x: s.value}) }
+          return self.make("record.set", {}, {record: g.a, key: g.i, value: s.value})
+        }
+        if g.t == "member" {
+          if g.a.t == "name" and g.a.name == "pen" and g.name == "down" and s.value.t == "bool" { return self.make("draw.pen", {state: s.value.v ? "down" : "up"}) }
+          if g.a.t == "name" and var_by_name(self.doc, g.a.name) == nil { return nil }
+          return self.make("record.set", {key: g.name}, {record: g.a, value: s.value})
+        }
+        return nil
+      }
+      "return" => { return self.make("mine.give", {}, {value: s.value}) }
+      "break" => { return self.make("repeat.leave") }
+      "continue" => { return self.make("repeat.next") }
+      "throw" => {
+        let v = s.value
+        if v.t == "call" and v.f.t == "name" and v.f.name == "Error" and v.args.length == 1 { return self.make("time.fail", {}, {message: v.args[0]}) }
+        return nil
+      }
+      "loop" => {
+        let b = self.make("repeat.forever")
+        self.body(b, "do", s.body)
+        return b
+      }
+      "while" => {
+        let until = s.cond.t == "not"
+        let b = self.make("repeat.while", {mode: until ? "until" : "while"}, {cond: until ? s.cond.a : s.cond})
+        self.body(b, "do", s.body)
+        return b
+      }
+      "for" => { return self.loop_for(s) }
+      "if" => {
+        let b = self.make("decide.if", {}, {cond: s.tests[0].cond})
+        self.body(b, "then", s.tests[0].body)
+        b.clauses = s.tests.slice(1).map(x => "elif")
+        s.tests.slice(1).forEach((x, i) => {
+          self.put(b, "cond@{i}", x.cond)
+          self.body(b, "then@{i}", x.body)
+        })
+        if s.other != nil {
+          b.clauses.push("else")
+          self.body(b, "then@{b.clauses.length - 1}", s.other)
+        }
+        return b
+      }
+      "match" => {
+        let b = self.make("decide.match", {}, {value: s.value})
+        b.clauses = s.arms.map(a => a.pat == nil ? "other" : "case")
+        s.arms.forEach((a, i) => {
+          if a.pat != nil { self.put(b, "is@{i}", a.pat) }
+          self.body(b, "do@{i}", a.body)
+        })
+        return b
+      }
+      "try" => {
+        let b = self.make("time.try")
+        self.body(b, "do", s.body)
+        b.clauses = ["catch"]
+        b.vals["error@0"] = self.id(s.name ?? "reason")
+        self.body(b, "do@0", s.handler)
+        if s.last != nil {
+          b.clauses.push("finally")
+          self.body(b, "do@1", s.last)
+        }
+        return b
+      }
+      "do" => { return self.action(s.value) }
+      _ => { return nil }
+    }
+  }
+
+  fn loop_for(s) {
+    if s.names.length == 2 {
+      let b = self.make("record.each", {k: self.id(s.names[0]), v: self.id(s.names[1])}, {record: s.list})
+      self.body(b, "do", s.body)
+      return b
+    }
+    let r = s.list
+    let name = s.names[0]
+    var b = nil
+    if r.t == "bin" and (r.op == ".." or r.op == "..=") and r.a.t != "str" {
+      if name == "_" and r.op == ".." and r.a.t == "num" and r.a.v == 0 and s.by == nil { b = self.make("repeat.times", {}, {times: r.b}) }
+      else {
+        let down = s.by != nil and s.by.t == "num" and s.by.v < 0
+        if down and r.op == ".." { return nil }
+        b = self.make("repeat.count", {i: self.id(name)}, {from: r.a, to: r.op == ".." ? self.less_one(r.b) : r.b, by: s.by ?? {t: "num", v: 1}})
+      }
+    } else if s.by == nil { b = self.make("repeat.each", {item: self.id(name)}, {list: r}) }
+    else { return nil }
+    self.body(b, "do", s.body)
+    return b
+  }
+
+  # A call used as a step.
+  fn action(node) {
+    var n = node
+    if n.t == "await" { n = n.a }
+    if n.t != "call" { return nil }
+    let a = n.args
+    let named = keys(n.named)
+    if n.f.t == "name" {
+      let f = n.f.name
+      if f == "print" {
+        if named.length == 0 and a.length == 1 { return self.make("talk.say", {}, {what: a[0]}) }
+        if named.length == 1 and n.named.end?.t == "str" and n.named.end.v == "" and a.length == 1 { return self.make("talk.say_more", {}, {what: a[0]}) }
+        if named.length == 0 and a.length > 1 {
+          let items = []
+          a.forEach((x, i) => {
+            if i > 0 { items.push({t: "str", v: " "}) }
+            items.push(x)
+          })
+          let j = self.make("text.join")
+          j.count.part = items.length
+          items.forEach((x, i) => self.put(j, "part#{i}", x))
+          let b = self.make("talk.say")
+          b.slots.what = j
+          return b
+        }
+        return nil
+      }
+      if f == "sleep" and a.length == 1 and node.t == "await" { return self.make("time.wait", {}, {s: a[0]}) }
+      let def = self.fns[f]
+      if def != nil and named.length == 0 and a.length <= def.params.length {
+        let b = self.make("mine.call", {of: def.id})
+        a.forEach((x, i) => self.put(b, "p_" + def.params[i], x))
+        return b
+      }
+      return nil
+    }
+    if n.f.t != "member" or named.length > 0 { return nil }
+    let on = n.f.a
+    let m = n.f.name
+    if on.t == "name" and on.name == "pen" and var_by_name(self.doc, "pen") == nil { return self.pen(m, a) }
+    if on.t == "name" and on.name == "dom" { return self.page(m, a) }
+    if on.t == "name" and on.name == "maps" and m == "remove" and a.length == 2 { return self.make("record.remove", {}, {record: a[0], key: a[1]}) }
+    if on.t == "name" and var_by_name(self.doc, on.name) == nil { return nil }
+    if (m == "append" or m == "push") and a.length == 1 { return self.make("list.add", {where: "end"}, {x: a[0], list: on}) }
+    if m == "insert" and a.length == 2 {
+      if a[0].t == "num" and a[0].v == 0 { return self.make("list.add", {where: "start"}, {x: a[1], list: on}) }
+      return self.make("list.insert", {}, {i: self.plus_one(a[0]), x: a[1], list: on})
+    }
+    if m == "remove_at" and a.length == 1 { return self.make("list.remove_at", {}, {i: self.plus_one(a[0]), list: on}) }
+    if m == "remove" and a.length == 1 { return self.make("list.remove", {}, {x: a[0], list: on}) }
+    if m == "clear" and a.length == 0 { return self.make("list.clear", {}, {list: on}) }
+    return nil
+  }
+  fn pen(m, a) {
+    let back = a.length > 0 and (a[0].t == "neg" or (a[0].t == "num" and a[0].v < 0))
+    let size = back ? (a[0].t == "neg" ? a[0].a : {...a[0], v: 0 - a[0].v}) : a.at(0)
+    match m {
+      "forward" => { return self.make("draw.move", {way: back ? "-1" : "1"}, {steps: size}) }
+      "turn" => { return self.make("draw.turn", {way: back ? "-1" : "1"}, {degrees: size}) }
+      "go" => { return self.make("draw.go", {}, {x: a[0], y: a[1]}) }
+      "color" => { return self.make("draw.color", {}, {color: a[0]}) }
+      "width" => { return self.make("draw.width", {}, {w: a[0]}) }
+      "circle" => { return a.length == 2 and a[1].t == "bool" ? self.make("draw.circle", {fill: a[1].v ? "true" : "false"}, {r: a[0]}) : nil }
+      "write" => { return a.length == 2 ? self.make("draw.write", {}, {what: a[0], size: a[1]}) : nil }
+      "clear" => { return self.make("draw.clear") }
+      _ => { return nil }
+    }
+  }
+  fn page(m, a) {
+    if m == "text" and a.length == 2 and is_id(a[0]) { return self.make("page.change", {id: a[0].v.slice(1)}, {text: a[1]}) }
+    if m == "css" and a.length == 2 and is_id(a[0]) and a[1].t == "map" and a[1].pairs.length == 1 and ["color", "background"].includes(a[1].pairs[0].key) {
+      return self.make("page.paint", {id: a[0].v.slice(1), what: a[1].pairs[0].key}, {color: a[1].pairs[0].value})
+    }
+    if m != "mount" or a.length != 1 or a[0].t != "call" or a[0].f.t != "member" or a[0].f.name != "create" { return nil }
+    let c = a[0].args
+    if c.length < 2 or c[0].t != "str" or c[1].t != "map" { return nil }
+    let p = {}
+    for x in c[1].pairs { p[x.key] = x.value }
+    let names = keys(p).join(",")
+    let kind = c[0].v
+    if ["h1", "h2", "p", "li"].includes(kind) and names == "id" and p.id.t == "str" and c.length == 3 { return self.make("page.add", {kind: kind, id: p.id.v}, {text: c[2]}) }
+    if kind == "input" and names == "id,placeholder" and p.id.t == "str" { return self.make("page.box", {id: p.id.v}, {hint: p.placeholder}) }
+    if kind == "img" and p.src != nil and names == "src,style" { return self.make("page.picture", {}, {address: p.src}) }
+    if kind == "button" and names == "on_click" and p.on_click.t == "lambda" and p.on_click.body != nil and p.on_click.params.length == 0 and c.length == 3 {
+      let b = self.make("page.button", {}, {label: c[2]})
+      self.body(b, "do", p.on_click.body)
+      return b
+    }
+    return nil
+  }
+}
+
+let COLOR = RegExp(r"^(#([0-9a-f]{6}|[0-9a-f]{8})|rgba?\([0-9., ]+\))$", "i")
+fn is_id(n) = n.t == "str" and RegExp(r"^#[\p{L}\p{N}_-]+$", "u").test(n.v)
+fn is_text(n) = n.t == "str" or n.t == "template" or (n.t == "bin" and n.op == "+" and (is_text(n.a) or is_text(n.b)))
+fn text_items(n) {
+  if n.t == "bin" and n.op == "+" and is_text(n) { return [...text_items(n.a), ...text_items(n.b)] }
+  if n.t == "template" and n.parts.every(p => is_str(p) or p.spec == nil) { return n.parts.map(p => is_str(p) ? {t: "str", v: p} : p.e) }
+  return [n]
+}
+fn trim_end(n) {
+  if n.t == "str" { return {...n, v: n.v.replace(RegExp(" $"), "")} }
+  if n.t == "template" {
+    let ps = n.parts.slice()
+    let last = ps.at(-1)
+    if is_str(last) and last.endsWith(" ") { ps[ps.length - 1] = last.slice(0, -1) }
+    return {...n, parts: ps.filter(p => p != "")}
+  }
+  return n
+}
+# Code cut out of the middle of a program loses the spaces that only came from where it was.
+fn dedent(s) {
+  let lines = s.split("\n")
+  if lines.length < 2 { return s }
+  let rest = lines.slice(1).filter(l => l.trim() != "")
+  if rest.length == 0 { return s }
+  let cut = min(rest.map(l => l.length - l.trimStart().length))
+  return [lines[0], ...lines.slice(1).map(l => l.slice(cut))].join("\n")
+}
+
+# Names that become variables of the document: everything the program declares with let, var, for...
+pub fn collect(list, names) {
+  for s in list {
+    if s.t == "set" { names.add(s.name) }
+    if s.t == "for" { for n in s.names { if n != "_" { names.add(n) } } }
+    if s.t == "try" {
+      names.add(s.name ?? "reason")
+      collect(s.handler, names)
+      collect(s.last ?? [], names)
+    }
+    if s.t == "fn" { for p in s.params { names.add(p) } }
+    if s.t == "if" {
+      for t in s.tests { collect(t.body, names) }
+      collect(s.other ?? [], names)
+    }
+    if s.t == "match" { for a in s.arms { collect(a.body, names) } }
+    if is_list(s.body) { collect(s.body, names) }
+  }
+}
+# Loop names inside values: [x * 2 for x in list], and steps inside button clicks.
+pub fn collect_values(node, names) {
+  if is_list(node) {
+    for x in node { collect_values(x, names) }
+    return nil
+  }
+  if not is_map(node) { return nil }
+  if node.t == "comp" { names.add(node.name) }
+  if node.t == "lambda" and node.body != nil { collect(node.body, names) }
+  for k, v in node { if is_list(v) or is_map(v) { collect_values(v, names) } }
+}
+
+pub fn code_to_doc(kit, code, name = "") {
+  if kit.reader?.doc != nil { return kit.reader.doc(kit, code, name) }
+  let doc = new_doc(name)
+  let r = Reader(code)
+  let tree = r.program()
+  let sheet = doc.sheets[0]
+  let b = Builder(kit, doc, code)
+  b.notes = r.notes
+  let names = set([])
+  # the helpers that Cordel itself writes are not part of the program
+  let before = values(kit.blocks).map(s => str(s.code?.velo?.before ?? "")).filter(x => x != "")
+  let mine = tree.filter(s => not before.some(x => x.includes(code.slice(s.from, s.to).trim())) and not (s.t == "raw" and s.s.startsWith("class Pen ")) and not (s.t == "set" and s.name == "pen" and code.includes("class Pen ")))
+  collect(mine, names)
+  collect_values(mine, names)
+  for n in names { add_var(doc, n) }
+  let fns = mine.filter(s => s.t == "fn")
+  for f in fns { b.fns[f.name] = {id: uid("b"), params: f.params.map(p => b.id(p))} }
+
+  var y = 40
+  for f in fns {
+    let info = b.fns[f.name]
+    let d = b.make("mine.define", {title: f.name.replaceAll("_", " ")})
+    d.id = info.id
+    d.count.param = info.params.length
+    info.params.forEach((p, i) => { d.vals["param#{i}"] = p })
+    let note = r.notes.find(n => n.own and n.line == f.line - 1)
+    if note != nil and note.used != true {
+      note.used = true
+      d.note = note.text
+    }
+    put_thread(sheet, 640, y, [d, ...b.steps(f.body, f.from)])
+    y += 90 + f.body.length * 60
+  }
+  # lines like `var score = nil` at the top only reserve the name
+  let main = mine.filter(s => s.t != "fn" and not is_key_event(s))
+  let steps = b.steps(main.filter((s, i) => not (s.t == "set" and s.new == true and s.value.t == "nil" and set_later(mine, s.name))))
+  if steps.length > 0 {
+    let start = b.make("start.run")
+    put_thread(sheet, 40, 40, [start, ...steps])
+  }
+  for s in mine.filter(x => is_key_event(x)) {
+    let test = s.value.args[2].body[0].tests[0]
+    let e = b.make("page.key", {key: test.cond.b.v})
+    put_thread(sheet, 640, y, [e, ...b.steps(test.body)])
+    y += 90 + test.body.length * 60
+  }
+  # calls that stand alone are steps, calls that give a value are values: nothing more to fix
+  return doc
+}
+fn set_later(list, name) {
+  var n = 0
+  let look = l => {
+    for s in l {
+      if s.t == "set" and s.name == name and s.new != true { n += 1 }
+      if s.t == "assign" and s.target.t == "name" and s.target.name == name { n += 1 }
+      for k in ["body", "other", "handler", "last"] { if is_list(s[k]) { look(s[k]) } }
+      for t in s.tests ?? [] { look(t.body) }
+      for a in s.arms ?? [] { look(a.body) }
+      collect_lambdas(s, look)
+    }
+  }
+  look(list)
+  return n > 0
+}
+fn collect_lambdas(node, look) {
+  if is_list(node) {
+    for x in node { collect_lambdas(x, look) }
+    return nil
+  }
+  if not is_map(node) { return nil }
+  if node.t == "lambda" and node.body != nil { look(node.body) }
+  for k in ["value", "args", "pairs"] { if node[k] != nil { collect_lambdas(node[k], look) } }
+}
+# dom.on("document", "keydown", fn(event) { if event.key == "a" { ... } })
+fn is_key_event(s) {
+  if s.t != "do" or s.value.t != "call" { return false }
+  let c = s.value
+  if c.f.t != "member" or c.f.name != "on" or c.args.length != 3 { return false }
+  if c.args[1].t != "str" or c.args[1].v != "keydown" or c.args[2].t != "lambda" { return false }
+  let body = c.args[2].body
+  if body == nil or body.length != 1 or body[0].t != "if" or body[0].tests.length != 1 or body[0].other != nil { return false }
+  let cond = body[0].tests[0].cond
+  return cond.t == "bin" and cond.op == "==" and cond.b.t == "str" and cond.a.t == "member" and cond.a.name == "key"
+}
+
+# One expression typed by the person, like x * 2 + 1: gives a value block (or throws when it is not VelloScript).
+pub fn expression_to_block(kit, doc, code) {
+  let node = Reader(code).only()
+  let b = Builder(kit, doc, code)
+  for s in doc.sheets {
+    for t in s.threads {
+      let d = t.blocks[0]
+      if d.type == "mine.define" {
+        let name = str(d.vals.title ?? "").trim().replaceAll(" ", "_")
+        b.fns[name] = {id: d.id, params: [d.vals["param#{i}"] for i in 0..((d.count ?? {}).param ?? 0)]}
+      }
+    }
+  }
+  let names = set([])
+  collect_values([node], names)
+  for n in names { add_var(doc, n) }
+  return {node: node, block: b.value(node)}
+}

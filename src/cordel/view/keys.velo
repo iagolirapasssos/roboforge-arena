@@ -1,0 +1,110 @@
+# Keyboard: every action has a key, and the list can be changed (editor.keys).
+use "./el" { h, icon }
+use "../core/util" { same }
+
+pub fn install(ed) {
+  let ctrl = e => e.ctrlKey or e.metaKey
+  # {keys: shown to people, test: fn(event) -> bool, say, run}
+  ed.keys = [
+    {keys: "/", say: "quick_add", test: e => (e.key == "/" and not ctrl(e)) or (e.key == "k" and ctrl(e)), run: () => ed.open_palette({})},
+    {keys: "Arrow up / down", say: "walk", test: e => ["ArrowUp", "ArrowDown"].includes(e.key) and not e.altKey and not ctrl(e), run: e => ed.walk_to(e.key == "ArrowDown" ? 1 : -1)},
+    {keys: "Arrow left / right", say: "walk", hide: true, test: e => ["ArrowLeft", "ArrowRight"].includes(e.key) and not e.altKey and not ctrl(e), run: e => (e.key == "ArrowLeft") != ed.rtl ? ed.step_out() : ed.step_in()},
+    {keys: "Enter", say: "edit", test: e => (e.key == "Enter" or e.key == "F2") and ed.sel.length > 0, run: () => ed.edit_first()},
+    {keys: "Alt + Arrow up", say: "move_up", test: e => e.altKey and e.key == "ArrowUp", run: () => ed.nudge("up")},
+    {keys: "Alt + Arrow down", say: "move_down", test: e => e.altKey and e.key == "ArrowDown", run: () => ed.nudge("down")},
+    {keys: "Alt + Arrow right", say: "move_in", test: e => e.altKey and e.key == "ArrowRight", run: () => ed.nudge(ed.rtl ? "out" : "in")},
+    {keys: "Alt + Arrow left", say: "move_out", test: e => e.altKey and e.key == "ArrowLeft", run: () => ed.nudge(ed.rtl ? "in" : "out")},
+    {keys: "Ctrl + Z", say: "undo", test: e => ctrl(e) and e.key.toLowerCase() == "z" and not e.shiftKey, run: () => ed.undo()},
+    {keys: "Ctrl + Y", say: "redo", test: e => ctrl(e) and (e.key.toLowerCase() == "y" or (e.key.toLowerCase() == "z" and e.shiftKey)), run: () => ed.redo()},
+    {keys: "Ctrl + D", say: "duplicate", test: e => ctrl(e) and e.key.toLowerCase() == "d", run: () => ed.duplicate()},
+    {keys: "Ctrl + A", say: "select_all", test: e => ctrl(e) and e.key.toLowerCase() == "a", run: () => ed.select_all()},
+    {keys: "Ctrl + C", say: "copy", test: e => false, run: () => nil},
+    {keys: "Ctrl + X", say: "cut", test: e => false, run: () => nil},
+    {keys: "Ctrl + V", say: "paste", test: e => false, run: () => nil},
+    {keys: "Delete", say: "remove", test: e => e.key == "Delete" or e.key == "Backspace", run: () => ed.remove()},
+    {keys: "Ctrl + /", say: "turn_off", test: e => ctrl(e) and e.key == "/", run: () => ed.toggle("off")},
+    {keys: "M", say: "block_menu", test: e => (e.key == "ContextMenu" or e.key.toLowerCase() == "m") and not ctrl(e), run: () => {
+      let el = ed.el_of(ed.sel.at(-1))
+      if el != nil { ed.block_menu(ed.sel.at(-1), el) }
+    }},
+    {keys: "N", say: "note", test: e => e.key.toLowerCase() == "n" and not ctrl(e) and ed.sel.length == 1, run: () => ed.edit_note(ed.sel[0])},
+    {keys: "Shift + T", say: "tidy", test: e => e.key == "T" and e.shiftKey and not ctrl(e), run: () => ed.tidy()},
+    {keys: "Ctrl + F", say: "find_blocks", test: e => ctrl(e) and e.key.toLowerCase() == "f", run: () => ed.open_find()},
+    {keys: "F", say: "zoom_fit", test: e => e.key.toLowerCase() == "f" and not ctrl(e), run: () => ed.fit_all()},
+    {keys: "+  -", say: "zoom_in", test: e => ["+", "=", "-"].includes(e.key) and not ctrl(e), run: e => ed.zoom_by(e.key == "-" ? 0.85 : 1.18)},
+    {keys: "?", say: "shortcuts", test: e => e.key == "?", run: () => ed.show_keys()},
+    {keys: "Esc", say: "close", hide: true, test: e => e.key == "Escape", run: () => ed.select([])},
+  ]
+
+  let writing = t => t.matches != nil and t.matches("input, textarea, select, [contenteditable]")
+
+  ed.root.addEventListener("keydown", e => {
+    if ed.dragging() {
+      if e.key == "Escape" {
+        e.preventDefault()
+        ed.cancel_drag()
+      }
+      return nil
+    }
+    if e.key == "Escape" and ed.pops.length > 0 {
+      ed.close_pop()
+      return nil
+    }
+    if writing(e.target) {
+      # undo works even while typing in a block, because typing is part of the history
+      if ctrl(e) and ed.stage.contains(e.target) and ["z", "y"].includes(e.key.toLowerCase()) {
+        e.preventDefault()
+        if e.key.toLowerCase() == "y" or e.shiftKey { ed.redo() } else { ed.undo() }
+      }
+      return nil
+    }
+    if not ed.stage.contains(e.target) and not (ctrl(e) and ["z", "y", "k"].includes(e.key.toLowerCase())) { return nil }
+    # buttons inside blocks keep Enter and Space for themselves
+    if e.target.closest("button") != nil and [" ", "Enter"].includes(e.key) { return nil }
+    let k = ed.keys.find(x => x.test(e))
+    if k == nil { return nil }
+    if ed.opts.readonly == true and not ["walk", "find_blocks", "zoom_fit", "zoom_in", "shortcuts", "close", "select_all"].includes(k.say) { return nil }
+    e.preventDefault()
+    k.run(e)
+  })
+  # the drag can start with the focus somewhere else
+  ed.listen(window, "keydown", e => {
+    if e.key == "Escape" and ed.dragging() {
+      e.preventDefault()
+      ed.cancel_drag()
+    }
+  }, true)
+
+  # The real copy, cut and paste of the browser: blocks travel as blocks between editors,
+  # and as VelloScript code to any other program.
+  let mine = e => ed.stage.contains(document.activeElement) and not writing(document.activeElement)
+  ed.listen(document, "copy", e => {
+    if not mine(e) or ed.sel.length == 0 { return nil }
+    let pack = ed.copy()
+    if pack == nil { return nil }
+    e.preventDefault()
+    e.clipboardData.setData("application/x-cordel", pack)
+    e.clipboardData.setData("text/plain", ed.code_of(ed.picked()))
+  })
+  ed.listen(document, "cut", e => {
+    if not mine(e) or ed.sel.length == 0 or ed.opts.readonly == true { return nil }
+    let pack = ed.copy()
+    e.preventDefault()
+    e.clipboardData.setData("application/x-cordel", pack)
+    e.clipboardData.setData("text/plain", ed.code_of(ed.picked()))
+    ed.remove()
+  })
+  ed.listen(document, "paste", e => {
+    if not mine(e) { return nil }
+    let text = e.clipboardData.getData("application/x-cordel")
+    let plain = e.clipboardData.getData("text/plain")
+    e.preventDefault()
+    ed.paste(text != "" ? text : plain)
+  })
+
+  ed.show_keys = () => {
+    let t = h("div", {class: "cd-keys"})
+    for k in ed.keys { if k.hide != true { t.append(h("div", {}, h("span", {}, ed.say(k.say)), h("kbd", {}, k.keys))) } }
+    ed.dialog(ed.say("shortcuts"), t, [])
+  }
+}

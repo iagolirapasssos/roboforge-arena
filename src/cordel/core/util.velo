@@ -1,0 +1,67 @@
+# Small helpers used everywhere in Cordel.
+
+# The same object, not just an equal one (== compares lists and maps by content).
+pub fn same(a, b) = Object.is(a, b)
+
+let LETTERS = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+# A short unique id for blocks, threads and variables.
+pub fn uid(prefix = "") {
+  var s = prefix
+  for i in 0..10 { s += LETTERS.charAt(floor(Math.random() * LETTERS.length)) }
+  return s
+}
+
+# A deep copy of plain data.
+pub fn clone(x) {
+  if x == nil { return nil }
+  return JSON.parse(JSON.stringify(x))
+}
+
+# Remove an object from a list by identity. Returns true when it was there.
+pub fn drop_from(list, x) {
+  let i = list.indexOf(x)
+  if i < 0 { return false }
+  list.splice(i, 1)
+  return true
+}
+
+pub fn del(m, key) { Reflect.deleteProperty(m, key) }
+
+# Text in the wanted language: a plain string, or a map like {en: "...", pt: "...", es: "..."}.
+pub fn pick(x, lang) {
+  if x == nil { return "" }
+  if is_str(x) { return x }
+  if is_map(x) { return x[lang] ?? x.en ?? values(x).at(0) ?? "" }
+  return str(x)
+}
+
+# "times#2" -> "times", "cond@1" -> "cond"
+pub fn base_name(name) {
+  let a = name.indexOf("#")
+  let b = name.indexOf("@")
+  var cut = name.length
+  if a >= 0 { cut = min(cut, a) }
+  if b >= 0 { cut = min(cut, b) }
+  return name.slice(0, cut)
+}
+
+# Text without accents, in lower case, to search with.
+pub fn plain(s) = str(s).normalize("NFD").replace(RegExp("[\\u0300-\\u036f]", "g"), "").toLowerCase()
+
+# Is this a safe picture address? (no scripts inside)
+pub fn safe_image(src) {
+  let s = str(src)
+  if RegExp("^https?://", "i").test(s) { return true }
+  if RegExp("^data:image/(png|jpe?g|gif|webp|avif);", "i").test(s) { return true }
+  return not RegExp("^[a-z][a-z0-9+.-]*:", "i").test(s)
+}
+
+# A color name, #hex, rgb(), hsl() or oklch(): anything else is refused, so a saved project cannot inject CSS.
+pub fn safe_color(c) {
+  let s = str(c ?? "").trim()
+  if RegExp(r"^#[0-9a-f]{3,8}$", "i").test(s) { return s }
+  if RegExp(r"^[a-z]{3,24}$", "i").test(s) { return s }
+  if RegExp("^(rgb|rgba|hsl|hsla|oklch|oklab)\\([0-9a-z.,%/ -]+\\)$", "i").test(s) { return s }
+  return nil
+}

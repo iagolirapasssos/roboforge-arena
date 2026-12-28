@@ -1,0 +1,252 @@
+# Robot programs in VelloScript. The language's own compiler does the work; before it runs, the program
+# is prepared for the arena: commands that take time (wait, driveCm, turnDegrees) are awaited without the
+# student writing await, endless loops give the simulator its turn, and each line is recorded, so the
+# editor can show the running line and errors point at the right place.
+use js "velo-lang" { parse, typecheck, compile as compileVello, setLang }
+use "../runtime/api" { API }
+use "../i18n" { getLang }
+use "./asyncify" { CodeError }
+
+# Modules that only do math and data. The others reach files, pages or the network.
+let MODULES = Set(("math text lists maps sets json time date random regex vector matrix stats queue stack heap graph bits iter " +
+  "async events format sort geometry units string collections color ml").split(" "))
+
+let API_NAMES = Set(API.flatMap(a => [a.pt, a.en, a.es]).concat(["print", "robo", "robot"]))
+let BLOCKING = Set([...API.filter(a => a.blocking).flatMap(a => [a.pt, a.en, a.es]), "sleep"])
+# Functions that call another function once for each item: the arena has a version that waits (see __each in vellort)
+let HOF = Set(["map", "filter", "each", "for_each", "forEach", "reduce", "any", "all", "some", "every", "find", "find_index", "flat_map", "flatMap", "times", "count"])
+# These need the answer at once, so the function given to them cannot wait
+let AT_ONCE = Set(["sort", "sorted", "sort_by", "min", "max", "min_by", "max_by", "group_by", "partition", "sum_by"])
+let NO_LINE = Set(["FnDecl", "ClassDecl", "EnumDecl", "TypeDecl", "Use"])
+
+let isFn = n => n?.type == "Lambda" or n?.type == "FnDecl"
+let isNode = v => v != nil and is_object(v)
+
+# Every part of a node that can hold other nodes.
+fn parts(n) {
+  let out = []
+  for k in Object.keys(n) {
+    if k == "line" or k == "col" or k == "ann" or k == "ret" or k == "ty" { continue }
+    if isNode(n[k]) { out.push(k) }
+  }
+  return out
+}
+fn each_node(n, f) {
+  if not isNode(n) { return }
+  if is_list(n) { for x in n { each_node(x, f) }; return }
+  if is_str(n.type) and f(n) == false { return }
+  for k in parts(n) { each_node(n[k], f) }
+}
+
+class Plan {
+  fn init(ast) {
+    self.ast = ast
+    self.byName = Map()   # name -> functions with that name (fn, let f = ..., methods, functions inside maps)
+    self.classes = Map()  # class name -> init
+    self.info = Map()     # function -> { sync, declared, waits }
+    self.collect()
+    self.settle()
+  }
+  fn add(name, f) {
+    if not self.byName.has(name) { self.byName.set(name, []) }
+    self.byName.get(name).push(f)
+  }
+  fn know(f, why = nil) { self.info.set(f, { sync: why, declared: bool(f.isAsync), waits: false }) }
+
+  fn collect() {
+    each_node(self.ast, n => {
+      if n.type == "FnDecl" and not self.info.has(n) { self.know(n, n.gen ? n.name : nil); self.add(n.name, n) }
+      if n.type == "Lambda" and not self.info.has(n) { self.know(n) }
+      if n.type == "VarDecl" and n.target.type == "Name" and n.value?.type == "Lambda" { self.add(n.target.name, n.value) }
+      if n.type == "ClassDecl" {
+        for m in n.methods {
+          # the language calls these by itself and needs the answer at once
+          let atOnce = m.gen or m.name == "init" or m.name == "to_str" or m.name == "iter" or m.name.startsWith("op_")
+          self.know(m, atOnce ? "{n.name}.{m.name}" : nil)
+          if m.name == "init" { self.classes.set(n.name, m) } else { self.add(m.name, m) }
+        }
+        for a in n.accessors ?? [] { self.know(a, "{n.name}.{a.name}") }
+      }
+      if n.type == "Map" { for e in n.entries { if e.value?.type == "Lambda" and e.key?.type == "Str" { self.add(e.key.value, e.value) } } }
+    })
+  }
+
+  # The functions of the program that a value may be: a name, or a function written right there.
+  fn targets(n) {
+    if isFn(n) { return [n] }
+    if n?.type == "Paren" { return self.targets(n.expr) }
+    if n?.type == "Name" { return self.byName.get(n.name) ?? [] }
+    if n?.type == "Member" { return self.byName.get(n.prop) ?? [] }
+    return []
+  }
+  fn waits(f) = self.info.get(f)?.waits == true
+  get any() = [...self.info.values()].some(i => i.waits)
+
+  # Does this value, used as a function, wait?
+  fn valueWaits(n) {
+    if n?.type == "Paren" { return self.valueWaits(n.expr) }
+    let known = self.targets(n)
+    if known.length > 0 { return known.some(f => self.waits(f)) }
+    if n?.type == "Name" {
+      if BLOCKING.has(n.name) { return true }
+      return self.locals.has(n.name) and self.any
+    }
+    return false
+  }
+  # How a call must be made: "no", "await" or "each" (a function that waits, given to map, filter and others).
+  fn how(n) {
+    let callee = n.type == "Pipe" ? (n.right.type == "Call" ? n.right.callee : n.right) : n.callee
+    let args = n.type == "Pipe" ? (n.right.type == "Call" ? n.right.args : []) : n.args
+    let name = callee.type == "Name" ? callee.name : callee.type == "Member" ? callee.prop : ""
+    let own = self.targets(callee)
+    if own.length > 0 {
+      # a function declared with async and called without await runs beside the rest of the program
+      return own.some(f => self.waits(f) and not self.info.get(f).declared) ? "await" : "no"
+    }
+    if callee.type == "Name" and self.classes.has(name) { return "no" }
+    if n.type == "Call" and (callee.type == "Member" or (callee.type == "Name" and not self.locals.has(name))) {
+      let given = args.some(a => self.valueWaits(a))
+      if given and AT_ONCE.has(name) { throw CodeError("vello_no_wait: {name}", n.line, n.col) }
+      if given and HOF.has(name) { return "each" }
+    }
+    if callee.type == "Name" {
+      if self.locals.has(name) { return self.any ? "await" : "no" }
+      return BLOCKING.has(name) ? "await" : "no"
+    }
+    if callee.type == "Member" {
+      let o = callee.obj
+      if o.type == "Name" and (o.name == "robo" or o.name == "robot") and BLOCKING.has(name) { return "await" }
+      return "no"
+    }
+    return self.any ? "await" : "no"   # fs[0](), make()()
+  }
+
+  # Which functions wait, looking again until nothing changes: a function that calls one that waits waits too.
+  fn settle() {
+    # names that hold values: parameters and variables, minus the functions of the program
+    self.locals = Set()
+    each_node(self.ast, n => {
+      if isFn(n) { for p in n.params { self.locals.add(p.name) } }
+      if n.type == "VarDecl" and n.target.type == "Name" and n.value?.type != "Lambda" { self.locals.add(n.target.name) }
+      if n.type == "For" or n.type == "Comprehension" { for x in n.names { self.locals.add(x) } }
+    })
+    var changed = true
+    while changed {
+      changed = false
+      for [f, i] in [...self.info] {
+        if i.waits { continue }
+        if self.bodyWaits(f, i) { i.waits = true; changed = true }
+      }
+    }
+  }
+  fn bodyWaits(f, i) {
+    var found = false
+    let look = n => {
+      if found { return false }
+      if isFn(n) and n != nil and not same(n, f) { return false }
+      if n.type == "While" and not i.sync { found = true }
+      if n.type == "Await" and not i.sync { found = true }
+      if (n.type == "Call" or n.type == "Pipe") and self.how(n) != "no" {
+        if i.sync { throw CodeError("vello_no_wait: {i.sync}", n.line, n.col) }
+        found = true
+      }
+      return nil
+    }
+    each_node(f.body, look)
+    return found
+  }
+}
+
+let name_ = (name, at) => ({ type: "Name", name, line: at.line, col: at.col })
+let call = (name, args, at) => ({ type: "Call", callee: name_(name, at), args, line: at.line, col: at.col, _rt: true })
+let line_ = n => ({ type: "ExprStmt", line: n.line, col: n.col, expr: call("__ln", [{ type: "Num", value: n.line, raw: str(n.line), line: n.line, col: n.col }], n) })
+let wait_ = (arg, at) => ({ type: "Await", arg, line: at.line, col: at.col })
+
+fn prepare(ast) {
+  let plan = Plan(ast)
+
+  # inside: does the code around this node belong to a function that can wait?
+  fn walk(n, parent, inside) {
+    if not isNode(n) { return n }
+    if is_list(n) { for i in 0..n.length { n[i] = walk(n[i], parent, inside) }; return n }
+    var here = inside
+    # decided before the parts change
+    let how = (n.type == "Call" or n.type == "Pipe") and inside and parent?.type != "Await" ? plan.how(n) : "no"
+    if isFn(n) {
+      if plan.waits(n) and not plan.info.get(n).sync { n.isAsync = true }
+      here = bool(n.isAsync)
+    }
+    for k in parts(n) { n[k] = walk(n[k], n, here) }
+    if (n.type == "While" or n.type == "For") and inside { n.body.body.unshift({ type: "ExprStmt", line: n.line, col: n.col, expr: wait_(call("__y", [], n), n) }) }
+    if n.type == "Program" { n.body = withLines(n.body) }
+    if ["If", "While", "For", "Try", "Defer", "FnDecl", "Lambda"].includes(n.type) {
+      for k in ["cons", "alt", "body", "handler", "finalizer"] { if n?.[k]?.type == "Block" { n[k].body = withLines(n[k].body) } }
+    }
+    if n.type == "ExprStmt" and n.stmtMatch { for a in n.expr.arms { if a.body?.type == "Block" { a.body.body = withLines(a.body.body) } } }
+    if how == "each" {
+      let own = n.callee.type == "Member"
+      let what = { type: "Str", value: own ? n.callee.prop : n.callee.name, line: n.line, col: n.col }
+      return wait_(call("__each", [what, ...(own ? [n.callee.obj] : []), ...n.args], n), n)
+    }
+    return how == "await" ? wait_(n, n) : n
+  }
+  fn withLines(body) {
+    # fn f(x) = x * 2 stays as it is
+    if body.length == 1 and body[0].type == "Return" { return body }
+    let out = []
+    for s in body {
+      if not NO_LINE.has(s.type) and s.line and not s.expr?._rt and not s.expr?.arg?._rt { out.push(line_(s)) }
+      out.push(s)
+    }
+    return out
+  }
+  return walk(ast, nil, true)
+}
+
+# Things a robot program cannot do, found before it runs.
+fn guard(ast) {
+  each_node(ast, n => {
+    if n.type == "Use" and (n.lang != "std" or not MODULES.has(n.source.split(".")[0])) { throw CodeError("vello_no_module: {n.source}", n.line, n.col) }
+    if n.type == "UseExpr" { throw CodeError("vello_no_module: {n.source}", n.line, n.col) }
+    if n.type == "Extern" { throw CodeError("vello_no_module: extern {n.lang}", n.line, n.col) }
+  })
+}
+
+# Names that the program declares for itself win over the robot commands with the same name (let time = 0).
+# `let cor = cor(1)` cannot mean both, and stays as the language's error for a repeated name.
+fn commandNames(ast) {
+  let names = Set([...API_NAMES, "sleep", "input", "__ln", "__y", "__each"])
+  for s in ast.body {
+    let own = s.type == "VarDecl" ? (s.target.type == "Name" ? [s.target.name] : []) : s.type == "FnDecl" or s.type == "ClassDecl" or s.type == "EnumDecl" ? [s.name] : []
+    for n in own {
+      var usesItself = false
+      if s.type == "VarDecl" { each_node(s.value, x => { if x.type == "Name" and x.name == n { usesItself = true }; return nil }) }
+      if not usesItself { names.delete(n) }
+    }
+    if s.type == "Use" { names.delete(s.alias ?? s.source.split(".").pop()); for x in s.names ?? [] { names.delete(x.as) } }
+  }
+  return [...names]
+}
+
+fn failure(e) = e is CodeError ? e : CodeError(e.message ?? str(e), e.line, e.col)
+
+pub fn velloToJs(source) {
+  setLang(getLang())
+  try {
+    let ast = parse(source, "robot.velo")
+    guard(ast)
+    let names = commandNames(ast)
+    let predeclared = Object.fromEntries(names.map(n => [n, { kind: "let" }]))
+    let r = compileVello(source, { file: "robot.velo", target: "web", typecheck: false, predeclared, ast: prepare(ast) })
+    # its own block, so the names of the program can repeat the names of commands it does not use
+    return "\{\n" + r.code + "}"
+  } catch e { throw failure(e) }
+}
+
+# Likely mistakes that do not stop the program, for the editor.
+pub fn velloHints(source) {
+  try {
+    setLang(getLang())
+    return typecheck(parse(source, "robot.velo"), { file: "robot.velo" }).map(w => ({ line: w.line, col: w.col, message: w.message }))
+  } catch { return [] }
+}

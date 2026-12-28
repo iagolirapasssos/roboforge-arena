@@ -1,0 +1,39 @@
+# Block programs without a screen: open what was saved (new or old), and turn it into VelloScript.
+use "../cordel/core/generate" { generate }
+use "../cordel/core/to_blocks" { code_to_doc }
+use "../cordel/core/doc" { read_doc, walk_doc }
+use "../runtime/api" { API }
+use "../i18n" { getLang }
+use "./kit" { robotKit }
+use "./names" { translateCode, colorIn }
+use "./old" { isOld, oldToCode }
+
+let COMMANDS = Set(API.flatMap(a => [a.pt, a.en, a.es]))
+let kits = {}
+pub fn kitFor(lang) {
+  if kits?.[lang] == nil { kits[lang] = robotKit(lang) }
+  return kits[lang]
+}
+
+pub fn isCordel(json) = json?.format == "cordel"
+pub fn isEmpty(doc) = not doc?.sheets?.some(s => s.threads.some(t => t.blocks.length > 1))
+
+# Whatever a project has saved, as a document of the block editor in this language.
+pub fn openBlocks(json, lang = getLang()) {
+  if isOld(json) { return codeToBlocks(oldToCode(json, COMMANDS), lang) }
+  if not isCordel(json) { return nil }
+  let kit = kitFor(lang)
+  let doc = read_doc(json)
+  # the colours are saved with the words of the language in which they were chosen
+  walk_doc(kit, doc, (b, p) => { if b.type.startsWith("robot.") and b.vals?.color { b.vals.color = colorIn(b.vals.color, lang) } })
+  return doc
+}
+pub fn codeToBlocks(code, lang = getLang()) = code_to_doc(kitFor(lang), translateCode(code, lang), "")
+pub fn blocksToCode(doc, lang = getLang()) = generate(kitFor(lang), doc, "velo", { words: lang })
+
+# The VelloScript of a saved block program.
+pub fn savedCode(json, lang = getLang()) {
+  if isOld(json) { return translateCode(oldToCode(json, COMMANDS), lang) }
+  let doc = openBlocks(json, lang)
+  return doc == nil ? "" : blocksToCode(doc, lang).code
+}

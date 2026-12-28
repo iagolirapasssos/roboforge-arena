@@ -6,7 +6,7 @@ use "./examples" { EXAMPLES }
 
 let LS_INDEX = "rf:projects"
 let LS_DOC = id => "rf:proj:" + id
-pub let CODE_LANGS = ["javascript", "python", "portugol"]
+pub let CODE_LANGS = ["velloscript", "javascript", "python", "portugol"]
 
 pub fn toB64(u8) {
   var s = ""
@@ -108,19 +108,21 @@ pub class Project {
     if not is_str(v) { return v }
     try { return JSON.parse(v) } catch { return nil }
   }
-  # stored as text: Blockly objects are not plain JSON objects for Yjs
-  fn setBlocks(json, generatedJs) {
+  # The VelloScript of the blocks. Without a document yet (a new project, an example), the block editor starts from it.
+  get blocksCode() = self.blocks.get("velo") or ""
+  # json: the document of the block editor, stored as text. oldJs: the program that the first version of the
+  # block editor made, for projects that still have it.
+  fn setBlocks(json, code, oldJs = "") {
     let text = json ? JSON.stringify(json) : ""
     self.doc.transact(() => {
-      if self.blocks.get("json") != text { self.blocks.set("json", text) }
-      if self.blocks.get("js") != (generatedJs or "") { self.blocks.set("js", generatedJs or "") }
+      for [k, v] in Object.entries({ json: text, velo: code or "", js: oldJs or "" }) { if (self.blocks.get(k) ?? "") != v { self.blocks.set(k, v) } }
     }, "blocks")
   }
 
   # The program that runs: { lang, source }
   fn program() {
     let lang = self.lang
-    if lang == "blocks" { return { lang: "javascript", source: self.blocks.get("js") or "", fromBlocks: true } }
+    if lang == "blocks" { return blockProgram({ blocks: self.blocksJson, blocksCode: self.blocksCode, blocksJs: self.blocks.get("js") }) }
     return { lang, source: self.code(lang) }
   }
 
@@ -131,7 +133,7 @@ pub class Project {
     return {
       format: "roboforge-project", version: 1, name: self.name,
       robot: self.design,
-      program: { lang: self.lang, codes: Object.fromEntries(CODE_LANGS.map(l => [l, self.code(l)])), blocks: self.blocksJson, blocksJs: self.blocks.get("js") or "" }
+      program: { lang: self.lang, codes: Object.fromEntries(CODE_LANGS.map(l => [l, self.code(l)])), blocks: self.blocksJson, blocksCode: self.blocksCode, blocksJs: self.blocks.get("js") or "" }
     }
   }
   fn loadFile(obj) {
@@ -143,7 +145,7 @@ pub class Project {
       let p = obj.program
       if p {
         for l in CODE_LANGS { if is_str(p.codes?.[l]) { self.setCode(l, p.codes[l]) } }
-        if p.blocks { self.setBlocks(p.blocks, p.blocksJs) }
+        if p.blocks or p.blocksCode { self.setBlocks(p.blocks, p.blocksCode, p.blocksJs) }
         if p.lang { self.meta.set("lang", p.lang) }
       }
     }, "local")
@@ -164,6 +166,14 @@ pub class Project {
     } catch e { console.warn("save failed", e) }
   }
   fn destroy() { self.undo.destroy(); self.doc.destroy() }
+}
+
+# The program of saved blocks: VelloScript, or the JavaScript that the first block editor made. `fromBlocks` with
+# no source means that the blocks still have to be turned into code (robotProgram does it).
+pub fn blockProgram({ blocks, blocksCode, blocksJs }) {
+  if blocksCode { return { lang: "velloscript", source: blocksCode, fromBlocks: true, blocks } }
+  if blocksJs and blocksJs.trim() { return { lang: "javascript", source: blocksJs, fromBlocks: true, blocks } }
+  return { lang: "velloscript", source: "", fromBlocks: true, blocks }
 }
 
 pub fn listLocal() {
@@ -198,9 +208,9 @@ pub fn createProject(name, presetKey = "line") {
   p.doc.transact(() => {
     p.setDesign(PRESETS?.[presetKey] ? PRESETS[presetKey]() : emptyDesign(name))
     p.name = name
-    let ex = EXAMPLES.find(e => e.preset == presetKey) or EXAMPLES?.[0]
+    let ex = EXAMPLES.find(e => e.preset == presetKey) or EXAMPLES[0]
     for l in CODE_LANGS { p.setCode(l, ex.code[l]) }
-    if ex.blocks { p.setBlocks(ex.blocks, "") }
+    p.setBlocks(nil, ex.code.velloscript)
     p.lang = "blocks"
   }, "init")
   p.undo.clear()

@@ -1,0 +1,32 @@
+# Themes: the colors of everything around the blocks. Add yours: theme("mint", {bg: "#e9fff4", ...})
+# A theme only needs the values that are different from "paper".
+use "./core/util" { safe_color }
+
+pub let THEMES = {
+  paper: {bg: "#f6f3ec", dot: "#d9d3c5", panel: "#fffdf8", card: "#ffffff", ink: "#23262b", soft: "#6a6f78", line: "#e2dccf", accent: "#c2410c", paper: "#ffffff", tint: "13%", edge: "46%", shade: "rgba(60,48,24,.13)", dark: false},
+  night: {bg: "#15171c", dot: "#2a2e37", panel: "#1c1f26", card: "#20242c", ink: "#eceef2", soft: "#9aa1ad", line: "#2f343e", accent: "#ff8a4c", paper: "#14161b", tint: "24%", edge: "60%", shade: "rgba(0,0,0,.42)", dark: true},
+  woodcut: {bg: "#efe3c8", dot: "#dccaa4", panel: "#f8efd9", card: "#fbf5e6", ink: "#1d1712", soft: "#6d5c47", line: "#cdb88f", accent: "#a3260f", paper: "#fffaf0", tint: "10%", edge: "72%", shade: "rgba(60,30,0,.2)", dark: false},
+  sea: {bg: "#e8f3f5", dot: "#c4dde2", panel: "#f8feff", card: "#ffffff", ink: "#14313a", soft: "#54727b", line: "#cbe0e4", accent: "#0b7285", paper: "#ffffff", tint: "14%", edge: "48%", shade: "rgba(10,60,80,.14)", dark: false},
+  contrast: {bg: "#ffffff", dot: "#bbbbbb", panel: "#ffffff", card: "#ffffff", ink: "#000000", soft: "#222222", line: "#000000", accent: "#0000c8", paper: "#ffffff", tint: "6%", edge: "100%", shade: "rgba(0,0,0,.3)", dark: false},
+  auto: {like: "paper", at_night: "night"},
+}
+
+# Add or change a theme.
+pub fn theme(name, colors) {
+  let base = THEMES[colors.like ?? "paper"]
+  let t = {...base, ...colors}
+  Reflect.deleteProperty(t, "like")
+  THEMES[name] = t
+}
+
+pub fn apply_theme(root, name) {
+  var t = is_map(name) ? {...THEMES.paper, ...name} : (THEMES[name] ?? THEMES.paper)
+  if t.like != nil { t = window.matchMedia("(prefers-color-scheme: dark)").matches ? THEMES[t.at_night] : THEMES[t.like] }
+  for k in ["bg", "dot", "panel", "card", "ink", "soft", "line", "accent", "paper", "shade"] {
+    let c = safe_color(t[k])
+    if c != nil { root.style.setProperty("--cd-" + k, c) }
+  }
+  for k in ["tint", "edge"] { if RegExp("^[0-9.]+%$").test(str(t[k])) { root.style.setProperty("--cd-" + k, t[k]) } }
+  root.dataset.dark = t.dark == true ? "1" : "0"
+  root.dataset.theme = is_str(name) ? name : "own"
+}
