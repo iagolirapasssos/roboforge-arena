@@ -95,6 +95,7 @@ pub class Match {
     self.handles = []
     self.sim = nil
     self.running = false
+    self.disposed = false
   }
 
   async fn prepare() {
@@ -176,6 +177,7 @@ pub class Match {
 
   fn dispose() {
     self.stop()
+    self.disposed = true
     self.sim?.free()
   }
 }

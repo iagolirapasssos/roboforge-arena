@@ -1,6 +1,5 @@
 # RoboForge Arena: app shell, routing, projects, accounts and team sync.
 use js "./styles.css"
-use js "velo-lang/convert/watch"
 use "./i18n" { t, getLang, setLang, LANGS, applyStatic }
 use "./ui/dom" { el, ic, toast, modal, pick, downloadJson, readFileText, confirmDialog }
 use "./project" { Project, createProject, listLocal, openLocal, deleteLocal }

@@ -6,6 +6,7 @@ use "../src/core/arenas" { ARENA_IDS }
 use "../src/runtime/match" { Match, makeInlineTransport }
 use "../src/examples" { EXAMPLES }
 use "../src/views/tournaments" { advance }
+use "../src/views/arenarun" { ArenaRunner }
 
 beforeAll(() => initPhysics())
 
@@ -92,6 +93,19 @@ describe("competitions", () => {
       m.dispose()
     }
   }, 60000)
+  it("stopping in the middle of a step does not draw a world that is gone", async () => {
+    let program = { lang: "javascript", source: "while (true) { await sleep(0.02) }" }
+    let m = new Match({ comp: getCompetition("free"), transport: makeInlineTransport, robots: [{ design: PRESETS.line(), program }] })
+    await m.prepare()
+    var drawn = 0
+    let runner = Object.assign(Object.create(ArenaRunner.prototype), { match: m, speed: 1, acc: 0, busy: false, paused: false, scene: { apply: () => { drawn += 1 } } })
+    let frame = runner._frame(0.1)
+    runner.stop()
+    await frame
+    expect(m.disposed).toBe(true)
+    expect(drawn).toBe(0)
+    expect(runner.busy).toBe(false)
+  })
   it("sumo ends when a robot leaves the ring", async () => {
     let sumo = EXAMPLES.find(e => e.id == "sumo").code
     let m = new Match({ comp: getCompetition("sumo_3kg"), transport: makeInlineTransport, robots: [

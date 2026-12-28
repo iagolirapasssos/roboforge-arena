@@ -17,8 +17,6 @@ concurrency:
 
 jobs:
   build:
-    env:
-      VELO_WATCH: ${{ github.ref == 'refs/heads/vello' && '1' || '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:

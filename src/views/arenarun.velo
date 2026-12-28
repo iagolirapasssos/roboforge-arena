@@ -74,6 +74,8 @@ pub class ArenaRunner {
 
   async fn start(comp, robots, extra = {}) {
     self.stop()
+    self.starting = (self.starting ?? 0) + 1
+    let turn = self.starting
     self.comp = comp
     self.robots = robots
     self.banner.hidden = true
@@ -93,6 +95,9 @@ pub class ArenaRunner {
       }
     })
     await m.prepare()
+    # Run was pressed again while this match was being prepared: only the last one stays.
+    if turn != self.starting { m.dispose(); return m }
+    self.stop()
     self.match = m
     self._load(comp, robots, m.sim)
     self.scene.apply(m.sim.transforms())
@@ -116,6 +121,8 @@ pub class ArenaRunner {
         self.acc -= DT
         n += 1
       }
+      # The match can be stopped while a step waits for the robots: its world is gone.
+      if m.disposed { return }
       let tf = m.sim.transforms()
       self.scene.apply(tf)
       if self.showRays and m.sim { self.scene.showRays(m.sim.robots.flatMap((_, i) => m.sim.debugRays(i))) }
