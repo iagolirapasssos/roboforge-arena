@@ -1,7 +1,7 @@
 {
   "name": "roboforge-desktop",
   "productName": "RoboForge Arena",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "RoboForge Arena: build, program and compete with 3D robots",
   "main": "main.cjs",
   "author": {

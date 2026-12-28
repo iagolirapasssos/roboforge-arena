@@ -189,12 +189,12 @@ jobs:
 
           The apps work without internet for building, programming and testing robots. Accounts, teams and tournaments need a connection.
 
-          New in 1.2: robots can be programmed in VelloScript, the blocks are a new editor (Cordel, older projects open by themselves), buttons to keep a copy of the sign-in code, and the whole app is now written in VelloScript.
+          New in 1.2: robots can be programmed in VelloScript, the blocks are a new editor (Cordel, older projects open by themselves), buttons to minimize the block menu, the console and the arena (1.2.1), buttons to keep a copy of the sign-in code, and the whole app is now written in VelloScript.
 
           - Windows: RoboForge-Arena-$V-win-x64.exe (or arm64)
           - macOS: RoboForge-Arena-$V-mac-universal.dmg (not signed: right click > Open the first time)
           - Linux: .AppImage or .deb
-          - Android: RoboForge-Arena-$V-android.apk (allow installing from this source). It does not install over 1.1.0: save your projects to files first, copy the sign-in code, remove the old app and install this one
+          - Android: RoboForge-Arena-$V-android.apk (allow installing from this source). It does not install over an older version: save your projects to files first, copy the sign-in code, remove the old app and install this one
           - iOS: unsigned build for developers (needs your own signing to install)
           EOF
           gh release create "v$V" files/* --target "${{ github.sha }}" --title "RoboForge Arena $V" --notes-file notes.md
