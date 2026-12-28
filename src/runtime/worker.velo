@@ -1,5 +1,6 @@
 # Web Worker that runs one robot program, isolated from the page and the network.
 use "./runner-core" { createRunner }
+use "./api" { seeded }
 
 # Programs must not reach the network or the page.
 for k in ["fetch", "XMLHttpRequest", "WebSocket", "EventSource", "importScripts", "indexedDB", "caches", "BroadcastChannel", "Worker", "SharedWorker"] {
@@ -9,7 +10,12 @@ for k in ["fetch", "XMLHttpRequest", "WebSocket", "EventSource", "importScripts"
 }
 
 let runner = createRunner(globalThis.postMessage.bind(globalThis))
+globalThis.addEventListener("unhandledrejection", e => { e.preventDefault(); runner.fail(e.reason) })
 globalThis.onmessage = ev => {
   let m = ev.data
-  if m.type == "start" { runner.start(m) } else if m.type == "tick" { runner.onTick(m.n, m.snap) }
+  if m.type == "start" {
+    # the same seed gives the same match, also for Math.random() and rand()
+    Math.random = seeded((m.seed or 12345) + 1)
+    runner.start(m)
+  } else if m.type == "tick" { runner.onTick(m.n, m.snap) }
 }

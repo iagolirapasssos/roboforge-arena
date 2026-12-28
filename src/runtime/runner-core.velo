@@ -122,5 +122,8 @@ pub fn createRunner(post) {
     return (e and e.pyName ? e.pyName + ": " : "") + msg
   }
 
-  return { start, onTick }
+  # an error in a part of the program that runs beside the rest (an async fn called without await)
+  fn fail(e) { post({ type: "error", message: friendly(e), line, kind: e?.pyName or e?.name }) }
+
+  return { start, onTick, fail }
 }
